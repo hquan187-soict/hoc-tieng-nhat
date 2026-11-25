@@ -1,0 +1,80 @@
+openapi: 3.1.0
+info:
+  title: Hoc Tieng Nhat provisional sync contract
+  version: 0.1.0
+paths:
+  /api/v1/sync/push:
+    post:
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId, batchId, events]
+              properties:
+                deviceId: {type: string, format: uuid}
+                batchId: {type: string, format: uuid}
+                events:
+                  type: array
+                  items: {$ref: '#/components/schemas/ReviewEvent'}
+      responses:
+        '200':
+          description: Per-event commit acknowledgement; does not advance pull cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted, duplicates, rejected]
+                properties:
+                  accepted: {type: array, items: {type: string, format: uuid}}
+                  duplicates: {type: array, items: {type: string, format: uuid}}
+                  rejected:
+                    type: array
+                    items:
+                      type: object
+                      required: [eventId, code]
+                      properties:
+                        eventId: {type: string, format: uuid}
+                        code: {type: string}
+        '401': {description: Authentication required}
+        '429': {description: Rate or quota limit}
+  /api/v1/sync/pull:
+    get:
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Ordered change page, provisional envelope
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changes, nextCursor, hasMore]
+                properties:
+                  changes: {type: array, items: {type: object}}
+                  nextCursor: {type: string}
+                  hasMore: {type: boolean}
+        '401': {description: Authentication required}
+        '410': {description: Cursor expired, snapshot required}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    ReviewEvent:
+      type: object
+      required: [eventId, type, memoryUnitId, deviceSequence, occurredAt, schedulerConfigId, contentVersion, outcome]
+      properties:
+        eventId: {type: string, format: uuid}
+        type: {const: review.completed}
+        memoryUnitId: {type: string, format: uuid}
+        deviceSequence: {type: integer, minimum: 1}
+        occurredAt: {type: string, format: date-time}
+        schedulerConfigId: {type: string, format: uuid}
+        contentVersion: {type: integer, minimum: 1}
+        outcome: {enum: [correct_independent, correct_assisted, incorrect, skipped, ungradable]}
+        rating: {type: [integer, 'null'], minimum: 1, maximum: 4}
+        hintLevel: {type: integer, minimum: 0}
+        responseTimeMs: {type: integer, minimum: 0}
