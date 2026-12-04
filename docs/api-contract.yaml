@@ -1,10 +1,20 @@
 openapi: 3.1.0
 info:
   title: Hoc Tieng Nhat provisional sync contract
-  version: 0.1.0
+  version: 0.3.0-draft
+  description: >-
+    G3 local contract draft under D30, limited to the review journal.
+    Production replay, projection, retention and migration are pending.
 paths:
   /api/v1/sync/push:
     post:
+      description: >-
+        The server derives the account from the authenticated session and binds
+        the device to that account. Results are per event. Retry with the same
+        eventId and unchanged event fields. An already committed identical event
+        is returned as a duplicate. Reusing an eventId or scoped device sequence
+        with different data is rejected. A request containing repeated event IDs
+        is rejected before processing. batchId is for correlation.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -21,7 +31,11 @@ paths:
                   items: {$ref: '#/components/schemas/ReviewEvent'}
       responses:
         '200':
-          description: Per-event commit acknowledgement; does not advance pull cursor
+          description: >-
+            Each submitted event ID occurs in exactly one result list. Accepted
+            and duplicate IDs are acknowledged only after the event is durable.
+            Rejected IDs stay available to the client. No Push response advances
+            the Pull cursor.
           content:
             application/json:
               schema:
@@ -38,38 +52,153 @@ paths:
                       properties:
                         eventId: {type: string, format: uuid}
                         code: {type: string}
+        '400': {description: Invalid request envelope or repeated event ID within the same request}
         '401': {description: Authentication required}
-        '429': {description: Rate or quota limit}
+        '403': {description: Device inaccessible to the authenticated account}
+        '429':
+          description: Rate or quota limit
+          headers:
+            Retry-After:
+              schema: {type: string}
   /api/v1/sync/pull:
     get:
+      description: >-
+        Read changes strictly after the requested cursor in server journal order.
+        Omit cursor to start at the beginning. A page echoes the requested cursor
+        in fromCursor, or null when the parameter was omitted. Every entry links
+        its previousCursor to the preceding position. Verify the entire chain, reject cursor reuse within the installed chain and
+        commit entries with nextCursor in one local transaction. An empty page echoes
+        fromCursor as nextCursor and hasMore is false. A Push ACK never moves this
+        cursor. When a cursor owned by the caller has expired, use the snapshot endpoint.
       security: [{bearerAuth: []}]
       parameters:
-        - {name: cursor, in: query, schema: {type: string}}
+        - name: cursor
+          in: query
+          description: Opaque cursor scoped to the authenticated account. Save nextCursor only after the entire page is applied and committed locally.
+          schema: {$ref: '#/components/schemas/SyncCursor'}
       responses:
         '200':
-          description: Ordered change page, provisional envelope
+          description: Ordered review journal page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PullPage'}
+        '400': {description: Invalid cursor, including a cursor outside the caller's account}
+        '401': {description: Authentication required}
+        '410':
+          description: The caller's cursor expired and a snapshot is required
           content:
             application/json:
               schema:
                 type: object
-                required: [changes, nextCursor, hasMore]
+                required: [code]
                 properties:
-                  changes: {type: array, items: {type: object}}
-                  nextCursor: {type: string}
-                  hasMore: {type: boolean}
+                  code: {const: CURSOR_EXPIRED}
+        '429': {description: Rate or quota limit; retain the current cursor and outbox}
+  /api/v1/sync/snapshot:
+    get:
+      description: >-
+        Return a complete review journal and its cursor from one consistent read
+        for the authenticated account. Never return a truncated journal as success.
+        The client validates the full chain and the immutable prefix it already
+        holds before replacing the local journal and cursor in one transaction.
+        Apply only while the requesting account, session context and original local
+        cursor still match. Retain the unsent outbox untouched, even when an event
+        already appears in the snapshot. Retry Push with the original event ID and
+        resume Pull at the snapshot cursor. A failed install leaves the previous
+        journal and cursor readable.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Complete bounded review journal and its continuation cursor
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewJournalSnapshot'}
         '401': {description: Authentication required}
-        '410': {description: Cursor expired, snapshot required}
+        '429': {description: Rate or quota limit; retain local data}
+        '503':
+          description: A complete consistent snapshot could not be supplied within the service limits
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {const: SNAPSHOT_UNAVAILABLE}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
   schemas:
+    SyncCursor:
+      type: string
+      minLength: 1
+    JournalPosition:
+      description: Null denotes the beginning of the journal.
+      anyOf:
+        - {$ref: '#/components/schemas/SyncCursor'}
+        - {type: 'null'}
+    PullPage:
+      type: object
+      required: [schemaVersion, fromCursor, changes, nextCursor, hasMore]
+      properties:
+        schemaVersion: {const: 1}
+        fromCursor: {$ref: '#/components/schemas/JournalPosition'}
+        changes:
+          type: array
+          items: {$ref: '#/components/schemas/ReviewJournalEntry'}
+        nextCursor:
+          $ref: '#/components/schemas/JournalPosition'
+          description: Cursor of the last entry, or fromCursor on an empty page.
+        hasMore: {type: boolean}
+    ReviewJournalSnapshot:
+      type: object
+      required: [schemaVersion, changes, cursor]
+      properties:
+        schemaVersion: {const: 1}
+        changes:
+          type: array
+          description: Complete journal from the beginning, in server order.
+          items: {$ref: '#/components/schemas/ReviewJournalEntry'}
+        cursor:
+          $ref: '#/components/schemas/JournalPosition'
+          description: Cursor of the last entry, or null for an empty journal.
+    ReviewJournalEntry:
+      type: object
+      required: [changeId, previousCursor, cursor, change]
+      properties:
+        changeId:
+          type: string
+          format: uuid
+          description: Stable identifier whose payload stays immutable across Pull and snapshot.
+        previousCursor: {$ref: '#/components/schemas/JournalPosition'}
+        cursor: {$ref: '#/components/schemas/SyncCursor'}
+        change:
+          oneOf:
+            - {$ref: '#/components/schemas/CompletedReviewChange'}
+            - {$ref: '#/components/schemas/InvalidatedReviewChange'}
+    CompletedReviewChange:
+      type: object
+      required: [type, deviceId, event]
+      properties:
+        type: {const: review.completed}
+        deviceId: {type: string, format: uuid}
+        event: {$ref: '#/components/schemas/ReviewEvent'}
+    InvalidatedReviewChange:
+      type: object
+      required: [type, targetEventId, reason]
+      properties:
+        type: {const: review.invalidated}
+        targetEventId: {type: string, format: uuid}
+        reason: {type: string, minLength: 1}
     ReviewEvent:
       type: object
       required: [eventId, type, memoryUnitId, deviceSequence, occurredAt, schedulerConfigId, contentVersion, outcome]
       properties:
         eventId: {type: string, format: uuid}
         type: {const: review.completed}
-        memoryUnitId: {type: string, format: uuid}
+        memoryUnitId:
+          type: string
+          minLength: 1
+          description: Catalog-assigned memory unit identifier. Preserve its exact value from the content pack through the event and journal.
         deviceSequence: {type: integer, minimum: 1}
         occurredAt: {type: string, format: date-time}
         schedulerConfigId: {type: string, format: uuid}

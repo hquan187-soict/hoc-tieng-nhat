@@ -30,6 +30,8 @@ service-account.json
 backups/
 
 # Dependencies and generated output.
+__pycache__/
+*.pyc
 node_modules/
 dist/
 build/
@@ -40,3 +42,7 @@ coverage/
 .supabase/
 .playwright-mcp/
 *.log
+
+# Local tool state.
+.pnpm-store/
+.impeccable/
