@@ -11,6 +11,7 @@
   "dependencies": {
     "@htn/content": "workspace:*",
     "@htn/contracts": "workspace:*",
+    "@htn/fsrs": "workspace:*",
     "hono": "4.13.22"
   },
   "devDependencies": {

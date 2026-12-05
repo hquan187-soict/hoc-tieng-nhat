@@ -2,6 +2,7 @@ import { Link, NavLink, Route, Routes } from 'react-router'
 import { AccountScreen, AdminScreen, useTheme } from './Account'
 import { ComponentDemo } from './Japanese'
 import { Knowledge } from './Knowledge'
+import { MemoryScreen } from './MemoryScreen'
 import { useAccount } from './use-account'
 
 const sections = [
@@ -46,7 +47,8 @@ export function App() {
             <Route path="/admin" element={<AdminScreen key={account.owner?.ownerId} account={account} />} />
             <Route path="/components" element={<ComponentDemo />} />
             <Route path="/kham-pha/*" element={<Knowledge />} />
-            {sections.slice(1, -2).map(({ path, label, empty }) => (
+            <Route path="/on-tap" element={<MemoryScreen key={account.owner?.ownerId} account={account} />} />
+            {sections.slice(1, 2).map(({ path, label, empty }) => (
               <Route key={path} path={path} element={<><h1>{label}</h1><p>{empty}</p></>} />
             ))}
             <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />

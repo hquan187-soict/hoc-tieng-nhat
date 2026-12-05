@@ -22,6 +22,7 @@ struct HTNApp: App {
 
 private struct LearningTabs: View {
     @Binding var deviceTheme: DeviceTheme
+    @State private var memoryAccount: MemoryAccount?
     @Environment(\.colorScheme) private var colorScheme
 
     private var theme: Theme { colorScheme == .dark ? .dark : .light }
@@ -32,9 +33,9 @@ private struct LearningTabs: View {
                 .tabItem { Label("Hôm nay", systemImage: "calendar") }
             KnowledgeScreen()
                 .tabItem { Label("Học", systemImage: "book") }
-            screen("Ôn tập", message: "Chưa có lượt ôn đến hạn.")
+            MemoryScreen(account: memoryAccount)
                 .tabItem { Label("Ôn tập", systemImage: "rectangle.on.rectangle") }
-            AccountScreen(theme: $deviceTheme)
+            AccountScreen(theme: $deviceTheme, memoryAccount: $memoryAccount)
                 .tabItem { Label("Cá nhân", systemImage: "person.crop.circle") }
         }
         .tint(Color(rgb: theme.action))

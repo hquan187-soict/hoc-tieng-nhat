@@ -1,0 +1,314 @@
+{
+  "oracle": "py-fsrs 6.3.3",
+  "model": "FSRS-6",
+  "weights": [
+    0.212,
+    1.2931,
+    2.3065,
+    8.2956,
+    6.4133,
+    0.8334,
+    3.0194,
+    0.001,
+    1.8722,
+    0.1666,
+    0.796,
+    1.4835,
+    0.0614,
+    0.2629,
+    1.6483,
+    0.6014,
+    1.8729,
+    0.5425,
+    0.0912,
+    0.0658,
+    0.1542
+  ],
+  "desiredRetention": 0.9,
+  "learningSteps": [
+    "1m",
+    "10m"
+  ],
+  "relearningSteps": [
+    "10m"
+  ],
+  "enableFuzz": false,
+  "cases": [
+    {
+      "id": "new-again",
+      "events": [
+        {
+          "grade": "Again",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700000060000,
+            "state": 1,
+            "learningStep": 0,
+            "stability": 0.212,
+            "difficulty": 6.4133
+          }
+        }
+      ]
+    },
+    {
+      "id": "new-hard",
+      "events": [
+        {
+          "grade": "Hard",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700000330000,
+            "state": 1,
+            "learningStep": 0,
+            "stability": 1.2931,
+            "difficulty": 5.112170705601056
+          }
+        }
+      ]
+    },
+    {
+      "id": "new-good",
+      "events": [
+        {
+          "grade": "Good",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700000600000,
+            "state": 1,
+            "learningStep": 1,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016
+          }
+        }
+      ]
+    },
+    {
+      "id": "new-easy",
+      "events": [
+        {
+          "grade": "Easy",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700691200000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 8.2956,
+            "difficulty": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "learning-again-good",
+      "events": [
+        {
+          "grade": "Again",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700000060000,
+            "state": 1,
+            "learningStep": 0,
+            "stability": 0.212,
+            "difficulty": 6.4133
+          }
+        },
+        {
+          "grade": "Good",
+          "atMs": 1700000060000,
+          "expected": {
+            "dueMs": 1700000660000,
+            "state": 1,
+            "learningStep": 1,
+            "stability": 0.24668918777567272,
+            "difficulty": 6.402115069296838
+          }
+        }
+      ]
+    },
+    {
+      "id": "learning-good-good",
+      "events": [
+        {
+          "grade": "Good",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700000600000,
+            "state": 1,
+            "learningStep": 1,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016
+          }
+        },
+        {
+          "grade": "Good",
+          "atMs": 1700000600000,
+          "expected": {
+            "dueMs": 1700173400000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 2.3065,
+            "difficulty": 2.111214235785395
+          }
+        }
+      ]
+    },
+    {
+      "id": "review-overdue-good",
+      "events": [
+        {
+          "grade": "Easy",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700691200000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 8.2956,
+            "difficulty": 1.0
+          }
+        },
+        {
+          "grade": "Good",
+          "atMs": 1701036800000,
+          "expected": {
+            "dueMs": 1705270400000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 48.73131635373628,
+            "difficulty": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "review-due-again",
+      "events": [
+        {
+          "grade": "Easy",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700691200000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 8.2956,
+            "difficulty": 1.0
+          }
+        },
+        {
+          "grade": "Again",
+          "atMs": 1700691200000,
+          "expected": {
+            "dueMs": 1700691800000,
+            "state": 3,
+            "learningStep": 0,
+            "stability": 1.3886324609821161,
+            "difficulty": 7.0269895692968385
+          }
+        }
+      ]
+    },
+    {
+      "id": "review-same-day-hard",
+      "events": [
+        {
+          "grade": "Easy",
+          "atMs": 1700000000000,
+          "expected": {
+            "dueMs": 1700691200000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 8.2956,
+            "difficulty": 1.0
+          }
+        },
+        {
+          "grade": "Hard",
+          "atMs": 1700003600000,
+          "expected": {
+            "dueMs": 1700694800000,
+            "state": 2,
+            "learningStep": 0,
+            "stability": 8.2956,
+            "difficulty": 4.010608969296839
+          }
+        }
+      ]
+    }
+  ],
+  "replay": {
+    "events": [
+      {
+        "id": "r1",
+        "type": "review",
+        "grade": "Good",
+        "atMs": 1700000000000
+      },
+      {
+        "id": "r2",
+        "type": "review",
+        "grade": "Good",
+        "atMs": 1700000600000
+      },
+      {
+        "id": "r3",
+        "type": "review",
+        "grade": "Hard",
+        "atMs": 1700172800000
+      },
+      {
+        "id": "undo-1",
+        "type": "undo",
+        "target": "r3",
+        "atMs": 1700172810000
+      },
+      {
+        "id": "r4",
+        "type": "review",
+        "grade": "Again",
+        "atMs": 1700259200000
+      },
+      {
+        "id": "invalidate-1",
+        "type": "invalidate",
+        "target": "r4",
+        "atMs": 1700259210000
+      },
+      {
+        "id": "passive-1",
+        "type": "lookup",
+        "atMs": 1700345600000
+      },
+      {
+        "id": "assisted-1",
+        "type": "assisted",
+        "grade": "Good",
+        "atMs": 1700349200000
+      },
+      {
+        "id": "r6",
+        "type": "review",
+        "grade": "Hard",
+        "atMs": 1700432600000
+      },
+      {
+        "id": "r5",
+        "type": "manual",
+        "grade": "Good",
+        "atMs": 1700432600000,
+        "receivedAtMs": 1700432900000
+      }
+    ],
+    "validIds": [
+      "r1",
+      "r2",
+      "r5",
+      "r6"
+    ],
+    "expected": {
+      "dueMs": 1701987800000,
+      "state": 2,
+      "learningStep": 0,
+      "stability": 18.180153970030403,
+      "difficulty": 4.743715608383524
+    }
+  }
+}

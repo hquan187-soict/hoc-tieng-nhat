@@ -1,0 +1,334 @@
+{
+  "oracle": "py-fsrs 6.3.3",
+  "snapshot": {
+    "schemaVersion": 1,
+    "changes": [
+      {
+        "changeId": "53000000-0000-4000-8000-000000000001",
+        "previousCursor": null,
+        "cursor": "52000000-0000-4000-8000-000000000001",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000001",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-14T22:13:20.000Z",
+            "deviceSequence": 1,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000003",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 3
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000002",
+        "previousCursor": "52000000-0000-4000-8000-000000000001",
+        "cursor": "52000000-0000-4000-8000-000000000002",
+        "change": {
+          "type": "scheduler.configured",
+          "configId": "50000000-0000-4000-8000-000000000001",
+          "retention": 0.85,
+          "weights": [
+            0.212,
+            1.2931,
+            2.3065,
+            8.2956,
+            6.4133,
+            0.8334,
+            3.0194,
+            0.001,
+            1.8,
+            0.1666,
+            0.796,
+            1.4835,
+            0.0614,
+            0.2629,
+            1.6483,
+            0.6014,
+            1.8729,
+            0.5425,
+            0.0912,
+            0.0658,
+            0.1542
+          ]
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000003",
+        "previousCursor": "52000000-0000-4000-8000-000000000002",
+        "cursor": "52000000-0000-4000-8000-000000000003",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000003",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-15T22:23:20.000Z",
+            "deviceSequence": 3,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "incorrect",
+            "rating": 1,
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000004",
+        "previousCursor": "52000000-0000-4000-8000-000000000003",
+        "cursor": "52000000-0000-4000-8000-000000000004",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000004",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-15T22:23:20.000Z",
+            "deviceSequence": 4,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 4,
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000005",
+        "previousCursor": "52000000-0000-4000-8000-000000000004",
+        "cursor": "52000000-0000-4000-8000-000000000005",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000005",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-15T22:13:21.000Z",
+            "deviceSequence": 5,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "correct_assisted",
+            "rating": 3,
+            "hintLevel": 1,
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000006",
+        "previousCursor": "52000000-0000-4000-8000-000000000005",
+        "cursor": "52000000-0000-4000-8000-000000000006",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000006",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-15T22:13:22.000Z",
+            "deviceSequence": 6,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 4,
+            "mode": "recognition"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000007",
+        "previousCursor": "52000000-0000-4000-8000-000000000006",
+        "cursor": "52000000-0000-4000-8000-000000000007",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000007",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-15T22:13:23.000Z",
+            "deviceSequence": 7,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "skipped",
+            "rating": null,
+            "mode": "passive"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000008",
+        "previousCursor": "52000000-0000-4000-8000-000000000007",
+        "cursor": "52000000-0000-4000-8000-000000000008",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000008",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-12-14T22:13:20.000Z",
+            "deviceSequence": 8,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "incorrect",
+            "rating": 1,
+            "confusedWithUnitId": "fixture-unit-v2",
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002",
+          "clockSkew": "future",
+          "effectiveAtMs": 1700173400000
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000009",
+        "previousCursor": "52000000-0000-4000-8000-000000000008",
+        "cursor": "52000000-0000-4000-8000-000000000009",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000009",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2024-09-09T22:13:20.000Z",
+            "deviceSequence": 9,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000003",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 4
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002",
+          "clockSkew": "future"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000010",
+        "previousCursor": "52000000-0000-4000-8000-000000000009",
+        "cursor": "52000000-0000-4000-8000-000000000010",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000010",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-17T22:13:20.000Z",
+            "deviceSequence": 10,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 3,
+            "questionRevisionId": "q-rev-old",
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000011",
+        "previousCursor": "52000000-0000-4000-8000-000000000010",
+        "cursor": "52000000-0000-4000-8000-000000000011",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000011",
+            "memoryUnitId": "fixture-unit-v2",
+            "occurredAt": "2023-11-15T22:13:20.000Z",
+            "deviceSequence": 11,
+            "schedulerConfigId": "00000000-0000-4000-8000-000000000006",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 4,
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000012",
+        "previousCursor": "52000000-0000-4000-8000-000000000011",
+        "cursor": "52000000-0000-4000-8000-000000000012",
+        "change": {
+          "type": "review.invalidated",
+          "targetEventId": "51000000-0000-4000-8000-000000000003",
+          "reason": "undo"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000013",
+        "previousCursor": "52000000-0000-4000-8000-000000000012",
+        "cursor": "52000000-0000-4000-8000-000000000013",
+        "change": {
+          "type": "review.invalidated",
+          "targetEventId": "51000000-0000-4000-8000-000000000010",
+          "reason": "content_error"
+        }
+      },
+      {
+        "changeId": "53000000-0000-4000-8000-000000000014",
+        "previousCursor": "52000000-0000-4000-8000-000000000013",
+        "cursor": "52000000-0000-4000-8000-000000000014",
+        "change": {
+          "type": "review.completed",
+          "event": {
+            "schemaVersion": 1,
+            "type": "review.completed",
+            "eventId": "51000000-0000-4000-8000-000000000002",
+            "memoryUnitId": "fixture-unit",
+            "occurredAt": "2023-11-14T22:23:20.000Z",
+            "deviceSequence": 2,
+            "schedulerConfigId": "50000000-0000-4000-8000-000000000001",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 2,
+            "mode": "recall"
+          },
+          "deviceId": "50000000-0000-4000-8000-000000000002"
+        }
+      }
+    ],
+    "cursor": "52000000-0000-4000-8000-000000000014"
+  },
+  "expected": {
+    "fixture-unit": {
+      "dueMs": 1700174000000,
+      "state": 3,
+      "learningStep": 0,
+      "stability": 1.1474420304949269,
+      "difficulty": 7.679359020293631,
+      "appliedIds": [
+        "51000000-0000-4000-8000-000000000001",
+        "51000000-0000-4000-8000-000000000002",
+        "51000000-0000-4000-8000-000000000004",
+        "51000000-0000-4000-8000-000000000008"
+      ]
+    },
+    "fixture-unit-v2": {
+      "dueMs": 1700777600000,
+      "state": 2,
+      "learningStep": 0,
+      "stability": 8.2956,
+      "difficulty": 1.0,
+      "appliedIds": [
+        "51000000-0000-4000-8000-000000000011"
+      ]
+    }
+  },
+  "previewAtMs": 1700259200000
+}

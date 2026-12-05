@@ -23,6 +23,7 @@ enum DeviceTheme: String, CaseIterable {
 
 struct AccountScreen: View {
     @Binding var theme: DeviceTheme
+    @Binding var memoryAccount: MemoryAccount?
     @State private var email = ""
     @State private var password = ""
     @State private var owner: OwnerSession?
@@ -90,8 +91,10 @@ struct AccountScreen: View {
             let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true)
             let database = try SQLiteSyncStore(url: folder.appendingPathComponent("review-sync.sqlite"))
-            local = try await database.activate(ownerId: signedIn.ownerId.uuidString)
+            let session = try await database.activate(ownerId: signedIn.ownerId.uuidString)
+            local = session
             store = database
+            memoryAccount = MemoryAccount(owner: signedIn, store: database, local: session)
             await importGuest(signedIn)
         } catch {
             status = "Không mở được kho dữ liệu trên máy. Đăng xuất rồi thử lại."
@@ -124,6 +127,7 @@ struct AccountScreen: View {
             }
         }
         owner = nil
+        memoryAccount = nil
         local = nil
         store = nil
         needsRetry = false

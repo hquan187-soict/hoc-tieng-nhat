@@ -1,0 +1,21 @@
+{
+  "name": "@htn/fsrs",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "check": "tsc",
+    "test": "vitest run",
+    "optimizer": "node src/optimizer.ts"
+  },
+  "dependencies": {
+    "@htn/contracts": "workspace:*",
+    "ts-fsrs": "6.0.1"
+  },
+  "devDependencies": {
+    "@open-spaced-repetition/binding": "0.6.2",
+    "@types/node": "22.19.21",
+    "typescript": "7.0.2",
+    "vitest": "4.1.0"
+  }
+}

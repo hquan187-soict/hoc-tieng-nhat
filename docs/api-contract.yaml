@@ -61,6 +61,10 @@ paths:
           in: query
           description: Opaque cursor scoped to the authenticated account. Save nextCursor only after the entire page is applied and committed locally.
           schema: {$ref: '#/components/schemas/SyncCursor'}
+        - name: retained
+          in: query
+          description: Read a page using a cursor that is still in the caller's immutable journal, regardless of its age. Use when paging historical data or recovering from SNAPSHOT_UNAVAILABLE.
+          schema: {type: string, const: 'true'}
       responses:
         '200':
           description: Ordered review journal page
@@ -109,6 +113,66 @@ paths:
                 required: [code]
                 properties:
                   code: {const: SNAPSHOT_UNAVAILABLE}
+  /api/v1/sync/memory:
+    get:
+      description: Replay the caller's complete bounded journal using the immutable configuration of each eligible review.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Journal cursor, current configuration, and replayed units}
+        '401': {description: Authentication required}
+        '503': {description: A complete journal could not be obtained}
+  /api/v1/sync/memory/config:
+    post:
+      description: Append an immutable FSRS-6 retention configuration. Reuse configId for retries.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [configId, retention]
+              properties:
+                configId: {type: string, format: uuid}
+                retention: {type: number, minimum: 0.7, maximum: 0.97}
+                weights: {type: array, minItems: 21, maxItems: 21, items: {type: number}}
+                baseCursor: {type: string, format: uuid}
+                confirmed: {type: boolean}
+      responses:
+        '200': {description: Committed configuration}
+        '409': {description: Configuration ID reused for a different retention}
+  /api/v1/sync/memory/undo:
+    post:
+      description: Append an undo invalidation for the caller's latest eligible committed review.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId]
+              properties:
+                eventId: {type: string, format: uuid}
+      responses:
+        '200': {description: Committed invalidation, or successful retry}
+        '409': {description: The requested event is no longer the latest eligible review}
+  /api/v1/sync/memory/invalidate-question:
+    post:
+      description: An AAL2 admin marks an exact question revision invalid for past and late-arriving reviews.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revisionId]
+              properties:
+                revisionId: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'}
+      responses:
+        '200': {description: Number of newly invalidated reviews}
+        '403': {description: Admin membership and AAL2 required}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -186,6 +250,7 @@ components:
           oneOf:
             - {$ref: '#/components/schemas/CompletedReviewChange'}
             - {$ref: '#/components/schemas/InvalidatedReviewChange'}
+            - {$ref: '#/components/schemas/ConfiguredSchedulerChange'}
     CompletedReviewChange:
       type: object
       required: [type, deviceId, event]
@@ -193,6 +258,7 @@ components:
         type: {const: review.completed}
         deviceId: {type: string, format: uuid}
         clockSkew: {const: future}
+        effectiveAtMs: {type: integer, minimum: 0, maximum: 8640000000000000}
         event: {$ref: '#/components/schemas/ReviewEvent'}
     InvalidatedReviewChange:
       type: object
@@ -201,6 +267,14 @@ components:
         type: {const: review.invalidated}
         targetEventId: {type: string, format: uuid}
         reason: {type: string, minLength: 1}
+    ConfiguredSchedulerChange:
+      type: object
+      required: [type, configId, retention]
+      properties:
+        type: {const: scheduler.configured}
+        configId: {type: string, format: uuid}
+        retention: {type: number, minimum: 0.7, maximum: 0.97}
+        weights: {type: array, minItems: 21, maxItems: 21, items: {type: number}}
     ReviewEvent:
       type: object
       additionalProperties: false
@@ -221,3 +295,6 @@ components:
         rating: {type: [integer, 'null'], minimum: 1, maximum: 4}
         hintLevel: {type: integer, minimum: 0, maximum: 2147483647}
         responseTimeMs: {type: integer, minimum: 0, maximum: 2147483647}
+        mode: {enum: [recall, recognition, passive]}
+        questionRevisionId: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'}
+        confusedWithUnitId: {type: string, minLength: 1, maxLength: 128}

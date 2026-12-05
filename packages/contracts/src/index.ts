@@ -16,11 +16,21 @@ type ObjectValue = Record<string, unknown>
 const eventFields = new Set([
   'schemaVersion', 'eventId', 'type', 'memoryUnitId', 'deviceSequence', 'occurredAt',
   'schedulerConfigId', 'contentVersion', 'outcome', 'rating', 'hintLevel', 'responseTimeMs',
+  'mode', 'questionRevisionId', 'confusedWithUnitId',
 ])
 const outcomes = new Set(['correct_independent', 'correct_assisted', 'incorrect', 'skipped', 'ungradable'])
 const rejectionCodes = new Set(['INVALID_EVENT', 'CONFLICT', 'UNSUPPORTED_VERSION'])
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const dateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
+
+export function reviewTimeMs(value: string): number {
+  if (!dateTimePattern.test(value)) return Number.NaN
+  // Previously accepted leap seconds remain readable without changing the stored event.
+  if (value.slice(17, 19) === '60') {
+    return Date.parse(value.slice(0, 17) + '59' + value.slice(19)) + 1_000
+  }
+  return Date.parse(value)
+}
 
 export function isObject(value: unknown): value is ObjectValue {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -28,6 +38,29 @@ export function isObject(value: unknown): value is ObjectValue {
 
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && uuidPattern.test(value)
+}
+
+export const DEFAULT_SCHEDULER_ID = '00000000-0000-4000-8000-000000000006'
+
+export function isRetention(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0.7 && value <= 0.97 && Math.round(value * 100) / 100 === value
+}
+
+// FSRS-6 clamp table for the fixed one-step relearning profile.
+const fsrsWeightRanges = [
+  [.001, 100], [.001, 100], [.001, 100], [.001, 100], [1, 10], [.001, 4], [.001, 4], [.001, .75],
+  [0, 4.5], [0, .8], [.001, 3.5], [.001, 5], [.001, .25], [.001, .9], [0, 4], [0, 1], [1, 6],
+  [0, 2], [0, 2], [.01, .8], [.1, .8],
+]
+
+export function isFSRSWeights(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length === fsrsWeightRanges.length
+    && fsrsWeightRanges.every(([low, high], index) =>
+      typeof value[index] === 'number' && value[index] >= low && value[index] <= high)
+}
+
+export function isQuestionRevision(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)
 }
 
 function nonEmpty(value: unknown): value is string {
@@ -51,14 +84,17 @@ export function isReviewEvent(value: unknown): value is ReviewEvent {
     && nonEmpty(value.memoryUnitId)
     && integer(value.deviceSequence, 1, Number.MAX_SAFE_INTEGER)
     && typeof value.occurredAt === 'string'
-    && dateTimePattern.test(value.occurredAt)
-    && Number.isFinite(Date.parse(value.occurredAt))
+    && Number.isFinite(reviewTimeMs(value.occurredAt))
     && isUuid(value.schedulerConfigId)
     && integer(value.contentVersion, 1, 2_147_483_647)
     && typeof value.outcome === 'string' && outcomes.has(value.outcome)
     && (value.rating === undefined || value.rating === null || integer(value.rating, 1, 4))
     && (value.hintLevel === undefined || integer(value.hintLevel, 0, 2_147_483_647))
     && (value.responseTimeMs === undefined || integer(value.responseTimeMs, 0, 2_147_483_647))
+    && (value.mode === undefined || value.mode === 'recall' || value.mode === 'recognition' || value.mode === 'passive')
+    && (value.questionRevisionId === undefined || isQuestionRevision(value.questionRevisionId))
+    && (value.confusedWithUnitId === undefined || (nonEmpty(value.confusedWithUnitId)
+      && [...value.confusedWithUnitId].length <= 128 && value.confusedWithUnitId !== value.memoryUnitId))
 }
 
 // Individual event errors produce a per-event rejection, so only IDs are checked here.
@@ -100,7 +136,11 @@ function isJournalEntry(value: unknown): value is JournalEntry {
   if (change.type === 'review.completed') {
     return isUuid(change.deviceId) && isReviewEvent(change.event)
       && (change.clockSkew === undefined || change.clockSkew === 'future')
+      && (change.effectiveAtMs === undefined || (change.clockSkew === 'future'
+        && integer(change.effectiveAtMs, 0, 8_640_000_000_000_000)))
   }
+  if (change.type === 'scheduler.configured') return isUuid(change.configId) && isRetention(change.retention)
+    && (change.weights === undefined || isFSRSWeights(change.weights))
   return change.type === 'review.invalidated' && isUuid(change.targetEventId) && nonEmpty(change.reason)
 }
 

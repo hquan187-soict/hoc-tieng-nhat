@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { isObject, isPushEnvelope, isUuid, PUSH_BYTES } from '@htn/contracts'
+import { isFSRSWeights, isObject, isPushEnvelope, isQuestionRevision, isRetention, isUuid, PUSH_BYTES, readSnapshot } from '@htn/contracts'
+import { replayMemory } from '@htn/fsrs'
 
 type Env = {
   Bindings: {
@@ -20,7 +21,9 @@ sync.use('*', async (c, next) => {
   await next()
 })
 
-async function rpc(c: Context<Env>, name: 'htn_sync_push' | 'htn_sync_read', args: object) {
+type SyncRPC = 'htn_sync_push' | 'htn_sync_read' | 'htn_memory_configure' | 'htn_memory_undo' | 'htn_memory_invalidate_question'
+
+async function rpc(c: Context<Env>, name: SyncRPC, args: object, project = false) {
   if (!c.env.SUPABASE_URL || !c.env.SUPABASE_PUBLISHABLE_KEY) {
     return c.json({ code: 'SYNC_UNAVAILABLE' }, 503)
   }
@@ -50,6 +53,13 @@ async function rpc(c: Context<Env>, name: 'htn_sync_push' | 'htn_sync_read', arg
     if (result.code === 'INVALID_CURSOR') return c.json({ code: 'INVALID_CURSOR' }, 400)
     if (result.code === 'CURSOR_EXPIRED') return c.json({ code: 'CURSOR_EXPIRED' }, 410)
     if (result.code === 'SNAPSHOT_UNAVAILABLE') return c.json({ code: 'SNAPSHOT_UNAVAILABLE' }, 503)
+    if (result.code === 'INVALID_CONFIG' || result.code === 'INVALID_QUESTION_REVISION') return c.json(result, 400)
+    if (['NOT_LATEST_REVIEW', 'CONFIG_CONFLICT', 'CONFIRMATION_REQUIRED', 'STALE_OPTIMIZER_PREVIEW', 'INSUFFICIENT_HISTORY']
+      .includes(String(result.code))) return c.json(result, 409)
+    if (project) {
+      const snapshot = readSnapshot(result)
+      return c.json({ cursor: snapshot.cursor, ...await replayMemory(snapshot.changes) })
+    }
     return c.json(result)
   } catch {
     return c.json({ code: 'SYNC_UNAVAILABLE' }, 503)
@@ -71,10 +81,45 @@ sync.post('/push', bodyLimit({
 
 sync.get('/pull', async (c) => {
   const cursor = c.req.query('cursor')
+  const retained = c.req.query('retained')
   if (cursor !== undefined && !isUuid(cursor)) return c.json({ code: 'INVALID_CURSOR' }, 400)
-  return rpc(c, 'htn_sync_read', { p_cursor: cursor ?? null, p_snapshot: false })
+  if (retained !== undefined && retained !== 'true') return c.json({ code: 'INVALID_REQUEST' }, 400)
+  return rpc(c, 'htn_sync_read', { p_cursor: cursor ?? null, p_snapshot: false,
+    ...(retained && { p_retained: true }) })
 })
 
 sync.get('/snapshot', (c) => rpc(c, 'htn_sync_read', { p_cursor: null, p_snapshot: true }))
+sync.get('/memory', (c) => rpc(c, 'htn_sync_read', { p_cursor: null, p_snapshot: true }, true))
+
+sync.use('/memory/*', bodyLimit({ maxSize: 2048, onError: (c) => c.json({ code: 'PAYLOAD_TOO_LARGE' }, 413) }))
+
+sync.post('/memory/config', async (c) => {
+  const body: unknown = await c.req.json().catch(() => null)
+  if (!isObject(body) || !isUuid(body.configId) || !isRetention(body.retention)) {
+    return c.json({ code: 'INVALID_CONFIG' }, 400)
+  }
+  if (body.weights === undefined) {
+    return rpc(c, 'htn_memory_configure', { p_id: body.configId, p_retention: body.retention })
+  }
+  if (!isFSRSWeights(body.weights) || !isUuid(body.baseCursor) || body.confirmed !== true) {
+    return c.json({ code: 'INVALID_CONFIG' }, 400)
+  }
+  return rpc(c, 'htn_memory_configure', {
+    p_id: body.configId, p_retention: body.retention, p_weights: body.weights,
+    p_base_cursor: body.baseCursor, p_confirmed: true,
+  })
+})
+
+sync.post('/memory/undo', async (c) => {
+  const body: unknown = await c.req.json().catch(() => null)
+  if (!isObject(body) || !isUuid(body.eventId)) return c.json({ code: 'INVALID_REQUEST' }, 400)
+  return rpc(c, 'htn_memory_undo', { p_event_id: body.eventId })
+})
+
+sync.post('/memory/invalidate-question', async (c) => {
+  const body: unknown = await c.req.json().catch(() => null)
+  if (!isObject(body) || !isQuestionRevision(body.revisionId)) return c.json({ code: 'INVALID_QUESTION_REVISION' }, 400)
+  return rpc(c, 'htn_memory_invalidate_question', { p_revision: body.revisionId })
+})
 
 export default sync

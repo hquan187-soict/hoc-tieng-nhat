@@ -1,5 +1,5 @@
 import Foundation
-import HTNCore
+@testable import HTNCore
 import Testing
 
 private struct Fixture: Decodable {
@@ -9,16 +9,69 @@ private struct Fixture: Decodable {
     let snapshot: SyncSnapshot
 
     static func load() throws -> Fixture {
+        try JSONDecoder().decode(Fixture.self, from: data("sync-v1.json"))
+    }
+
+    static func data(_ name: String) throws -> Data {
         var directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         while directory.path != "/" {
-            let url = directory.appendingPathComponent("packages/contracts/fixtures/sync-v1.json")
+            let url = directory.appendingPathComponent("packages/contracts/fixtures/" + name)
             if FileManager.default.fileExists(atPath: url.path) {
-                return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+                return try Data(contentsOf: url)
             }
             directory.deleteLastPathComponent()
         }
         throw CocoaError(.fileNoSuchFile)
     }
+}
+
+@Test func readsCommittedLegacyClocks() throws {
+    let clocks = try JSONDecoder().decode([String: Int64].self, from: Fixture.data("review-clock.json"))
+    let root = try #require(JSONSerialization.jsonObject(with: Fixture.data("sync-v1.json")) as? [String: Any])
+    var event = try #require((root["events"] as? [[String: Any]])?.first)
+    for (occurredAt, milliseconds) in clocks {
+        event["occurredAt"] = occurredAt
+        let decoded = try JSONDecoder().decode(SyncReviewEvent.self, from: JSONSerialization.data(withJSONObject: event))
+        #expect(decoded.occurredAt == occurredAt)
+        #expect(decoded.occurredAtMs == milliseconds)
+    }
+}
+
+@Test func oversizedSnapshotResumesRetainedPullWithoutChangingOutbox() async throws {
+    let fixture = try Fixture.load()
+    let root = try #require(JSONSerialization.jsonObject(with: Fixture.data("sync-v1.json")) as? [String: Any])
+    let ack = try JSONSerialization.data(withJSONObject: #require(root["ack"]))
+    let page = try JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 1, "fromCursor": try #require(fixture.page.nextCursor),
+        "nextCursor": try #require(fixture.snapshot.cursor), "hasMore": false,
+        "changes": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Array(fixture.snapshot.changes.suffix(1)))),
+    ])
+    let directory = try fixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try SQLiteSyncStore(url: directory.appendingPathComponent("sync.sqlite"))
+    let session = try await store.activate(ownerId: accountA)
+    try await store.apply(fixture.page, in: session)
+    for event in fixture.events { try await store.enqueue(event, in: session) }
+
+    let client = OwnerClient(origin: URL(string: "http://127.0.0.1:8787")!) { request in
+        let url = try #require(request.url)
+        switch url.lastPathComponent {
+        case "push": return (ack, 200)
+        case "snapshot": return (Data(#"{"code":"SNAPSHOT_UNAVAILABLE"}"#.utf8), 503)
+        default:
+            if url.query?.contains("retained=true") == true {
+                #expect(url.query?.contains("cursor=\(fixture.page.nextCursor!)") == true)
+                return (page, 200)
+            }
+            return (Data(#"{"code":"CURSOR_EXPIRED"}"#.utf8), 410)
+        }
+    }
+    let owner = OwnerSession(ownerId: try #require(UUID(uuidString: accountA)), accessToken: "test-session")
+    try await client.synchronize(store: store, in: session, using: owner)
+    let state = try await store.read(session)
+    #expect(state.cursor == fixture.snapshot.cursor)
+    #expect(state.pending.first?.event == fixture.events[1])
+    #expect(state.pending.first?.rejection == .conflict)
 }
 
 private let accountA = "10000000-0000-4000-8000-000000000001"

@@ -100,6 +100,8 @@ export interface paths {
                 query?: {
                     /** @description Opaque cursor scoped to the authenticated account. Save nextCursor only after the entire page is applied and committed locally. */
                     cursor?: components["schemas"]["SyncCursor"];
+                    /** @description Read a page using a cursor that is still in the caller's immutable journal, regardless of its age. Use when paging historical data or recovering from SNAPSHOT_UNAVAILABLE. */
+                    retained?: "true";
                 };
                 header?: never;
                 path?: never;
@@ -221,6 +223,202 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sync/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Replay the caller's complete bounded journal using the immutable configuration of each eligible review. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Journal cursor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A complete journal could not be obtained */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/memory/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Append an immutable FSRS-6 retention configuration. Reuse configId for retries. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        configId: string;
+                        retention: number;
+                        weights?: number[];
+                        /** Format: uuid */
+                        baseCursor?: string;
+                        confirmed?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Committed configuration */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Configuration ID reused for a different retention */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/memory/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Append an undo invalidation for the caller's latest eligible committed review. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        eventId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Committed invalidation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The requested event is no longer the latest eligible review */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/memory/invalidate-question": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description An AAL2 admin marks an exact question revision invalid for past and late-arriving reviews. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        revisionId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Number of newly invalidated reviews */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Admin membership and AAL2 required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -270,7 +468,7 @@ export interface components {
             changeId: string;
             previousCursor: components["schemas"]["JournalPosition"];
             cursor: components["schemas"]["SyncCursor"];
-            change: components["schemas"]["CompletedReviewChange"] | components["schemas"]["InvalidatedReviewChange"];
+            change: components["schemas"]["CompletedReviewChange"] | components["schemas"]["InvalidatedReviewChange"] | components["schemas"]["ConfiguredSchedulerChange"];
         };
         CompletedReviewChange: {
             /** @constant */
@@ -279,6 +477,7 @@ export interface components {
             deviceId: string;
             /** @constant */
             clockSkew?: "future";
+            effectiveAtMs?: number;
             event: components["schemas"]["ReviewEvent"];
         };
         InvalidatedReviewChange: {
@@ -287,6 +486,14 @@ export interface components {
             /** Format: uuid */
             targetEventId: string;
             reason: string;
+        };
+        ConfiguredSchedulerChange: {
+            /** @constant */
+            type: "scheduler.configured";
+            /** Format: uuid */
+            configId: string;
+            retention: number;
+            weights?: number[];
         };
         ReviewEvent: {
             /** @constant */
@@ -308,6 +515,10 @@ export interface components {
             rating?: number | null;
             hintLevel?: number;
             responseTimeMs?: number;
+            /** @enum {unknown} */
+            mode?: "recall" | "recognition" | "passive";
+            questionRevisionId?: string;
+            confusedWithUnitId?: string;
         };
     };
     responses: never;

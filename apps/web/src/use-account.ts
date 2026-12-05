@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { accountRequest, apiOrigin, readSession } from './auth'
+import { replayMemory } from '@htn/fsrs'
 import type { OwnerSession } from './auth'
-import { importGuest } from './sync'
+import { importGuest, syncOnce } from './sync'
 import { SyncStore } from './sync-store'
 import type { SyncSession } from './sync-store'
 
@@ -83,5 +84,15 @@ export function useAccount() {
   return {
     owner, status, pending, retry, signIn, signOut, setOwner,
     retryImport: () => owner && run(() => importFor(owner)),
+    async memory(refresh = false) {
+      const target = local.current
+      if (!owner || !target) return undefined
+      const status = refresh ? await syncOnce(target.store, target.session, {
+        accessToken: owner.accessToken, apiOrigin: apiOrigin(),
+      }) : 200
+      const { journal, pending: queued } = await target.store.read(target.session)
+      const memory = await replayMemory(journal, queued.filter(({ rejection }) => !rejection).map(({ event }) => event), Date.now())
+      return { memory, status }
+    },
   }
 }

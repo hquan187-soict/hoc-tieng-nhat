@@ -10,6 +10,7 @@
 		A00000000000000000000015 /* HTN/HTNApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000012 /* HTN/HTNApp.swift */; };
 		A00000000000000000000025 /* HTN/AccountScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000022 /* HTN/AccountScreen.swift */; };
 		A00000000000000000000026 /* HTN/KnowledgeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000023 /* HTN/KnowledgeScreen.swift */; };
+		A00000000000000000000027 /* HTN/MemoryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000024 /* HTN/MemoryScreen.swift */; };
 		A00000000000000000000018 /* HTNCore in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000017; };
 /* End PBXBuildFile section */
 
@@ -18,6 +19,7 @@
 		A00000000000000000000012 /* HTN/HTNApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/HTNApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000022 /* HTN/AccountScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/AccountScreen.swift; sourceTree = "<group>"; };
 		A00000000000000000000023 /* HTN/KnowledgeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/KnowledgeScreen.swift; sourceTree = "<group>"; };
+		A00000000000000000000024 /* HTN/MemoryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/MemoryScreen.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -38,6 +40,7 @@
 				A00000000000000000000012 /* HTN/HTNApp.swift */,
 				A00000000000000000000022 /* HTN/AccountScreen.swift */,
 				A00000000000000000000023 /* HTN/KnowledgeScreen.swift */,
+				A00000000000000000000024 /* HTN/MemoryScreen.swift */,
 				A00000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -110,6 +113,7 @@
 				A00000000000000000000015 /* HTN/HTNApp.swift in Sources */,
 				A00000000000000000000025 /* HTN/AccountScreen.swift in Sources */,
 				A00000000000000000000026 /* HTN/KnowledgeScreen.swift in Sources */,
+				A00000000000000000000027 /* HTN/MemoryScreen.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

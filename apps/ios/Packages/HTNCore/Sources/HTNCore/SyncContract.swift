@@ -6,6 +6,9 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
         case correctAssisted = "correct_assisted"
         case incorrect, skipped, ungradable
     }
+    public enum Mode: String, Codable, Sendable {
+        case recall, recognition, passive
+    }
 
     public let schemaVersion: Int
     public let eventId: String
@@ -19,11 +22,15 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
     public let rating: Int?
     public let hintLevel: Int?
     public let responseTimeMs: Int?
+    public let mode: Mode?
+    public let questionRevisionId: String?
+    public let confusedWithUnitId: String?
     private let nullRating: Bool
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, eventId, type, memoryUnitId, deviceSequence, occurredAt
         case schedulerConfigId, contentVersion, outcome, rating, hintLevel, responseTimeMs
+        case mode, questionRevisionId, confusedWithUnitId
     }
 
     private struct Field: CodingKey {
@@ -35,7 +42,8 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
 
     public init(eventId: String, memoryUnitId: String, occurredAt: String, schedulerConfigId: String,
                 contentVersion: Int, outcome: Outcome, rating: Int? = nil, hintLevel: Int? = nil,
-                responseTimeMs: Int? = nil) {
+                responseTimeMs: Int? = nil, mode: Mode? = nil, questionRevisionId: String? = nil,
+                confusedWithUnitId: String? = nil) {
         self.schemaVersion = 1
         self.type = "review.completed"
         self.eventId = eventId
@@ -48,6 +56,9 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
         self.rating = rating
         self.hintLevel = hintLevel
         self.responseTimeMs = responseTimeMs
+        self.mode = mode
+        self.questionRevisionId = questionRevisionId
+        self.confusedWithUnitId = confusedWithUnitId
         self.nullRating = false
     }
 
@@ -71,6 +82,9 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
         nullRating = values.contains(.rating) && rating == nil
         hintLevel = values.contains(.hintLevel) ? try values.decode(Int.self, forKey: .hintLevel) : nil
         responseTimeMs = values.contains(.responseTimeMs) ? try values.decode(Int.self, forKey: .responseTimeMs) : nil
+        mode = values.contains(.mode) ? try values.decode(Mode.self, forKey: .mode) : nil
+        questionRevisionId = values.contains(.questionRevisionId) ? try values.decode(String.self, forKey: .questionRevisionId) : nil
+        confusedWithUnitId = values.contains(.confusedWithUnitId) ? try values.decode(String.self, forKey: .confusedWithUnitId) : nil
         guard isValid else { throw SyncStoreError.invalidEvent }
     }
 
@@ -89,6 +103,9 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
         else { try values.encodeIfPresent(rating, forKey: .rating) }
         try values.encodeIfPresent(hintLevel, forKey: .hintLevel)
         try values.encodeIfPresent(responseTimeMs, forKey: .responseTimeMs)
+        try values.encodeIfPresent(mode, forKey: .mode)
+        try values.encodeIfPresent(questionRevisionId, forKey: .questionRevisionId)
+        try values.encodeIfPresent(confusedWithUnitId, forKey: .confusedWithUnitId)
     }
 
     var isValid: Bool {
@@ -98,8 +115,33 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
             && (rating.map { (1...4).contains($0) } ?? true)
             && (hintLevel.map { (0...Int(Int32.max)).contains($0) } ?? true)
             && (responseTimeMs.map { (0...Int(Int32.max)).contains($0) } ?? true)
-            && ((try? Date.ISO8601FormatStyle().parse(occurredAt)) != nil
-                || (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(occurredAt)) != nil)
+            && (questionRevisionId.map { $0.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$", options: .regularExpression) != nil } ?? true)
+            && (confusedWithUnitId.map { !$0.isEmpty && $0.unicodeScalars.count <= 128 && $0 != memoryUnitId } ?? true)
+            && occurredAtMs != nil
+    }
+
+    var occurredAtMs: Int64? {
+        guard occurredAt.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"#,
+                               options: .regularExpression) != nil,
+              let year = Int(occurredAt.prefix(4)) else { return nil }
+        var whole = occurredAt
+        var milliseconds = 0
+        if let dot = whole.firstIndex(of: ".") {
+            let digitsStart = whole.index(after: dot)
+            let digits = whole[digitsStart...].prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty else { return nil }
+            let part = String(digits.prefix(3))
+            milliseconds = Int(part.padding(toLength: 3, withPad: "0", startingAt: 0)) ?? 0
+            whole.removeSubrange(dot..<digits.endIndex)
+        }
+        // Shift historical dates into Foundation's Gregorian range to match JS and Postgres.
+        let cycles = year < 2000 ? (2399 - year) / 400 : 0
+        let shift = Int64(cycles) * 146_097 * 86_400
+        if cycles > 0 {
+            whole = String(year + cycles * 400) + whole.dropFirst(4)
+        }
+        guard let date = try? Date.ISO8601FormatStyle().parse(whole) else { return nil }
+        return (Int64(date.timeIntervalSince1970.rounded()) - shift) * 1000 + Int64(milliseconds)
     }
 }
 
@@ -142,17 +184,26 @@ public struct SyncJournalEntry: Codable, Equatable, Sendable {
         public let deviceId: String?
         public let event: SyncReviewEvent?
         public let clockSkew: String?
+        public let effectiveAtMs: Int64?
         public let targetEventId: String?
         public let reason: String?
+        public let configId: String?
+        public let retention: Double?
+        public let weights: [Double]?
 
         var isValid: Bool {
             switch type {
             case "review.completed":
                 return deviceId.flatMap(UUID.init(uuidString:)) != nil && event?.isValid == true
                     && (clockSkew == nil || clockSkew == "future") && targetEventId == nil && reason == nil
+                    && (effectiveAtMs.map { clockSkew == "future" && (0...8_640_000_000_000_000).contains($0) } ?? true)
             case "review.invalidated":
                 return targetEventId.flatMap(UUID.init(uuidString:)) != nil && reason?.isEmpty == false
                     && event == nil && deviceId == nil && clockSkew == nil
+            case "scheduler.configured":
+                return configId.flatMap(UUID.init(uuidString:)) != nil && retention.map(MemoryEngine.validRetention) == true
+                    && event == nil && targetEventId == nil && deviceId == nil && clockSkew == nil
+                    && (weights.map(MemoryEngine.validWeights) ?? true)
             default: return false
             }
         }

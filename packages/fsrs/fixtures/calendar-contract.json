@@ -1,0 +1,14 @@
+{
+  "source": "TS/Swift UTC calendar-day contract, not py-fsrs oracle",
+  "events": [
+    { "grade": "Easy", "atMs": 1700006340000 },
+    { "grade": "Good", "atMs": 1700006460000 }
+  ],
+  "expected": {
+    "dueMs": 1701129660000,
+    "state": 2,
+    "learningStep": 0,
+    "stability": 13.48506225,
+    "difficulty": 1
+  }
+}

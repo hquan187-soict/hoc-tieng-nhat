@@ -57,3 +57,13 @@ test('maps cursor expiry and rate limits without exposing the upstream error', a
   expect(limited.headers.get('Retry-After')).toBe('10')
   expect(await limited.json()).toEqual({ code: 'QUOTA' })
 })
+
+test('requests the retained page with the same cursor for recovery', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(fixture.page))
+  vi.stubGlobal('fetch', fetcher)
+  const response = await app.request(`${pull}?cursor=${request.deviceId}&retained=true`, { headers }, bindings)
+  expect(response.status).toBe(200)
+  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({
+    p_cursor: request.deviceId, p_snapshot: false, p_retained: true,
+  })
+})

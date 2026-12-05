@@ -181,6 +181,9 @@ importers:
       '@htn/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@htn/fsrs':
+        specifier: workspace:*
+        version: link:../../packages/fsrs
       hono:
         specifier: 4.13.22
         version: 4.13.22
@@ -209,6 +212,9 @@ importers:
       '@htn/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@htn/fsrs':
+        specifier: workspace:*
+        version: link:../../packages/fsrs
       idb:
         specifier: 8.0.3
         version: 8.0.3
@@ -270,6 +276,28 @@ importers:
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@22.19.21)(esbuild@0.28.2)
+      vitest:
+        specifier: 4.1.0
+        version: 4.1.0(@types/node@22.19.21)(vite@8.3.8(@types/node@22.19.21)(esbuild@0.28.2))
+
+  packages/fsrs:
+    dependencies:
+      '@htn/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      ts-fsrs:
+        specifier: 6.0.1
+        version: 6.0.1
+    devDependencies:
+      '@open-spaced-repetition/binding':
+        specifier: 0.6.2
+        version: 0.6.2
+      '@types/node':
+        specifier: 22.19.21
+        version: 22.19.21
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
       vitest:
         specifier: 4.1.0
         version: 4.1.0(@types/node@22.19.21)(vite@8.3.8(@types/node@22.19.21)(esbuild@0.28.2))
@@ -348,11 +376,17 @@ packages:
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
 
+  '@emnapi/core@2.0.0-beta.3':
+    resolution: {integrity: sha512-KA+gOBtbifRATmUa/Gpf5C2B2EJ0r4brHUT3XSgACeHREcuiObXH56xd+B3fFsEFbUT04VBEe6MuZiCtMp0tQg==}
+
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
 
   '@emnapi/runtime@2.0.0-beta.2':
     resolution: {integrity: sha512-JcrSPzPvZuNZvJqPTF9Fw25LbOJ8avzFVlaf2grmH4Cku0oGP47tRgqPZadcfj3YoZMHkFVnCYFbQM8I+i5QEw==}
+
+  '@emnapi/runtime@2.0.0-beta.3':
+    resolution: {integrity: sha512-ayb/PyyLzpwRyFVxeC0uoEHu59QlB1iWGcGsOpXQcaB/Dc+uGfBmNmpCHp3HmTT0t8lSsMmg3j7+tdJW/TlHjQ==}
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
@@ -703,6 +737,80 @@ packages:
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
+
+  '@open-spaced-repetition/binding-android-arm64@0.6.3':
+    resolution: {integrity: sha512-PA2Aeu7R1oAMeOrDdT+XFnhjpgcOt21DiivAxCJobCDUGEqPFeoJ/L6MwqddtQft+GwCZqFzCCRWag5xmb4CEQ==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [android]
+
+  '@open-spaced-repetition/binding-darwin-arm64@0.6.3':
+    resolution: {integrity: sha512-jUBK0TeVYX9ZaOEoZUVtE7WA/t81NGP8/YiiWAWkiC+l9y/BNCt++vfPnnPulD/czhdUj2EcgNQ0AHbvBQhmOw==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@open-spaced-repetition/binding-darwin-x64@0.6.3':
+    resolution: {integrity: sha512-GVBJn9viGR5Um3ZALNXfuMbHW3ba6uKGT1APonxMKojKYa05zoqbpWJ4EN8ea8oVRB9QlhsGbnxdhluzWhBI1g==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@open-spaced-repetition/binding-linux-arm64-gnu@0.6.3':
+    resolution: {integrity: sha512-hbwqIZCGOIUdQuQ7mD4W3sYkKeobkSEZlwRmi/18v1lbNS22jK+QTWrYSd3AjEdGk9SdIFZFL9MqVp9Y/JuJTQ==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@open-spaced-repetition/binding-linux-arm64-musl@0.6.3':
+    resolution: {integrity: sha512-YCuTVO1ZiQ9P1L/HLfaqs8H/ULTVJtaSyZUDY2Fa09Y+6YV5z+NvGYthw8Jn4fCUEZGuqdl27ThWbo7KG1/Tkw==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@open-spaced-repetition/binding-linux-x64-gnu@0.6.3':
+    resolution: {integrity: sha512-jP8hyvq15yEPVzSzOFLodcsAhSdqhHAC9YcgiJTjPR0si6mm4y8E/24by0dWvPqbllZSL1nwrDAeRSUHFHcGaQ==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@open-spaced-repetition/binding-linux-x64-musl@0.6.3':
+    resolution: {integrity: sha512-VCcwUwpoIiao5lkRGQHkhCpN9xj9BK8X+z0YntQGS9um9R91+Y4yr8pdR9ATIWDG7fm9pD5oPqpS1IPw17gmZg==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@open-spaced-repetition/binding-wasm32-wasi@0.6.3':
+    resolution: {integrity: sha512-ajtKlRl3A+hrVgBBBwWLK0oZGmeDcxjNN904fShc/NthXQ8eELLDram6RM6oeDEMJoYDMyWw80E5i/Sb+IKOCA==}
+    engines: {node: '>=24'}
+
+  '@open-spaced-repetition/binding-wasm32-wasip1@0.6.3':
+    resolution: {integrity: sha512-WUHs+TeFPJxC8QZ0gUUXaHAdGKkz+57WyPc1JZJL/M4iJQdc2AAo6ohpn3c8NqHp5SzEc1Gk6oybKjVjXitV3A==}
+    engines: {node: '>=24'}
+
+  '@open-spaced-repetition/binding-win32-arm64-msvc@0.6.3':
+    resolution: {integrity: sha512-VFHQLvmnMCCh3lX+vkk29Q5t0czt5lUCldyUGVvOus3tnokJI094tW+MgtV5UrjqYaTDhcp3QueuQg2h7hne7Q==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@open-spaced-repetition/binding-win32-x64-msvc@0.6.3':
+    resolution: {integrity: sha512-H1ATrjaSEzYo3zPPep2ioSkISm/RZ1/FOgC4Cqhz+x5YrEXg0XjebWnQd0zhw3x70D4pDDJPftNhxdD2ApFTxA==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [win32]
+
+  '@open-spaced-repetition/binding@0.6.2':
+    resolution: {integrity: sha512-vxI7eazhfDHThaQ0ZWBGSlAG1rFAaNcB76plQrWOI/yrZE6yVxT6sv8AUG4rWZYSj38+eJmdMn9sjNUju5zJWA==}
+    engines: {node: '>=24'}
+
+  '@open-spaced-repetition/srs-kit@1.0.1':
+    resolution: {integrity: sha512-3lByXcLQjnsfoovEQabKLrGQVmjEDjbJMF7f8/d8Zeak/kqCSLtPBKrmYdT8ZxDTqBIZ37lYBbKRcStse57a5Q==}
+    engines: {node: '>=20.0.0'}
 
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
@@ -1700,6 +1808,10 @@ packages:
   tr46@0.0.3:
     resolution: {integrity: sha512-N3WMsuqV66lT30CrXNbEjx4GEwlow3v6rr4mCcv6prnfwhS01rkgyFdjPNBYd9br7LpXV1+Emh01fHnq2Gdgrw==}
 
+  ts-fsrs@6.0.1:
+    resolution: {integrity: sha512-0p24HPUDf1THvanl/pyq2p0jfst111BKl9lB9p7NiByHhwkEPtNOkBUd6YV2jxiucI8cD/X9DnrQs1PbcrOFmQ==}
+    engines: {node: '>=24.0.0'}
+
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
@@ -1922,12 +2034,23 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
+  '@emnapi/core@2.0.0-beta.3':
+    dependencies:
+      '@emnapi/wasi-threads': 2.2.0
+      tslib: 2.9.1
+    optional: true
+
   '@emnapi/runtime@1.11.3':
     dependencies:
       tslib: 2.9.1
     optional: true
 
   '@emnapi/runtime@2.0.0-beta.2':
+    dependencies:
+      tslib: 2.9.1
+    optional: true
+
+  '@emnapi/runtime@2.0.0-beta.3':
     dependencies:
       tslib: 2.9.1
     optional: true
@@ -2137,6 +2260,13 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
+  '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@tybys/wasm-util': 0.10.5
+    optional: true
+
   '@noble/ciphers@1.3.0': {}
 
   '@noble/curves@1.9.7':
@@ -2144,6 +2274,63 @@ snapshots:
       '@noble/hashes': 1.8.0
 
   '@noble/hashes@1.8.0': {}
+
+  '@open-spaced-repetition/binding-android-arm64@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-darwin-arm64@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-darwin-x64@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-linux-arm64-gnu@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-linux-arm64-musl@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-linux-x64-gnu@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-linux-x64-musl@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-wasm32-wasi@0.6.3':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.6(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optional: true
+
+  '@open-spaced-repetition/binding-wasm32-wasip1@0.6.3':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.6(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optional: true
+
+  '@open-spaced-repetition/binding-win32-arm64-msvc@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding-win32-x64-msvc@0.6.3':
+    optional: true
+
+  '@open-spaced-repetition/binding@0.6.2':
+    optionalDependencies:
+      '@open-spaced-repetition/binding-android-arm64': 0.6.3
+      '@open-spaced-repetition/binding-darwin-arm64': 0.6.3
+      '@open-spaced-repetition/binding-darwin-x64': 0.6.3
+      '@open-spaced-repetition/binding-linux-arm64-gnu': 0.6.3
+      '@open-spaced-repetition/binding-linux-arm64-musl': 0.6.3
+      '@open-spaced-repetition/binding-linux-x64-gnu': 0.6.3
+      '@open-spaced-repetition/binding-linux-x64-musl': 0.6.3
+      '@open-spaced-repetition/binding-wasm32-wasi': 0.6.3
+      '@open-spaced-repetition/binding-wasm32-wasip1': 0.6.3
+      '@open-spaced-repetition/binding-win32-arm64-msvc': 0.6.3
+      '@open-spaced-repetition/binding-win32-x64-msvc': 0.6.3
+
+  '@open-spaced-repetition/srs-kit@1.0.1': {}
 
   '@oxc-project/types@0.156.0': {}
 
@@ -2959,6 +3146,10 @@ snapshots:
   tinyrainbow@3.2.0: {}
 
   tr46@0.0.3: {}
+
+  ts-fsrs@6.0.1:
+    dependencies:
+      '@open-spaced-repetition/srs-kit': 1.0.1
 
   tslib@2.9.1:
     optional: true

@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(24);
+SELECT plan(31);
 
 INSERT INTO auth.users (id) VALUES
     ('10000000-0000-4000-8000-000000000001'),
@@ -90,6 +90,39 @@ SELECT is(public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, f
 SELECT is(
     public.htn_sync_read((public.htn_sync_read(NULL, true)->>'cursor')::uuid, false)->'changes',
     '[]'::jsonb, 'Snapshot cursor resumes at the consistent tail');
+
+SELECT is(public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(),
+    jsonb_build_array(pg_temp.fixture_event(41, 41, '2016-12-31T23:59:60Z')))->'rejected'->0->>'code',
+    'INVALID_EVENT', 'New reviews require a normal second');
+SELECT is(public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(),
+    jsonb_build_array(pg_temp.fixture_event(42, 42, '2026-01-01T00:00:00.123999+05:45')))->'accepted',
+    '["20000000-0000-4000-8000-000000000042"]'::jsonb, 'Valid fractional offset remains accepted');
+
+RESET ROLE;
+INSERT INTO public.review_journal(owner_id, position, recorded_at, change)
+SELECT a.owner_id, g.position, now() - interval '31 days', a.change
+FROM (SELECT owner_id, change FROM public.review_journal
+      WHERE owner_id = '10000000-0000-4000-8000-000000000001' AND position = 1) a
+CROSS JOIN generate_series(4, 2001) g(position);
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SELECT is(public.htn_sync_read(NULL, true)->>'code', 'SNAPSHOT_UNAVAILABLE', 'Large journals remain bounded on the snapshot path');
+CREATE TEMP TABLE recovered_pages ON COMMIT DROP AS
+WITH RECURSIVE pages(page) AS (
+    SELECT public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false, true)
+    UNION ALL
+    SELECT public.htn_sync_read((page->>'nextCursor')::uuid, false, true)
+    FROM pages WHERE (page->>'hasMore')::boolean
+) SELECT page FROM pages;
+SELECT is((SELECT sum(jsonb_array_length(page->'changes')) FROM recovered_pages), 2000::bigint,
+    'All retained pages after the aged cursor are readable');
+SELECT is((SELECT page->>'nextCursor' FROM recovered_pages WHERE NOT (page->>'hasMore')::boolean),
+    (SELECT cursor::text FROM public.review_journal ORDER BY position DESC LIMIT 1), 'Retained pages reach the owner tail');
+SELECT ok(NOT has_function_privilege('anon', 'public.htn_sync_read(uuid,boolean,boolean)', 'EXECUTE'),
+    'Anonymous retained Pull is blocked');
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is(public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false, true)->>'code',
+    'INVALID_CURSOR', 'Retained Pull remains owner-scoped');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -11,6 +11,7 @@
   "dependencies": {
     "@htn/content": "workspace:*",
     "@htn/contracts": "workspace:*",
+    "@htn/fsrs": "workspace:*",
     "idb": "8.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

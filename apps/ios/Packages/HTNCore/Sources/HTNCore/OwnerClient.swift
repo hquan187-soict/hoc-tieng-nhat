@@ -43,21 +43,80 @@ public struct OwnerClient: Sendable {
         }
     }
 
+    public func synchronize(store: SQLiteSyncStore, in local: SyncSession, using owner: OwnerSession) async throws {
+        guard local.ownerId == owner.ownerId.uuidString.lowercased() else { throw SyncStoreError.invalidAccount }
+        if let batch = try await store.batch(local) {
+            let data = try await post("sync/push", body: batch, bearer: owner.accessToken)
+            try await store.acknowledge(JSONDecoder().decode(SyncAck.self, from: data), for: batch, in: local)
+        }
+        var cursor = try await store.read(local).cursor
+        var retained = cursor == nil
+        while true {
+            var query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
+            if retained { query.append(URLQueryItem(name: "retained", value: "true")) }
+            let data: Data
+            do {
+                data = try await get("sync/pull", query: query, bearer: owner.accessToken)
+            } catch let error as OwnerRequestError where error.status == 410 && !retained {
+                do {
+                    let data = try await get("sync/snapshot", bearer: owner.accessToken)
+                    try await store.install(JSONDecoder().decode(SyncSnapshot.self, from: data), from: cursor, in: local)
+                    return
+                } catch let error as OwnerRequestError where error.code == "SNAPSHOT_UNAVAILABLE" {
+                    retained = true
+                    continue
+                }
+            }
+            let page = try JSONDecoder().decode(SyncPullPage.self, from: data)
+            try await store.apply(page, in: local)
+            if !page.hasMore { return }
+            cursor = page.nextCursor
+            retained = true
+        }
+    }
+
+    public func saveRetention(_ retention: Double, id: UUID, using owner: OwnerSession) async throws {
+        struct Request: Encodable {
+            let configId: UUID
+            let retention: Double
+        }
+        _ = try await post("sync/memory/config", body: Request(configId: id, retention: retention), bearer: owner.accessToken)
+    }
+
+    public func undoReview(_ eventId: String, using owner: OwnerSession) async throws {
+        _ = try await post("sync/memory/undo", body: ["eventId": eventId], bearer: owner.accessToken)
+    }
+
+    private func get(_ path: String, query: [URLQueryItem] = [], bearer: String) async throws -> Data {
+        var parts = URLComponents(url: origin.appendingPathComponent("api/v1/" + path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { parts.queryItems = query }
+        return try await send(parts.url!, body: nil, bearer: bearer)
+    }
+
     private func post(_ path: String, body: some Encodable, bearer: String? = nil) async throws -> Data {
-        var request = URLRequest(url: origin.appendingPathComponent("api/v1/" + path),
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        try await send(origin.appendingPathComponent("api/v1/" + path), body: JSONEncoder().encode(body), bearer: bearer)
+    }
+
+    private func send(_ url: URL, body: Data?, bearer: String?) async throws -> Data {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
         if let bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONEncoder().encode(body)
         let (data, status) = try await transport(request)
-        guard (200...299).contains(status) else { throw OwnerRequestError(status: status) }
+        guard (200...299).contains(status) else {
+            let error = try? JSONDecoder().decode([String: String].self, from: data)
+            throw OwnerRequestError(status: status, code: error?["code"])
+        }
         return data
     }
 }
 
 public struct OwnerRequestError: Error, Equatable, Sendable {
     public let status: Int
+    public let code: String?
 }
 
 final class NoRedirects: NSObject, URLSessionTaskDelegate {
