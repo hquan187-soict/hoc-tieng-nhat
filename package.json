@@ -1,14 +1,17 @@
 {
-  "name": "hoc-tieng-nhat-spikes",
+  "name": "hoc-tieng-nhat",
   "private": true,
   "packageManager": "pnpm@12.15.0",
   "scripts": {
     "check": "pnpm -r check",
-    "build": "pnpm --filter @sp-01/web build",
-    "lint": "oxlint spikes/sp-01 --deny-warnings",
-    "test": "pnpm -r test"
+    "lint": "oxlint apps --deny-warnings",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "verify": "bash scripts/verify.sh",
+    "deploy:staging": "bash scripts/deploy-staging.sh"
   },
   "devDependencies": {
-    "oxlint": "1.95.0"
+    "oxlint": "1.95.0",
+    "supabase": "3.5.0"
   }
 }

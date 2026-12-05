@@ -46,3 +46,6 @@ coverage/
 # Local tool state.
 .pnpm-store/
 .impeccable/
+
+# Local product code graph.
+/graphify-out/

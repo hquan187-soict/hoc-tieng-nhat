@@ -1,5 +1,6 @@
 packages:
-  - spikes/sp-01/*
+  - apps/*
+  - packages/*
 allowBuilds:
   esbuild: true
   workerd: true

@@ -1,0 +1,27 @@
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+
+type Bindings = {
+  APP_ENV: 'local' | 'staging'
+  PILOT_DAU_LIMIT: number
+}
+
+const localWebOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173']
+const stagingWebOrigin = 'https://htn-web-staging.pages.dev'
+
+const app = new Hono<{ Bindings: Bindings }>()
+
+app.use('*', cors({
+  origin: (origin, c) => {
+    if (c.env.APP_ENV === 'staging' && origin === stagingWebOrigin) return origin
+    if (c.env.APP_ENV === 'local' && localWebOrigins.includes(origin)) return origin
+    return null
+  },
+  allowMethods: ['GET', 'OPTIONS'],
+}))
+
+app.get('/health', (c) => c.json({ status: 'ok' }))
+app.notFound((c) => c.json({ code: 'NOT_FOUND' }, 404))
+app.onError((_error, c) => c.json({ code: 'INTERNAL_ERROR' }, 500))
+
+export default app
