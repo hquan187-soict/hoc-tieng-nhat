@@ -11,6 +11,7 @@ bash scripts/check_g3_content_catalog.sh
 uv run --offline --no-project --with fsrs==6.3.3 --with typing-extensions==4.16.0 \
     python -B -m unittest discover -s spikes/sp-05
 swift test --package-path apps/ios/Packages/HTNCore --scratch-path build/swift
+bash scripts/verify_ios_ui.sh
 
 mkdir -p build
 database_workdir=$(mktemp -d "$PWD/build/htn-verify-XXXXXX")

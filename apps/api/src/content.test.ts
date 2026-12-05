@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, expect, test, vi } from 'vitest'
 import app from './index'
 
@@ -45,4 +46,19 @@ test('forwards an admin action only through the AAL2-enforcing RPC and maps appr
   expect((await app.request(path, init, env)).status).toBe(403)
   expect((await app.request(path, init, env)).status).toBe(409)
   expect(fetcher.mock.calls[0]?.[0]).toBe(env.SUPABASE_URL + '/rest/v1/rpc/htn_content_admin')
+})
+
+test('serves the exact fixture audio bytes identified by the public manifest', async () => {
+  const response = await app.request('/api/v1/content/audio', {}, env)
+  expect(response.status).toBe(200)
+  const manifest = await response.json() as { clips: { id: string; language: string; bytes: number; sha256: string }[] }
+  expect(manifest.clips.map((track) => track.language)).toEqual(['ja-JP', 'vi-VN'])
+  for (const clip of manifest.clips) {
+    const audio = await app.request('/api/v1/content/audio/' + clip.id, {}, env)
+    expect(audio.headers.get('Content-Type')).toBe('audio/wav')
+    const body = Buffer.from(await audio.arrayBuffer())
+    expect(body.length).toBe(clip.bytes)
+    expect(createHash('sha256').update(body).digest('hex')).toBe(clip.sha256)
+  }
+  expect((await app.request('/api/v1/content/audio/missing', {}, env)).status).toBe(404)
 })

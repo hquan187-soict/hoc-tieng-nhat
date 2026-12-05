@@ -126,6 +126,12 @@ public actor ContentPackStore {
         try read()?.active.verified()
     }
 
+    public func exportActive() throws -> Data? {
+        guard let envelope = try read()?.active else { return nil }
+        _ = try envelope.verified()
+        return try JSONEncoder().encode(envelope)
+    }
+
     @discardableResult
     public func install(_ data: Data) throws -> KnowledgePack {
         let incoming = try JSONDecoder().decode(PackEnvelope.self, from: data)
@@ -184,22 +190,45 @@ public struct ContentPackClient: Sendable {
         try JSONDecoder().decode(PackEnvelope.self, from: await download(version: version)).verified()
     }
 
-    public func download(version: Int? = nil) async throws -> Data {
+    public func download(
+        version: Int? = nil, allowsCellular: Bool = true,
+        progress: @Sendable (Int, Int?) async -> Void = { _, _ in }
+    ) async throws -> Data {
         let path = version.map { "api/v1/content/\($0)" } ?? "api/v1/content"
+        let data = try await receive(path, limit: 1_100_000, allowsCellular: allowsCellular, progress: progress)
+        if data == Data("null".utf8) { throw ContentPackError.noPack }
+        return data
+    }
+
+    public func audioManifest(allowsCellular: Bool) async throws -> Data {
+        try await receive("api/v1/content/audio", limit: 16_384, allowsCellular: allowsCellular)
+    }
+
+    public func audioClip(_ track: VerifiedPlaylist.Clip, allowsCellular: Bool) async throws -> Data {
+        try await receive("api/v1/content/audio/" + track.id, limit: track.bytes, allowsCellular: allowsCellular)
+    }
+
+    private func receive(
+        _ path: String, limit: Int, allowsCellular: Bool,
+        progress: @Sendable (Int, Int?) async -> Void = { _, _ in }
+    ) async throws -> Data {
         let request = URLRequest(url: origin.appendingPathComponent(path),
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.allowsCellularAccess = allowsCellular
+        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (stream, response) = try await session.bytes(for: request)
-        let limit = 1_100_000
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               response.expectedContentLength <= Int64(limit) else { throw ContentPackError.downloadFailed }
+        let expected = response.expectedContentLength > 0 ? Int(response.expectedContentLength) : nil
         var data = Data()
         for try await byte in stream {
             guard data.count < limit else { throw ContentPackError.invalidPack }
             data.append(byte)
+            if data.count.isMultiple(of: 16_384) { await progress(data.count, expected) }
         }
-        if data == Data("null".utf8) { throw ContentPackError.noPack }
+        await progress(data.count, expected)
         return data
     }
 }

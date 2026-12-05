@@ -34,8 +34,8 @@ private extension ExerciseQuestion.Kind {
 
 struct ExerciseLibrary: View {
     let pack: KnowledgePack
-    let content: ContentPackStore?
-    let account: MemoryAccount?
+    @ObservedObject var model: OfflineModel
+    let level: String
     @State private var history: [Attempt] = []
     @State private var historyError = ""
     @State private var kind: ExerciseQuestion.Kind?
@@ -48,7 +48,8 @@ struct ExerciseLibrary: View {
 
     var body: some View {
         Section("Bài tập") {
-            let questions = pack.exercises()
+            let units = Set(pack.entries.filter { $0.level == level }.flatMap { $0.senses.map(\.unitId) })
+            let questions = pack.exercises().filter { units.contains($0.question.unitId) }
             if questions.isEmpty { Text("Chưa có câu hỏi được phát hành.") }
             else {
                 let kinds = ExerciseQuestion.Kind.allCases.filter { kind in questions.contains { $0.question.kind == kind } }
@@ -58,10 +59,10 @@ struct ExerciseLibrary: View {
                 }
                 NavigationLink("Bắt đầu luyện") {
                     let selection = kind.map { selected in questions.filter { $0.question.kind == selected } } ?? questions
-                    ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, record: save)
+                    ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, record: recorder(), finished: model.finishStudy)
                 }
                 NavigationLink("Làm đề luyện") {
-                    ExerciseSession(questions: questions, exam: true, record: save)
+                    ExerciseSession(questions: questions, exam: true, record: recorder(), finished: model.finishStudy)
                 }
             }
         }
@@ -69,7 +70,7 @@ struct ExerciseLibrary: View {
             if history.isEmpty { Text("Chưa có câu đã làm.") }
             ForEach(history) { row in
                 NavigationLink {
-                    ExerciseReview(event: row.event, status: row.status, content: content)
+                    ExerciseReview(event: row.event, status: row.status, content: model.content)
                 } label: {
                     VStack(alignment: .leading) {
                         Text(row.event.outcome.title + " · Bản \(row.event.contentVersion)")
@@ -79,32 +80,21 @@ struct ExerciseLibrary: View {
             }
             if !historyError.isEmpty { Text(historyError) }
         }
-        .task(id: account?.local.sessionId) { await refreshHistory() }
+        .task(id: model.reviews?.pending.count) { refreshHistory() }
+        .onChange(of: model.reviews?.cursor) { _, _ in refreshHistory() }
     }
 
-    @State private var guest: (store: SQLiteSyncStore, session: SyncSession)?
-
-    private func target() async throws -> (SQLiteSyncStore, SyncSession) {
-        if let account { return (account.store, account.local) }
-        if let guest { return (guest.store, guest.session) }
-        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                 appropriateFor: nil, create: true)
-        let store = try SQLiteSyncStore(url: folder.appendingPathComponent("review-sync.sqlite"))
-        let session = try await store.activateGuest()
-        guest = (store, session)
-        return (store, session)
+    private func recorder() -> (SyncReviewEvent) async throws -> Void {
+        let scope = model.session
+        return { draft in
+            guard let scope else { throw SyncStoreError.inactiveSession }
+            try await model.saveExercise(draft, scope: scope)
+            refreshHistory()
+        }
     }
 
-    private func save(_ draft: SyncReviewEvent) async throws {
-        let (store, session) = try await target()
-        try await store.enqueue(draft, in: session, usingCurrentScheduler: true)
-        await refreshHistory()
-    }
-
-    private func refreshHistory() async {
-        do {
-            let (store, session) = try await target()
-            let rows = try await store.read(session)
+    private func refreshHistory() {
+        if let rows = model.reviews {
             let invalidated = Set(rows.journal.compactMap { entry in
                 entry.change.type == "review.invalidated" ? entry.change.targetEventId?.lowercased() : nil
             })
@@ -123,8 +113,8 @@ struct ExerciseLibrary: View {
             history = attempts.values.filter { $0.event.questionRevisionId?.hasPrefix("p06-") == true }
                 .sorted { $0.event.occurredAt > $1.event.occurredAt }
             historyError = ""
-        } catch {
-            if !Task.isCancelled { historyError = "Chưa đọc được lịch sử trên máy." }
+        } else {
+            history = []
         }
     }
 }
@@ -173,6 +163,7 @@ private struct ExerciseSession: View {
     let questions: [Exercise]
     let exam: Bool
     let record: (SyncReviewEvent) async throws -> Void
+    let finished: () async -> Void
     @State private var results: [ExerciseResult] = []
     @Environment(\.dismiss) private var dismiss
 
@@ -195,7 +186,7 @@ private struct ExerciseSession: View {
                         }
                     }
                     Button("Về Bài tập") { dismiss() }
-                }
+                }.task { await finished() }
             }
         }
         .navigationTitle(exam ? "Làm đề luyện" : "Luyện tập")

@@ -45,7 +45,7 @@ public struct OwnerClient: Sendable {
 
     public func synchronize(store: SQLiteSyncStore, in local: SyncSession, using owner: OwnerSession) async throws {
         guard local.ownerId == owner.ownerId.uuidString.lowercased() else { throw SyncStoreError.invalidAccount }
-        if let batch = try await store.batch(local) {
+        while let batch = try await store.batch(local) {
             let data = try await post("sync/push", body: batch, bearer: owner.accessToken)
             try await store.acknowledge(JSONDecoder().decode(SyncAck.self, from: data), for: batch, in: local)
         }

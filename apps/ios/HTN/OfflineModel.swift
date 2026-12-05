@@ -1,0 +1,259 @@
+import HTNCore
+import Network
+import SwiftUI
+
+@MainActor
+final class OfflineModel: ObservableObject {
+    @Published private(set) var pack: KnowledgePack?
+    @Published private(set) var quick: QuickReview?
+    @Published private(set) var exercise: Exercise?
+    @Published private(set) var reviews: StoredReviews?
+    @Published private(set) var projection: MemoryProjection?
+    @Published private(set) var session: SyncSession?
+    @Published private(set) var owner: OwnerSession?
+    @Published private(set) var online = false
+    @Published private(set) var connecting = false
+    @Published private(set) var syncStatus = ""
+    @Published private(set) var studyStatus = ""
+    @Published private(set) var lastSync: Date?
+    @Published private(set) var packProgress: Double?
+    @Published private(set) var downloading = false
+    @Published private(set) var packStatus = ""
+    @Published private(set) var content: ContentPackStore?
+    @Published private(set) var audioStore: OfflineAudioStore?
+
+    let api = OwnerClient(origin: htnAPIOrigin)
+    let downloads = ContentPackClient(origin: htnAPIOrigin)
+    private var reviewStore: SQLiteSyncStore?
+    private let network = NWPathMonitor()
+    private var started = false
+    private var authenticatedSyncPending = false
+
+    func open() async {
+        guard !started else { return }
+        started = true
+        var testID: UUID?
+        do {
+            var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true)
+            #if DEBUG && targetEnvironment(simulator)
+            let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "--htn-uitest"), arguments.indices.contains(index + 1),
+               let id = UUID(uuidString: arguments[index + 1]) {
+                testID = id
+                folder = folder.appendingPathComponent("HTN-P08-UITest", isDirectory: true)
+                    .appendingPathComponent(id.uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            #endif
+            let store = try SQLiteSyncStore(url: folder.appendingPathComponent("review-sync.sqlite"))
+            let cached = ContentPackStore(file: folder.appendingPathComponent("active-content.json"))
+            reviewStore = store
+            content = cached
+            audioStore = OfflineAudioStore(directory: folder.appendingPathComponent("offline-audio", isDirectory: true))
+            session = try await store.resumeLocal()
+            do { pack = try await cached.active() }
+            catch { packStatus = "Không đọc được gói trên máy. Tải lại để tiếp tục." }
+            await reloadLocal()
+        } catch { studyStatus = "Chưa mở được kho dữ liệu trên máy." }
+        if testID == nil {
+            network.pathUpdateHandler = { [weak self] path in
+                let available = path.status == .satisfied
+                Task { @MainActor [weak self] in
+                    self?.online = available
+                    if available { await self?.synchronize() }
+                }
+            }
+            network.start(queue: DispatchQueue(label: "htn.network"))
+        }
+    }
+
+    func reloadLocal() async {
+        guard let store = reviewStore, let session else { return }
+        do {
+            let rows = try await store.read(session)
+            let value = try MemoryEngine.replay(rows.journal,
+                pending: rows.pending.filter { $0.rejection == nil }.map(\.event),
+                previewAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+            let savedPack: KnowledgePack?
+            if let version = rows.quickReview?.version, pack?.version != version {
+                savedPack = try await content?.archived(version: version)
+            } else { savedPack = pack }
+            guard self.session == session else { return }
+            reviews = rows
+            projection = value
+            quick = rows.quickReview
+            exercise = savedPack?.exercises(includeInvalid: true).first { $0.id == rows.quickReview?.revision }
+        } catch { if self.session == session { studyStatus = "Chưa đọc được dữ liệu học trên máy." } }
+    }
+
+    func login(email: String, password: String) async {
+        guard let store = reviewStore, !connecting else { return }
+        connecting = true
+        defer { connecting = false }
+        syncStatus = "Đang đăng nhập…"
+        do {
+            let remote = try await api.login(email: email, password: password)
+            let next = try await store.activate(ownerId: remote.ownerId.uuidString)
+            session = next
+            lastSync = nil
+            owner = remote
+            await reloadLocal()
+            await performSync(store: store, session: next, owner: remote)
+        } catch { syncStatus = "Đăng nhập chưa thành công. Lượt học trên máy vẫn được giữ." }
+    }
+
+    func logout() async {
+        guard let store = reviewStore, let current = session, !connecting else { return }
+        connecting = true
+        defer { connecting = false }
+        let previous = owner
+        do {
+            try await store.logout(current)
+            let guest = try await store.activateGuest()
+            owner = nil
+            session = guest
+            lastSync = nil
+            syncStatus = "Đã thoát trên máy."
+            await reloadLocal()
+        } catch { syncStatus = "Chưa khóa được dữ liệu trên máy."; return }
+        if let previous { try? await api.logout(previous) }
+    }
+
+    func synchronize() async {
+        guard let owner, let session, let reviewStore else { return }
+        if connecting { authenticatedSyncPending = true; return }
+        guard online else { syncStatus = "Chờ kết nối. Lượt học đã được lưu."; return }
+        connecting = true
+        await performSync(store: reviewStore, session: session, owner: owner)
+        connecting = false
+        if authenticatedSyncPending {
+            authenticatedSyncPending = false
+            if self.owner != nil { await synchronize() }
+        }
+    }
+
+    private func performSync(store: SQLiteSyncStore, session: SyncSession, owner: OwnerSession) async {
+        syncStatus = "Đang đồng bộ…"
+        do {
+            try await api.importGuest(store: store, in: session, using: owner)
+            try await api.synchronize(store: store, in: session, using: owner)
+            let rows = try await store.read(session)
+            lastSync = Date()
+            syncStatus = rows.pending.contains { $0.rejection != nil }
+                ? "Có lượt máy chủ từ chối. Bản ghi vẫn được giữ." : "Đã cập nhật lịch sử."
+        } catch let error as OwnerRequestError where error.status == 401 || error.status == 403 {
+            self.owner = nil
+            syncStatus = "Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."
+        } catch {
+            syncStatus = "Chưa đồng bộ xong. Lượt học trên máy vẫn được giữ."
+        }
+        await reloadLocal()
+    }
+
+    func saveExercise(_ draft: SyncReviewEvent, scope: SyncSession) async throws {
+        guard let store = reviewStore, session == scope else { throw SyncStoreError.inactiveSession }
+        try await store.enqueue(draft, in: scope, usingCurrentScheduler: true)
+        await reloadLocal()
+    }
+
+    func finishStudy() async { if owner != nil { await synchronize() } }
+
+    func startQuick(_ minutes: Int) async {
+        guard let store = reviewStore, let session, let pack else { return }
+        let level = UserDefaults.standard.string(forKey: "htn-study-level") ?? "N5"
+        let units = Set(pack.entries.filter { $0.level == level }.flatMap { $0.senses.map(\.unitId) })
+        var bank = pack.exercises().filter { units.contains($0.question.unitId) && $0.question.mode == .recall && $0.question.audio == nil }
+        let due = Set(projection?.units.filter { ($0.card?.dueMs ?? .max) <= Int64(Date().timeIntervalSince1970 * 1000) }
+            .map(\.memoryUnitId) ?? [])
+        bank = bank.filter { due.contains($0.question.unitId) } + bank.filter { !due.contains($0.question.unitId) }
+        do {
+            _ = try await store.startQuickReview(minutes: minutes, version: pack.version,
+                                                 cards: Array(bank.prefix(minutes * 5)).map(\.id), in: session)
+            studyStatus = ""
+            await reloadLocal()
+        } catch { studyStatus = "Chưa tạo được phiên. Kiểm tra gói học liệu đã tải." }
+    }
+
+    func reveal(_ item: QuickReview) async {
+        guard let store = reviewStore, let session else { return }
+        do {
+            quick = try await store.revealQuickReview(id: item.id, eventId: item.eventId, in: session)
+            studyStatus = ""
+        } catch { studyStatus = "Chưa lưu được vị trí thẻ. Thử lại." }
+    }
+
+    func rate(_ item: QuickReview, exercise: Exercise, rating: Int) async {
+        guard let store = reviewStore, let session else { return }
+        do {
+            let next = try await store.rateQuickReview(id: item.id, eventId: item.eventId, exercise: exercise,
+                                                       rating: rating, at: .now, in: session)
+            studyStatus = ""
+            await reloadLocal()
+            if next.finished { await finishStudy() }
+        } catch { studyStatus = "Chưa lưu được lượt ôn. Thẻ hiện tại vẫn được giữ." }
+    }
+
+    func tick(_ item: QuickReview) async {
+        guard let store = reviewStore, let session else { return }
+        do {
+            let next = try await store.tickQuickReview(id: item.id, seconds: 1, at: .now, in: session)
+            guard self.session == session else { return }
+            if quick?.position == next.position, quick?.revealed == next.revealed { quick = next }
+            if next.finished {
+                await reloadLocal()
+                await finishStudy()
+            }
+        } catch { if self.session == session { studyStatus = "Chưa lưu được thời lượng phiên." } }
+    }
+
+    func downloadPack(allowsCellular: Bool) async {
+        guard let content, !downloading else { return }
+        guard quick?.finished != false else {
+            packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
+            return
+        }
+        downloading = true
+        packProgress = nil
+        packStatus = ""
+        defer { downloading = false }
+        do {
+            let data = try await downloads.download(allowsCellular: allowsCellular) { [weak self] total, expected in
+                await self?.receivedPackBytes(total, expected: expected)
+            }
+            pack = try await content.install(data)
+            packStatus = "Đã xác minh gói và lưu trên iPhone."
+            await reloadLocal()
+        } catch ContentPackError.noPack { packStatus = "Chưa có gói được phát hành." }
+        catch is CancellationError { packStatus = "Đã dừng tải. Gói trên máy vẫn dùng được." }
+        catch { packStatus = "Tải hoặc xác minh thất bại. Gói đang dùng vẫn được giữ." }
+    }
+
+    private func receivedPackBytes(_ total: Int, expected: Int?) {
+        packProgress = expected.map { Double(total) / Double($0) }
+        packStatus = "Đã nhận \(total / 1024) KB"
+    }
+
+    func rollback() async {
+        guard quick?.finished != false, let content else {
+            packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
+            return
+        }
+        do {
+            if let prior = try await content.rollback() { pack = prior; packStatus = "Đã khôi phục bản trước." }
+            else { packStatus = "Chưa có bản trước." }
+        } catch { packStatus = "Chưa khôi phục được. Gói đang dùng vẫn được giữ." }
+        await reloadLocal()
+    }
+
+    #if DEBUG
+    func installSample() async {
+        guard let content, pack == nil, let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "OfflineFixture") else { return }
+        do {
+            pack = try await content.install(Data(contentsOf: url))
+            packStatus = "Đã cài gói giả trên máy."
+            await reloadLocal()
+        } catch { packStatus = "Gói thử thất bại khi xác minh." }
+    }
+    #endif
+}

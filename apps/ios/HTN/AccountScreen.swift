@@ -23,116 +23,48 @@ enum DeviceTheme: String, CaseIterable {
 
 struct AccountScreen: View {
     @Binding var theme: DeviceTheme
-    @Binding var memoryAccount: MemoryAccount?
+    @ObservedObject var model: OfflineModel
+    @ObservedObject var reminders: LocalReminders
     @State private var email = ""
     @State private var password = ""
-    @State private var owner: OwnerSession?
-    @State private var local: SyncSession?
-    @State private var store: SQLiteSyncStore?
-    @State private var working = false
-    @State private var needsRetry = false
-    @State private var status = ""
-
-    private let client = OwnerClient(origin: htnAPIOrigin)
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Tài khoản") {
-                    if let owner {
+                Section("Tài khoản và đồng bộ") {
+                    if model.owner != nil {
                         Text("Đã đăng nhập.")
-                        if needsRetry { Button("Thử nhập lại") { Task { await importGuest(owner) } } }
-                        Button("Đăng xuất") { Task { await signOut(owner) } }
+                        Button("Đồng bộ ngay") { Task { await model.synchronize() } }
+                            .disabled(!model.online)
                     } else {
-                        Text("Bạn đang dùng chế độ khách. Lượt học được giữ trên thiết bị này.")
-                        TextField("Email", text: $email)
-                            .textContentType(.username)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Mật khẩu", text: $password)
-                            .textContentType(.password)
-                        Button("Đăng nhập") { Task { await signIn() } }
-                            .disabled(email.isEmpty || password.isEmpty)
+                        Text(model.session?.ownerId == "guest" ? "Đang học với tư cách khách. Lượt học được giữ trên iPhone."
+                             : "Đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến.")
+                        TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("Mật khẩu", text: $password).textContentType(.password)
+                        Button("Đăng nhập") {
+                            let entered = password
+                            password = ""
+                            Task { await model.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: entered) }
+                        }.disabled(!model.online || email.isEmpty || password.isEmpty)
                     }
-                    if working {
-                        ProgressView("Đang xử lý…")
-                    } else if !status.isEmpty {
-                        Text(status).foregroundStyle(.secondary)
+                    if let session = model.session, session.ownerId != "guest" {
+                        Button("Đăng xuất") { Task { await model.logout() } }
                     }
-                }
-                .disabled(working)
+                    Text("\(model.reviews?.pending.count ?? 0) lượt chờ đồng bộ")
+                    if let time = model.lastSync { LabeledContent("Lần cập nhật", value: time.formatted(date: .omitted, time: .shortened)) }
+                    if model.connecting { ProgressView("Đang xử lý…") }
+                    if !model.syncStatus.isEmpty { Text(model.syncStatus).foregroundStyle(.secondary) }
+                }.disabled(model.connecting)
+                ReminderSettings(reminders: reminders, completed: model.reviews?.lastQuickCompletion)
                 Section("Cài đặt") {
                     Picker("Giao diện", selection: $theme) {
                         ForEach(DeviceTheme.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     NavigationLink("Mẫu giao diện") { FoundationPreview() }
                 }
-            }
-            .navigationTitle("Cá nhân")
+            }.navigationTitle("Cá nhân")
         }
-    }
-
-    private func signIn() async {
-        working = true
-        status = ""
-        defer { working = false }
-        let entered = password
-        password = ""
-        let signedIn: OwnerSession
-        do {
-            signedIn = try await client.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: entered)
-        } catch {
-            status = "Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại."
-            return
-        }
-        owner = signedIn
-        do {
-            let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                     appropriateFor: nil, create: true)
-            let database = try SQLiteSyncStore(url: folder.appendingPathComponent("review-sync.sqlite"))
-            let session = try await database.activate(ownerId: signedIn.ownerId.uuidString)
-            local = session
-            store = database
-            memoryAccount = MemoryAccount(owner: signedIn, store: database, local: session)
-            await importGuest(signedIn)
-        } catch {
-            status = "Không mở được kho dữ liệu trên máy. Đăng xuất rồi thử lại."
-        }
-    }
-
-    private func importGuest(_ signedIn: OwnerSession) async {
-        guard let store, let local else { return }
-        working = true
-        status = ""
-        defer { working = false }
-        do {
-            try await client.importGuest(store: store, in: local, using: signedIn)
-            needsRetry = false
-        } catch {
-            needsRetry = true
-            status = "Chưa nhập xong dữ liệu khách. Lượt chưa xác nhận vẫn được giữ trên máy."
-        }
-    }
-
-    private func signOut(_ signedIn: OwnerSession) async {
-        working = true
-        status = ""
-        defer { working = false }
-        if let local, let store {
-            do { try await store.logout(local) }
-            catch {
-                status = "Chưa khóa được dữ liệu trên máy. Thử đăng xuất lại."
-                return
-            }
-        }
-        owner = nil
-        memoryAccount = nil
-        local = nil
-        store = nil
-        needsRetry = false
-        do { try await client.logout(signedIn) }
-        catch { status = "Đã thoát trên máy này. Máy chủ chưa xác nhận đăng xuất." }
     }
 }
 

@@ -1,37 +1,66 @@
 import HTNCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct KnowledgeScreen: View {
-    let account: MemoryAccount?
-    @State private var store: ContentPackStore?
-    @State private var pack: KnowledgePack?
+    @ObservedObject var model: OfflineModel
+    @ObservedObject var player: OfflinePlayer
+    @AppStorage("htn-study-level") private var level = "N5"
+    @AppStorage("htn-cellular-download") private var cellular = false
     @State private var query = ""
-    @State private var status = ""
-    @State private var busy = false
-
-    private let client = ContentPackClient(origin: htnAPIOrigin)
+    @State private var confirmUpdate = false
+    @State private var transfer: Task<Void, Never>?
+    @State private var exported: PackDocument?
+    @State private var showExport = false
+    @State private var exportStatus = ""
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Học liệu trên thiết bị") {
-                    if let pack { Text("Bản học liệu \(pack.version)") }
-                    else { Text("Chưa tải học liệu.") }
-                    Button("Tải bản học liệu mới nhất") { Task { await refresh() } }
-                        .disabled(busy || store == nil)
-                    if pack != nil {
-                        Button("Khôi phục bản trước") { Task { await rollback() } }
-                            .disabled(busy)
+                Section("Học liệu trên iPhone") {
+                    Picker("Cấp độ học", selection: $level) {
+                        ForEach(["N5", "N4", "N3"], id: \.self) { Text($0).tag($0) }
                     }
-                    if busy { ProgressView("Đang tải…") }
-                    if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                    Toggle("Cho tải qua dữ liệu di động", isOn: $cellular)
+                    if let pack = model.pack {
+                        Text("Bản \(pack.version) · \(pack.entries.count) mục · " +
+                             Set(pack.entries.map(\.level)).sorted().joined(separator: ", "))
+                    } else { Text("Chưa tải học liệu.") }
+                    Button(model.pack == nil ? "Tải bản học liệu mới nhất" : "Cập nhật học liệu…") {
+                        if model.pack == nil { download() } else { confirmUpdate = true }
+                    }.disabled(!model.online || model.downloading)
+                    if model.pack != nil {
+                        Button("Khôi phục bản trước") { Task { await model.rollback() } }.disabled(model.downloading)
+                        Button("Xuất gói ra Tệp") { Task {
+                            do {
+                                guard let data = try await model.content?.exportActive() else { return }
+                                exported = PackDocument(data: data)
+                                showExport = true
+                            } catch { exportStatus = "Chưa đọc được gói để xuất." }
+                        } }
+                    }
+                    if model.downloading {
+                        if let progress = model.packProgress { ProgressView(value: progress) }
+                        else { ProgressView("Đang tải…") }
+                        Button("Dừng tải") { transfer?.cancel() }
+                    }
+                    if !model.packStatus.isEmpty { Text(model.packStatus).foregroundStyle(.secondary) }
+                    if !exportStatus.isEmpty { Text(exportStatus).foregroundStyle(.secondary) }
+                    #if DEBUG
+                    if model.pack == nil {
+                        Button("Cài gói thử P08") { Task { await model.installSample() } }.disabled(model.downloading)
+                    }
+                    #endif
                 }
-                if let pack {
-                    ExerciseLibrary(pack: pack, content: store, account: account)
-                        .id(account?.local.sessionId)
+                Section("Nghe") {
+                    NavigationLink("Playlist ngoại tuyến") { OfflineAudioScreen(model: model, player: player, cellular: cellular) }
+                }
+                if let pack = model.pack {
+                    ExerciseLibrary(pack: pack, model: model, level: level)
+                        .id(model.session?.sessionId)
                     Section("Kết quả") {
-                        let matches = pack.search(query)
-                        if matches.isEmpty { Text("Không tìm thấy học liệu phù hợp.") }
+                        let matches = pack.search(query).filter { $0.level == level }
+                        if matches.isEmpty { Text("Không tìm thấy học liệu ở cấp độ này.") }
                         ForEach(matches) { entry in
                             NavigationLink {
                                 KnowledgeDetail(entry: entry, entries: pack.entries)
@@ -48,41 +77,30 @@ struct KnowledgeScreen: View {
             }
             .searchable(text: $query, prompt: "Kana, romaji hoặc tiếng Việt")
             .navigationTitle("Học")
-            .task {
-                guard store == nil else { return }
-                do {
-                    let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                             appropriateFor: nil, create: true)
-                    let content = ContentPackStore(file: folder.appendingPathComponent("active-content.json"))
-                    store = content
-                    pack = try await content.active()
-                } catch {
-                    status = "Chưa đọc được bản học liệu trên máy."
-                }
+            .confirmationDialog("Kiểm tra và cài gói mới?", isPresented: $confirmUpdate) {
+                Button("Tải và xác minh") { download() }
+            } message: { Text("Nếu tải hoặc kiểm tra lỗi, bạn vẫn dùng được bản hiện tại.") }
+            .fileExporter(isPresented: $showExport, document: exported, contentType: .json,
+                          defaultFilename: "htn-hoc-lieu") { result in
+                if case .failure = result { exportStatus = "Chưa xuất được gói." }
             }
         }
     }
 
-    private func refresh() async {
-        guard let store else { return }
-        busy = true
-        status = ""
-        defer { busy = false }
-        do { pack = try await store.install(client.download()) }
-        catch ContentPackError.noPack { status = "Chưa có bản học liệu được phát hành." }
-        catch { status = "Chưa tải được học liệu mới. Bạn có thể dùng bản đã lưu trên máy." }
+    private func download() {
+        transfer = Task { await model.downloadPack(allowsCellular: cellular) }
     }
+}
 
-    private func rollback() async {
-        guard let store else { return }
-        busy = true
-        status = ""
-        defer { busy = false }
-        do {
-            if let restored = try await store.rollback() { pack = restored }
-            else { status = "Chưa có bản trước để khôi phục." }
-        } catch { status = "Chưa khôi phục được. Bản đang dùng vẫn được giữ." }
+private struct PackDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    let data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let contents = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = contents
     }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
 private struct KnowledgeDetail: View {

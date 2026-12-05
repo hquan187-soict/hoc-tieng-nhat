@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { isObject } from '@htn/contracts'
 import { PACK_BYTES } from '@htn/content'
 import { bearerOf, upstream } from './auth'
+import { audioBytes, offlineAudio } from './offline-audio'
 
 type Env = { Bindings: { SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string } }
 const content = new Hono<Env>()
@@ -26,6 +27,12 @@ content.use('*', async (c, next) => {
   await next()
 })
 
+content.get('/content/audio', (c) => c.json(offlineAudio))
+content.get('/content/audio/:id', (c) => {
+  const body = audioBytes(c.req.param('id'))
+  return body ? c.body(body, 200, { 'Content-Type': 'audio/wav', 'Content-Length': String(body.length) })
+    : c.json({ code: 'NOT_FOUND' }, 404)
+})
 content.get('/content', async (c) => contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', {})))
 content.get('/content/:version', async (c) => {
   const version = c.req.param('version')

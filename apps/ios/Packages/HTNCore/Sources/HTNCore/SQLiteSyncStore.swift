@@ -17,6 +17,8 @@ public struct StoredReviews: Codable, Sendable {
     public internal(set) var cursor: String?
     public internal(set) var journal: [SyncJournalEntry] = []
     var nextSequence = 1
+    public internal(set) var quickReview: QuickReview?
+    public internal(set) var lastQuickCompletion: Date?
 }
 
 public actor SQLiteSyncStore {
@@ -37,6 +39,14 @@ public actor SQLiteSyncStore {
         try start(guest)
     }
 
+    public func resumeLocal() throws -> SyncSession {
+        if let session = try database.read(SyncSession.self, key: sessionKey),
+           try database.read(StoredReviews.self, key: accountKey(session)) != nil {
+            return session
+        }
+        return try activateGuest()
+    }
+
     private func start(_ ownerId: String) throws -> SyncSession {
         let session = SyncSession(ownerId: ownerId.lowercased(), sessionId: UUID())
         return try database.transaction {
@@ -53,7 +63,7 @@ public actor SQLiteSyncStore {
         try database.transaction {
             if try database.read(SyncSession.self, key: sessionKey) == session {
                 var account = try current(session)
-                if account.pending.isEmpty {
+                if account.pending.isEmpty && account.quickReview == nil {
                     try database.delete(key: accountKey(session))
                 } else {
                     account.cursor = nil
@@ -72,22 +82,85 @@ public actor SQLiteSyncStore {
     @discardableResult
     public func enqueue(_ draft: SyncReviewEvent, in session: SyncSession, usingCurrentScheduler: Bool = false) throws -> SyncReviewEvent {
         try update(session) { account in
-            let prior = account.pending.first { $0.event.eventId.lowercased() == draft.eventId.lowercased() }
-            var event = draft
-            event.deviceSequence = prior?.event.deviceSequence ?? account.nextSequence
-            if usingCurrentScheduler {
-                event.schedulerConfigId = prior?.event.schedulerConfigId ?? account.journal.last {
-                    $0.change.type == "scheduler.configured"
-                }?.change.configId ?? MemoryEngine.defaultConfigId
+            try append(draft, into: &account, usingCurrentScheduler: usingCurrentScheduler)
+        }
+    }
+
+    private func append(_ draft: SyncReviewEvent, into account: inout StoredReviews,
+                        usingCurrentScheduler: Bool) throws -> SyncReviewEvent {
+        let prior = account.pending.first { $0.event.eventId.lowercased() == draft.eventId.lowercased() }
+        var event = draft
+        event.deviceSequence = prior?.event.deviceSequence ?? account.nextSequence
+        if usingCurrentScheduler {
+            event.schedulerConfigId = prior?.event.schedulerConfigId ?? account.journal.last {
+                $0.change.type == "scheduler.configured"
+            }?.change.configId ?? MemoryEngine.defaultConfigId
+        }
+        guard event.isValid else { throw SyncStoreError.invalidEvent }
+        if let prior {
+            guard prior.event == event else { throw SyncStoreError.conflictingEvent }
+            return prior.event
+        }
+        account.nextSequence += 1
+        account.pending.append(PendingReview(event: event))
+        return event
+    }
+
+    public func startQuickReview(minutes: Int, version: Int, cards: [String], in session: SyncSession) throws -> QuickReview {
+        guard [1, 3, 5].contains(minutes), version > 0, !cards.isEmpty,
+              cards.count <= 30, Set(cards).count == cards.count else { throw SyncStoreError.invalidEvent }
+        return try update(session) { account in
+            if let previous = account.quickReview, !previous.finished { return previous }
+            let quick = QuickReview(minutes: minutes, version: version, cards: cards)
+            account.quickReview = quick
+            return quick
+        }
+    }
+
+    public func revealQuickReview(id: UUID, eventId: UUID, in session: SyncSession) throws -> QuickReview {
+        try update(session) { account in
+            guard var quick = account.quickReview, quick.id == id, quick.eventId == eventId,
+                  quick.revision != nil else { throw SyncStoreError.staleResponse }
+            quick.revealed = true
+            account.quickReview = quick
+            return quick
+        }
+    }
+
+    public func tickQuickReview(id: UUID, seconds: Int, at date: Date, in session: SyncSession) throws -> QuickReview {
+        try update(session) { account in
+            guard var quick = account.quickReview, quick.id == id else { throw SyncStoreError.staleResponse }
+            guard !quick.finished else { return quick }
+            quick.activeSeconds = min(quick.activeSeconds + max(0, min(seconds, 5)), quick.minutes * 60)
+            if quick.activeSeconds == quick.minutes * 60 {
+                quick.finished = true
+                if quick.position > 0 { account.lastQuickCompletion = date }
             }
-            guard event.isValid else { throw SyncStoreError.invalidEvent }
-            if let prior {
-                guard prior.event == event else { throw SyncStoreError.conflictingEvent }
-                return prior.event
-            }
-            account.nextSequence += 1
-            account.pending.append(PendingReview(event: event))
-            return event
+            account.quickReview = quick
+            return quick
+        }
+    }
+
+    public func rateQuickReview(id: UUID, eventId: UUID, exercise: Exercise, rating: Int,
+                                at date: Date, in session: SyncSession) throws -> QuickReview {
+        try update(session) { account in
+            guard var quick = account.quickReview, quick.id == id,
+                  quick.eventId == eventId, quick.revision == exercise.id, quick.revealed,
+                  quick.version == exercise.version, exercise.question.mode == .recall,
+                  (1...4).contains(rating) else { throw SyncStoreError.staleResponse }
+            let event = SyncReviewEvent(eventId: eventId.uuidString.lowercased(), memoryUnitId: exercise.question.unitId,
+                occurredAt: date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                schedulerConfigId: MemoryEngine.defaultConfigId, contentVersion: exercise.version,
+                outcome: rating == 1 ? .incorrect : .correctIndependent, rating: rating,
+                mode: .recall, questionRevisionId: exercise.id)
+            _ = try append(event, into: &account, usingCurrentScheduler: true)
+            quick.position += 1
+            quick.eventId = UUID()
+            quick.revealed = false
+            quick.finished = quick.position == quick.cards.count
+            account.quickReview = quick
+            if quick.finished { account.lastQuickCompletion = date }
+            return quick
         }
     }
 
@@ -125,9 +198,18 @@ public actor SQLiteSyncStore {
                 return claimed
             }
             if let claimed = try database.read(StoredReviews.self, key: guestKey), !claimed.pending.isEmpty {
-                try database.write(claimed, key: key)
-                try database.delete(key: guestKey)
-                return claimed
+                var transfer = claimed
+                transfer.quickReview = nil
+                transfer.lastQuickCompletion = nil
+                try database.write(transfer, key: key)
+                if claimed.quickReview != nil {
+                    var saved = claimed
+                    saved.pending = []
+                    try database.write(saved, key: guestKey)
+                } else {
+                    try database.delete(key: guestKey)
+                }
+                return transfer
             }
             try database.delete(key: key)
             return nil

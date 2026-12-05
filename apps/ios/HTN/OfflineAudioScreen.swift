@@ -1,0 +1,324 @@
+@preconcurrency import AVFoundation
+import HTNCore
+import MediaPlayer
+import SwiftUI
+
+@MainActor
+final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+    @Published private(set) var playing = false
+    @Published private(set) var title = ""
+    @Published private(set) var status = ""
+    @Published private(set) var remaining: Int?
+    @Published private(set) var loading = false
+    private var player: AVAudioPlayer?
+    private var data: [(VerifiedPlaylist.Clip, Data)] = []
+    private let synthesizer = AVSpeechSynthesizer()
+    private var speech: [(String, AVSpeechSynthesisVoice)] = []
+    private var utteranceID: ObjectIdentifier?
+    private var index = 0
+    private var timer = PlaybackTimer()
+    private var tick: Timer?
+    private var backgroundObservers: [NSObjectProtocol] = []
+    private let audio = AVAudioSession.sharedInstance()
+    private let remote = MPRemoteCommandCenter.shared()
+    private var remoteActions: [(MPRemoteCommand, Any)] = []
+
+    func start(store: OfflineAudioStore, playlist: VerifiedPlaylist, minutes: Int) async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        stop()
+        do {
+            for track in playlist.clips { data.append((track, try await store.clip(track))) }
+            startControls(minutes: minutes)
+            try playClip()
+        } catch { stop(); status = "Chưa phát được. Hãy tải lại playlist để kiểm tra tệp." }
+    }
+
+    func startSpeech(entries: [KnowledgeEntry], minutes: Int) {
+        stop()
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        guard let japanese = voices.first(where: { $0.language == "ja-JP" }),
+              let vietnamese = voices.first(where: { $0.language == "vi-VN" }) else {
+            status = "Cần giọng Nhật và Việt trên iPhone để đọc ngoại tuyến."
+            return
+        }
+        speech = entries.flatMap { entry -> [(String, AVSpeechSynthesisVoice)] in
+            guard let sense = entry.senses.first else { return [] }
+            return [(entry.readings.first ?? entry.text, japanese), (sense.meaning, vietnamese)]
+        }
+        guard !speech.isEmpty else { status = "Chưa có từ vựng để đọc."; return }
+        synthesizer.delegate = self
+        synthesizer.usesApplicationAudioSession = true
+        startControls(minutes: minutes)
+        do { try speakSegment() } catch { stop(); status = "Chưa mở được giọng đọc." }
+    }
+
+    private func startControls(minutes: Int) {
+        timer.start(minutes: minutes, now: .now)
+        index = 0
+        configureControls()
+        tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.updateClock() }
+        }
+        updateClock()
+    }
+
+    private func speakSegment() throws {
+        guard timer.permits(at: .now), speech.indices.contains(index) else { stop(); return }
+        try audio.setCategory(.playback)
+        try audio.setActive(true)
+        let (text, voice) = speech[index]
+        let item = AVSpeechUtterance(string: text)
+        item.voice = voice
+        item.postUtteranceDelay = 0.7
+        utteranceID = ObjectIdentifier(item)
+        title = voice.language == "ja-JP" ? "Đang đọc tiếng Nhật" : "Đang đọc tiếng Việt"
+        playing = true
+        status = "Đang phát ngoại tuyến"
+        nowPlaying()
+        synthesizer.speak(item)
+    }
+
+    private func playClip() throws {
+        guard timer.permits(at: .now), data.indices.contains(index) else { stop(); return }
+        let item = data[index]
+        try audio.setCategory(.playback)
+        try audio.setActive(true)
+        let next = try AVAudioPlayer(data: item.1)
+        next.delegate = self
+        guard next.play() else { throw ContentPackError.downloadFailed }
+        player = next
+        title = item.0.label
+        playing = true
+        status = "Đang phát ngoại tuyến"
+        nowPlaying()
+    }
+
+    func pause() {
+        timer.park(wasPlaying: false)
+        pauseAudio()
+    }
+
+    private func pauseAudio() {
+        player?.pause()
+        if !speech.isEmpty { synthesizer.pauseSpeaking(at: .immediate) }
+        playing = false
+        if player != nil || !speech.isEmpty { status = "Đã tạm dừng" }
+        nowPlaying()
+    }
+
+    func resume() {
+        guard timer.permits(at: .now), player != nil || !speech.isEmpty else { updateClock(); return }
+        do {
+            try audio.setActive(true)
+            if let player {
+                guard player.play() else { throw ContentPackError.downloadFailed }
+            } else if synthesizer.isPaused {
+                guard synthesizer.continueSpeaking() else { throw ContentPackError.downloadFailed }
+            } else if !synthesizer.isSpeaking {
+                try speakSegment()
+            }
+            playing = true
+            status = "Đang phát ngoại tuyến"
+            nowPlaying()
+        } catch { status = "Chưa thể phát tiếp." }
+    }
+
+    func stop() {
+        let wasActive = playing || player != nil || !speech.isEmpty
+        player?.stop()
+        player = nil
+        data = []
+        utteranceID = nil
+        speech = []
+        synthesizer.stopSpeaking(at: .immediate)
+        playing = false
+        title = ""
+        remaining = nil
+        status = "Đã dừng"
+        timer.cancel()
+        tick?.invalidate()
+        tick = nil
+        for (command, action) in remoteActions { command.removeTarget(action) }
+        remoteActions = []
+        for observer in backgroundObservers { NotificationCenter.default.removeObserver(observer) }
+        backgroundObservers = []
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if wasActive { try? audio.setActive(false, options: [.notifyOthersOnDeactivation]) }
+    }
+
+    func updateClock() {
+        guard let deadline = timer.deadline else { return }
+        remaining = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
+        if !timer.permits(at: .now) {
+            stop()
+            status = "Đã hết giờ nghe"
+        }
+    }
+
+    private func nowPlaying() {
+        guard player != nil || !speech.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyAlbumTitle: "Học Tiếng Nhật",
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1 : 0,
+        ]
+        if let player {
+            info[MPMediaItemPropertyPlaybackDuration] = player.duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = player.currentTime
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func configureControls() {
+        remoteActions = [
+            (remote.playCommand, remote.playCommand.addTarget { [weak self] _ in
+                Task { @MainActor [weak self] in self?.resume() }
+                return .success
+            }),
+            (remote.pauseCommand, remote.pauseCommand.addTarget { [weak self] _ in
+                Task { @MainActor [weak self] in self?.pause() }
+                return .success
+            }),
+            (remote.togglePlayPauseCommand, remote.togglePlayPauseCommand.addTarget { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.playing { self.pause() } else { self.resume() }
+                }
+                return .success
+            }),
+        ]
+        let events = NotificationCenter.default
+        backgroundObservers = [
+            events.addObserver(forName: AVAudioSession.interruptionNotification, object: audio, queue: .main) { [weak self] event in
+                let type = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let options = event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                Task { @MainActor [weak self] in self?.interrupt(type: type, options: options) }
+            },
+            events.addObserver(forName: AVAudioSession.routeChangeNotification, object: audio, queue: .main) { [weak self] event in
+                if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                    Task { @MainActor [weak self] in self?.pause() }
+                }
+            },
+        ]
+    }
+
+    private func interrupt(type: UInt?, options: UInt) {
+        if type == AVAudioSession.InterruptionType.began.rawValue {
+            timer.park(wasPlaying: playing)
+            pauseAudio()
+        } else if type == AVAudioSession.InterruptionType.ended.rawValue,
+                  timer.resume(at: .now, systemAllows: AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)) {
+            resume()
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let identity = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.player, ObjectIdentifier(current) == identity, !self.data.isEmpty else { return }
+            guard flag && self.timer.permits(at: .now) else { self.stop(); return }
+            self.index = (self.index + 1) % self.data.count
+            do { try self.playClip() } catch { self.stop() }
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let identity = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, self.utteranceID == identity, !self.speech.isEmpty else { return }
+            self.index = (self.index + 1) % self.speech.count
+            if self.playing {
+                do { try self.speakSegment() } catch { self.stop() }
+            }
+        }
+    }
+}
+
+struct OfflineAudioScreen: View {
+    @ObservedObject var model: OfflineModel
+    @ObservedObject var player: OfflinePlayer
+    let cellular: Bool
+    @State private var playlist: VerifiedPlaylist?
+    @State private var busy = false
+    @State private var status = ""
+    @State private var minutes = 5
+    @State private var download: Task<Void, Never>?
+
+    var body: some View {
+        List {
+            let words = model.pack?.entries.filter { $0.kind == "vocabulary" } ?? []
+            if playlist != nil || !words.isEmpty {
+                Section("Nghe ngoại tuyến") {
+                    Stepper("Hẹn giờ \(minutes) phút", value: $minutes, in: 5...60)
+                    if player.title.isEmpty {
+                        if let playlist, let store = model.audioStore {
+                            Button("Phát") { Task { await player.start(store: store, playlist: playlist, minutes: minutes) } }
+                                .disabled(player.loading)
+                        }
+                        if !words.isEmpty {
+                            Button("Đọc Nhật → Việt") { player.startSpeech(entries: words, minutes: minutes) }
+                                .disabled(player.loading)
+                        }
+                    } else {
+                        Text(player.title)
+                        Button(player.playing ? "Tạm dừng" : "Phát tiếp") {
+                            if player.playing { player.pause() } else { player.resume() }
+                        }
+                        Button("Dừng") { player.stop() }
+                    }
+                    if let remaining = player.remaining {
+                        Text("Còn \(remaining / 60):\(String(format: "%02d", remaining % 60))")
+                            .monospacedDigit()
+                    }
+                    if !player.status.isEmpty { Text(player.status).foregroundStyle(.secondary) }
+                }
+            }
+            Section("Tải để nghe") {
+                if let playlist {
+                    Text(playlist.title).font(.headline)
+                    ForEach(playlist.clips) { track in LabeledContent(track.label, value: track.language) }
+                    Text("Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(.secondary)
+                }
+                Button(playlist == nil ? "Tải playlist" : "Tải lại playlist") {
+                    download = Task { await install() }
+                }.disabled(busy || !model.online || model.audioStore == nil)
+                #if DEBUG
+                Button("Cài audio thử P08") { Task { await install(sample: true) } }.disabled(busy || model.audioStore == nil)
+                #endif
+                if busy {
+                    ProgressView("Đang tải và xác minh từng đoạn…")
+                    Button("Dừng tải") { download?.cancel() }
+                }
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle("Playlist ngoại tuyến")
+        .task { playlist = try? await model.audioStore?.active() }
+    }
+
+    private func install(sample: Bool = false) async {
+        guard !busy, let store = model.audioStore else { return }
+        busy = true
+        status = ""
+        defer { busy = false }
+        do {
+            if sample {
+                guard let directory = Bundle.main.resourceURL?.appendingPathComponent("OfflineFixture") else { return }
+                let manifest = try Data(contentsOf: directory.appendingPathComponent("audio.json"))
+                playlist = try await store.install(manifest) { track in
+                    try Data(contentsOf: directory.appendingPathComponent(track.id + ".wav"))
+                }
+            } else {
+                let client = model.downloads
+                let manifest = try await client.audioManifest(allowsCellular: cellular)
+                playlist = try await store.install(manifest) { [cellular] track in
+                    try await client.audioClip(track, allowsCellular: cellular)
+                }
+            }
+            status = "Đã lưu playlist trên iPhone."
+        } catch is CancellationError { status = "Đã dừng tải. Có thể tiếp tục từ các đoạn đã xác minh." }
+        catch { status = "Tải hoặc kiểm tra thất bại. Playlist trước vẫn được giữ." }
+    }
+}
