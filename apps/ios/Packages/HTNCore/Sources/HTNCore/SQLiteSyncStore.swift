@@ -70,11 +70,16 @@ public actor SQLiteSyncStore {
     }
 
     @discardableResult
-    public func enqueue(_ draft: SyncReviewEvent, in session: SyncSession) throws -> SyncReviewEvent {
+    public func enqueue(_ draft: SyncReviewEvent, in session: SyncSession, usingCurrentScheduler: Bool = false) throws -> SyncReviewEvent {
         try update(session) { account in
             let prior = account.pending.first { $0.event.eventId.lowercased() == draft.eventId.lowercased() }
             var event = draft
             event.deviceSequence = prior?.event.deviceSequence ?? account.nextSequence
+            if usingCurrentScheduler {
+                event.schedulerConfigId = prior?.event.schedulerConfigId ?? account.journal.last {
+                    $0.change.type == "scheduler.configured"
+                }?.change.configId ?? MemoryEngine.defaultConfigId
+            }
             guard event.isValid else { throw SyncStoreError.invalidEvent }
             if let prior {
                 guard prior.event == event else { throw SyncStoreError.conflictingEvent }

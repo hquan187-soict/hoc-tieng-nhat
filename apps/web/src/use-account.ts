@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import { accountRequest, apiOrigin, readSession } from './auth'
 import { replayMemory } from '@htn/fsrs'
+import { DEFAULT_SCHEDULER_ID } from '@htn/contracts'
+import type { ReviewEvent } from '@htn/contracts'
 import type { OwnerSession } from './auth'
 import { importGuest, syncOnce } from './sync'
 import { SyncStore } from './sync-store'
@@ -12,6 +14,19 @@ export function useAccount() {
   const [pending, setPending] = useState(false)
   const [retry, setRetry] = useState(false)
   const local = useRef<{ store: SyncStore; session: SyncSession } | undefined>(undefined)
+  const guest = useRef<Promise<{ store: SyncStore; session: SyncSession }> | undefined>(undefined)
+
+  async function exerciseStore() {
+    if (owner) {
+      if (!local.current || local.current.session.ownerId !== owner.ownerId.toLowerCase()) throw new Error('Inactive account')
+      return local.current
+    }
+    guest.current ??= SyncStore.open().then(async (store) => {
+      try { return { store, session: await store.activateGuest() } }
+      catch (error) { store.close(); throw error }
+    }).catch((error) => { guest.current = undefined; throw error })
+    return guest.current
+  }
 
   async function run(action: () => Promise<void>) {
     setPending(true)
@@ -41,8 +56,10 @@ export function useAccount() {
         setStatus('Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
         return
       }
-      setOwner(session)
       try {
+        const previousGuest = guest.current
+        guest.current = undefined
+        if (previousGuest) await previousGuest.then(({ store }) => store.close(), () => {})
         const store = await SyncStore.open()
         try {
           local.current = { store, session: await store.activate(session.ownerId) }
@@ -50,6 +67,7 @@ export function useAccount() {
           store.close()
           throw error
         }
+        setOwner(session)
         await importFor(session)
       } catch {
         setStatus('Không mở được kho dữ liệu trên máy. Đăng xuất rồi thử lại.')
@@ -84,10 +102,31 @@ export function useAccount() {
   return {
     owner, status, pending, retry, signIn, signOut, setOwner,
     retryImport: () => owner && run(() => importFor(owner)),
+    async recordExercise(draft: Omit<ReviewEvent, 'deviceSequence' | 'schedulerConfigId'>) {
+      const target = await exerciseStore()
+      return target.store.enqueue(target.session, { ...draft, schedulerConfigId: DEFAULT_SCHEDULER_ID }, true)
+    },
+    async exerciseHistory() {
+      const target = await exerciseStore()
+      const { journal, pending } = await target.store.read(target.session)
+      const invalidated = new Map<string, string>()
+      const records = new Map(pending.map(({ event, rejection }) =>
+        [event.eventId.toLowerCase(), { event, status: rejection ? 'Máy chủ từ chối' : 'Chờ đồng bộ' }]))
+      for (const { change } of journal) {
+        if (change.type === 'review.invalidated') invalidated.set(change.targetEventId.toLowerCase(), change.reason)
+        if (change.type === 'review.completed') records.set(change.event.eventId.toLowerCase(), { event: change.event, status: '' })
+      }
+      return [...records].filter(([, { event }]) => event.questionRevisionId?.startsWith('p06-'))
+        .sort(([, a], [, b]) => b.event.occurredAt.localeCompare(a.event.occurredAt))
+        .map(([id, record]) => ({ ...record, invalidated: invalidated.has(id) }))
+    },
+    async pendingReviews() {
+      const target = await exerciseStore()
+      return (await target.store.read(target.session)).pending.length
+    },
     async memory(refresh = false) {
-      const target = local.current
-      if (!owner || !target) return undefined
-      const status = refresh ? await syncOnce(target.store, target.session, {
+      const target = await exerciseStore()
+      const status = owner && refresh ? await syncOnce(target.store, target.session, {
         accessToken: owner.accessToken, apiOrigin: apiOrigin(),
       }) : 200
       const { journal, pending: queued } = await target.store.read(target.session)

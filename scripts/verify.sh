@@ -38,3 +38,4 @@ sed -e "s/\"hoc-tieng-nhat\"/\"${database_workdir##*/}\"/" -e 's/54322/55422/' \
 bash scripts/check_sync_concurrency.sh "supabase_db_${database_workdir##*/}"
 
 pnpm build
+HTN_E2E_DB_CONTAINER="supabase_db_${database_workdir##*/}" pnpm --filter @htn/web test:e2e

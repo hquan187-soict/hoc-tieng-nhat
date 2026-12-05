@@ -1,0 +1,280 @@
+[
+  {
+    "id": "p04-fixture-vocab",
+    "kind": "vocabulary",
+    "visibility": "public",
+    "text": "架空猫",
+    "level": "N5",
+    "readings": [
+      "かくうねこ"
+    ],
+    "romaji": [
+      "kakuuneko",
+      "kakuu neko"
+    ],
+    "formation": "",
+    "relatedIds": [
+      "p04-fixture-kanji"
+    ],
+    "source": {
+      "url": "https://fixtures.example.invalid/p04/vocab",
+      "license": "FIXTURE",
+      "attribution": "Dữ liệu giả P04"
+    },
+    "senses": [
+      {
+        "id": "p04-fixture-vocab-sense",
+        "unitId": "p04-fixture-vocab-unit",
+        "meaningKey": "fictional-cat",
+        "meaning": "Mèo tưởng tượng"
+      },
+      {
+        "id": "p04-fixture-vocab-sense-2",
+        "unitId": "p04-fixture-vocab-unit-2",
+        "meaningKey": "fictional-cat-label",
+        "meaning": "Tên mẫu trong kiểm thử"
+      }
+    ],
+    "questions": [
+      {
+        "id": "cat-from-vietnamese",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "vn-jp",
+        "prompt": "Nhập từ tiếng Nhật cho “mèo tưởng tượng”.",
+        "answers": [
+          "架空猫",
+          "かくうねこ"
+        ],
+        "explanation": "Bộ câu mẫu chấp nhận cả cách viết kanji lẫn kana.",
+        "hints": [
+          "Từ gồm hai phần: tưởng tượng và mèo.",
+          "Có thể nhập かくうねこ."
+        ],
+        "template": "recall"
+      },
+      {
+        "id": "cat-meaning",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "jp-vn",
+        "prompt": "架空猫 nghĩa là gì?",
+        "answers": [
+          "Mèo tưởng tượng",
+          "Mèo hư cấu"
+        ],
+        "explanation": "架空 chỉ điều hư cấu, 猫 là mèo.",
+        "hints": [
+          "Hãy nghĩ về một con vật.",
+          "Đáp án là “mèo tưởng tượng”."
+        ]
+      },
+      {
+        "id": "cat-kana",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "kana",
+        "prompt": "Viết cách đọc của 架空猫 bằng kana.",
+        "answers": [
+          "かくうねこ"
+        ],
+        "explanation": "架空 đọc là かくう và 猫 đọc là ねこ.",
+        "hints": [
+          "Đọc riêng chữ cuối.",
+          "Cách đọc là かくうねこ."
+        ]
+      },
+      {
+        "id": "cat-listen",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "listening",
+        "prompt": "Nghe tiếng Nhật và chọn nghĩa.",
+        "answers": [
+          "Mèo tưởng tượng"
+        ],
+        "explanation": "Từ được đọc là かくうねこ.",
+        "hints": [
+          "Chú ý phần cuối của từ.",
+          "Chọn “Mèo tưởng tượng”."
+        ],
+        "choices": [
+          "Ngày nghỉ",
+          "Mèo tưởng tượng",
+          "Mèo thật"
+        ],
+        "audio": "かくうねこ"
+      },
+      {
+        "id": "cat-dictation",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "dictation",
+        "prompt": "Nghe và nhập cách đọc bằng kana.",
+        "answers": [
+          "かくうねこ"
+        ],
+        "explanation": "Tổ hợp có năm âm kana.",
+        "hints": [
+          "Bạn có thể nghe lại.",
+          "Cách đọc là かくうねこ."
+        ],
+        "audio": "かくうねこ"
+      },
+      {
+        "id": "cat-cloze",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "cloze",
+        "prompt": "Điền chỗ trống: これは＿＿です。 (Đây là một con mèo tưởng tượng.)",
+        "answers": [
+          "架空猫",
+          "かくうねこ"
+        ],
+        "explanation": "Danh từ đứng trước です.",
+        "hints": [
+          "Chỗ trống cần một danh từ.",
+          "Điền 架空猫."
+        ]
+      },
+      {
+        "id": "cat-pair",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "pair",
+        "prompt": "Chọn từ chỉ mèo tưởng tượng.",
+        "answers": [
+          "架空猫"
+        ],
+        "explanation": "Chỉ 架空猫 có thành tố chỉ tính hư cấu.",
+        "hints": [
+          "So sánh phần đứng trước 猫.",
+          "Chọn 架空猫."
+        ],
+        "choices": [
+          "猫",
+          "架空猫"
+        ]
+      },
+      {
+        "id": "cat-reorder",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "reorder",
+        "prompt": "Xếp thành câu “Đây là một con mèo tưởng tượng”.",
+        "answers": [
+          "これは 架空猫 です。"
+        ],
+        "explanation": "Danh từ đứng trước です ở cuối câu.",
+        "hints": [
+          "Bắt đầu bằng これは.",
+          "Thứ tự: これは → 架空猫 → です。"
+        ],
+        "tokens": [
+          "架空猫",
+          "です。",
+          "これは"
+        ]
+      },
+      {
+        "id": "cat-correction",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "correction",
+        "prompt": "Sửa âm bị thiếu trong かくねこ.",
+        "answers": [
+          "かくうねこ"
+        ],
+        "explanation": "Cách đọc かくう có âm う cuối.",
+        "hints": [
+          "Chú ý độ dài nguyên âm.",
+          "Viết かくうねこ."
+        ]
+      },
+      {
+        "id": "cat-context",
+        "unitId": "p04-fixture-vocab-unit",
+        "kind": "context",
+        "prompt": "Trong truyện, nhân vật bảo con mèo này chỉ do họ nghĩ ra. Chọn cách gọi hợp ngữ cảnh.",
+        "answers": [
+          "架空猫"
+        ],
+        "explanation": "Ngữ cảnh nói về một con mèo do nhân vật tưởng tượng.",
+        "hints": [
+          "Tìm từ nói đến sự hư cấu.",
+          "Chọn 架空猫."
+        ],
+        "choices": [
+          "猫",
+          "架空猫",
+          "休みます"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "p04-fixture-kanji",
+    "kind": "kanji",
+    "visibility": "public",
+    "text": "猫",
+    "level": "N5",
+    "readings": [
+      "ねこ"
+    ],
+    "romaji": [
+      "neko"
+    ],
+    "formation": "",
+    "relatedIds": [],
+    "source": {
+      "url": "https://fixtures.example.invalid/p04/kanji",
+      "license": "FIXTURE",
+      "attribution": "Dữ liệu giả P04"
+    },
+    "senses": [
+      {
+        "id": "p04-fixture-kanji-sense",
+        "unitId": "p04-fixture-kanji-unit",
+        "meaningKey": "cat-label",
+        "meaning": "Ký tự mẫu cho thẻ mèo"
+      }
+    ]
+  },
+  {
+    "id": "p04-fixture-grammar",
+    "kind": "grammar",
+    "visibility": "public",
+    "text": "休みます",
+    "level": "N5",
+    "readings": [
+      "やすみます"
+    ],
+    "romaji": [
+      "yasumimasu"
+    ],
+    "formation": "休む → 休みます",
+    "relatedIds": [],
+    "source": {
+      "url": "https://fixtures.example.invalid/p04/grammar",
+      "license": "FIXTURE",
+      "attribution": "Dữ liệu giả P04"
+    },
+    "senses": [
+      {
+        "id": "p04-fixture-grammar-sense",
+        "unitId": "p04-fixture-grammar-unit",
+        "meaningKey": "grammar-label",
+        "meaning": "Nghỉ"
+      }
+    ],
+    "questions": [
+      {
+        "id": "rest-negative",
+        "unitId": "p04-fixture-grammar-unit",
+        "kind": "conjugation",
+        "prompt": "Đổi 休みます sang thể phủ định lịch sự.",
+        "answers": [
+          "休みません",
+          "やすみません"
+        ],
+        "explanation": "Thay đuôi ます bằng ません.",
+        "hints": [
+          "Giữ nguyên phần đứng trước đuôi.",
+          "Đáp án là 休みません."
+        ],
+        "template": "polite-negative"
+      }
+    ]
+  }
+]

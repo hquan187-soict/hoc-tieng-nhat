@@ -31,7 +31,7 @@ private struct LearningTabs: View {
         TabView {
             screen("Hôm nay", message: "Chưa có lượt ôn đến hạn.")
                 .tabItem { Label("Hôm nay", systemImage: "calendar") }
-            KnowledgeScreen()
+            KnowledgeScreen(account: memoryAccount)
                 .tabItem { Label("Học", systemImage: "book") }
             MemoryScreen(account: memoryAccount)
                 .tabItem { Label("Ôn tập", systemImage: "rectangle.on.rectangle") }

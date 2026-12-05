@@ -1,0 +1,396 @@
+import AVFoundation
+import HTNCore
+import SwiftUI
+import UIKit
+
+private extension SyncReviewEvent.Outcome {
+    var title: String {
+        switch self {
+        case .correctIndependent: "Đúng độc lập"
+        case .correctAssisted: "Có trợ giúp"
+        case .incorrect: "Chưa đúng"
+        case .skipped, .ungradable: "Chưa chấm"
+        }
+    }
+}
+
+private extension ExerciseQuestion.Kind {
+    var title: String {
+        switch self {
+        case .jpVN: "Nhật → Việt"
+        case .vnJP: "Việt → Nhật"
+        case .kana: "Đọc kana"
+        case .listening: "Nghe và chọn"
+        case .dictation: "Nghe và viết"
+        case .cloze: "Điền chỗ trống"
+        case .conjugation: "Chia động từ"
+        case .pair: "Phân biệt"
+        case .reorder: "Xếp từ"
+        case .correction: "Sửa lỗi"
+        case .context: "Áp dụng ngữ cảnh"
+        }
+    }
+}
+
+struct ExerciseLibrary: View {
+    let pack: KnowledgePack
+    let content: ContentPackStore?
+    let account: MemoryAccount?
+    @State private var history: [Attempt] = []
+    @State private var historyError = ""
+    @State private var kind: ExerciseQuestion.Kind?
+
+    private struct Attempt: Identifiable {
+        let event: SyncReviewEvent
+        var status = ""
+        var id: String { event.eventId }
+    }
+
+    var body: some View {
+        Section("Bài tập") {
+            let questions = pack.exercises()
+            if questions.isEmpty { Text("Chưa có câu hỏi được phát hành.") }
+            else {
+                let kinds = ExerciseQuestion.Kind.allCases.filter { kind in questions.contains { $0.question.kind == kind } }
+                Picker("Dạng câu luyện", selection: $kind) {
+                    Text("Tất cả dạng").tag(Optional<ExerciseQuestion.Kind>.none)
+                    ForEach(kinds, id: \.self) { Text($0.title).tag(Optional($0)) }
+                }
+                NavigationLink("Bắt đầu luyện") {
+                    let selection = kind.map { selected in questions.filter { $0.question.kind == selected } } ?? questions
+                    ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, record: save)
+                }
+                NavigationLink("Làm đề luyện") {
+                    ExerciseSession(questions: questions, exam: true, record: save)
+                }
+            }
+        }
+        Section("Lịch sử bài tập") {
+            if history.isEmpty { Text("Chưa có câu đã làm.") }
+            ForEach(history) { row in
+                NavigationLink {
+                    ExerciseReview(event: row.event, status: row.status, content: content)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(row.event.outcome.title + " · Bản \(row.event.contentVersion)")
+                        if !row.status.isEmpty { Text(row.status).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            if !historyError.isEmpty { Text(historyError) }
+        }
+        .task(id: account?.local.sessionId) { await refreshHistory() }
+    }
+
+    @State private var guest: (store: SQLiteSyncStore, session: SyncSession)?
+
+    private func target() async throws -> (SQLiteSyncStore, SyncSession) {
+        if let account { return (account.store, account.local) }
+        if let guest { return (guest.store, guest.session) }
+        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                 appropriateFor: nil, create: true)
+        let store = try SQLiteSyncStore(url: folder.appendingPathComponent("review-sync.sqlite"))
+        let session = try await store.activateGuest()
+        guest = (store, session)
+        return (store, session)
+    }
+
+    private func save(_ draft: SyncReviewEvent) async throws {
+        let (store, session) = try await target()
+        try await store.enqueue(draft, in: session, usingCurrentScheduler: true)
+        await refreshHistory()
+    }
+
+    private func refreshHistory() async {
+        do {
+            let (store, session) = try await target()
+            let rows = try await store.read(session)
+            let invalidated = Set(rows.journal.compactMap { entry in
+                entry.change.type == "review.invalidated" ? entry.change.targetEventId?.lowercased() : nil
+            })
+            var attempts: [String: Attempt] = [:]
+            for item in rows.pending {
+                attempts[item.event.eventId.lowercased()] = Attempt(event: item.event,
+                    status: item.rejection == nil ? "Chờ đồng bộ" : "Máy chủ từ chối")
+            }
+            for entry in rows.journal {
+                if let event = entry.change.event {
+                    attempts[event.eventId.lowercased()] = Attempt(event: event,
+                        status: invalidated.contains(event.eventId.lowercased()) ? "Đã vô hiệu" : "")
+                }
+            }
+            if Task.isCancelled { return }
+            history = attempts.values.filter { $0.event.questionRevisionId?.hasPrefix("p06-") == true }
+                .sorted { $0.event.occurredAt > $1.event.occurredAt }
+            historyError = ""
+        } catch {
+            if !Task.isCancelled { historyError = "Chưa đọc được lịch sử trên máy." }
+        }
+    }
+}
+
+private struct ExerciseReview: View {
+    let event: SyncReviewEvent
+    let status: String
+    let content: ContentPackStore?
+    @State private var item: Exercise?
+    @State private var invalid = false
+    @State private var loading = true
+
+    var body: some View {
+        List {
+            Text("Bản \(event.contentVersion) · \(event.questionRevisionId ?? "")")
+            if invalid || status == "Đã vô hiệu" {
+                Text("Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.")
+            }
+            if let item {
+                Text(item.prompt)
+                ExerciseFeedback(exercise: item, outcome: event.outcome, answer: "")
+            } else {
+                Text(loading ? "Đang tải câu hỏi…" : "Chưa tải được câu hỏi đúng phiên bản.")
+            }
+        }
+        .navigationTitle("Xem lại câu đã làm")
+        .task {
+            let local = try? await content?.archived(version: event.contentVersion)
+            let pack: KnowledgePack?
+            if let local { pack = local }
+            else { pack = try? await ContentPackClient(origin: htnAPIOrigin).archived(version: event.contentVersion) }
+            item = pack?.exercises(includeInvalid: true).first { $0.id == event.questionRevisionId }
+            invalid = pack?.invalidQuestionRevisions?.contains(event.questionRevisionId ?? "") == true
+            loading = false
+        }
+    }
+}
+
+private struct ExerciseResult {
+    let exercise: Exercise
+    let outcome: SyncReviewEvent.Outcome
+    let answer: String
+}
+
+private struct ExerciseSession: View {
+    let questions: [Exercise]
+    let exam: Bool
+    let record: (SyncReviewEvent) async throws -> Void
+    @State private var results: [ExerciseResult] = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            if results.count < questions.count {
+                let exercise = questions[results.count]
+                Section("Câu \(results.count + 1) / \(questions.count) · Bản \(exercise.version)") {
+                    ExerciseForm(exercise: exercise, exam: exam, record: record) { results.append($0) }
+                        .id(exercise.id)
+                }
+            } else {
+                Section("Kết quả phiên") {
+                    ForEach([SyncReviewEvent.Outcome.correctIndependent, .correctAssisted, .incorrect, .ungradable], id: \.self) { outcome in
+                        Text("\(outcome.title) \(results.filter { $0.outcome == outcome }.count)")
+                    }
+                    ForEach(results, id: \.exercise.id) { result in
+                        DisclosureGroup(result.exercise.prompt) {
+                            ExerciseFeedback(exercise: result.exercise, outcome: result.outcome, answer: result.answer)
+                        }
+                    }
+                    Button("Về Bài tập") { dismiss() }
+                }
+            }
+        }
+        .navigationTitle(exam ? "Làm đề luyện" : "Luyện tập")
+    }
+}
+
+private struct ExerciseFeedback: View {
+    let exercise: Exercise
+    let outcome: SyncReviewEvent.Outcome
+    let answer: String
+    var body: some View {
+        Text(outcome.title).font(.headline)
+        if !answer.isEmpty { Text("Câu trả lời của bạn: \(answer)") }
+        Text("Đáp án đã duyệt")
+        if exercise.question.kind == .jpVN || exercise.question.kind == .listening {
+            Text(exercise.question.answers.joined(separator: " / "))
+        } else {
+            JapaneseText([JapaneseSegment(exercise.question.answers.joined(separator: " / "))], furigana: false)
+        }
+        Text(exercise.question.explanation)
+    }
+}
+
+private struct ExerciseForm: View {
+    let exercise: Exercise
+    let exam: Bool
+    let record: (SyncReviewEvent) async throws -> Void
+    let next: (ExerciseResult) -> Void
+
+    @State private var text = ""
+    @State private var composing = false
+    @State private var romaji = false
+    @State private var hint = 0
+    @State private var order: [Int] = []
+    @State private var near = false
+    @State private var busy = false
+    @State private var message = ""
+    @State private var feedback: ExerciseResult?
+    @State private var pending: (SyncReviewEvent, ExerciseResult)?
+    @State private var opened = Date()
+    @State private var speaker = AVSpeechSynthesizer()
+
+    private var question: ExerciseQuestion { exercise.question }
+    private var answer: String {
+        if let tokens = question.tokens { return order.map { tokens[$0] }.joined(separator: " ") }
+        return romaji ? kanaFromRomaji(text) : text
+    }
+    private var answerLabel: String { question.kind == .jpVN ? "Câu trả lời tiếng Việt" : "Câu trả lời tiếng Nhật" }
+    private var canSubmit: Bool {
+        pending != nil || (!composing && !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (question.tokens == nil || order.count == question.tokens?.count))
+    }
+
+    var body: some View {
+        Text(exercise.prompt)
+        if let feedback {
+            ExerciseFeedback(exercise: exercise, outcome: feedback.outcome, answer: feedback.answer)
+            Button("Tiếp tục") { next(feedback) }.buttonStyle(.borderedProminent)
+        } else {
+            if let audio = question.audio {
+                Button("Nghe tiếng Nhật") {
+                    guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language.hasPrefix("ja") }) else {
+                        message = "Thiết bị chưa có giọng tiếng Nhật."; return
+                    }
+                    speaker.stopSpeaking(at: .immediate)
+                    let utterance = AVSpeechUtterance(string: audio)
+                    utterance.voice = voice
+                    speaker.speak(utterance)
+                }
+                Button("Bỏ qua câu nghe") { submit(.ungradable, skipping: true) }
+                    .disabled(busy || pending != nil)
+            }
+            Group {
+                if let choices = question.choices {
+                    Picker("Chọn câu trả lời", selection: $text) {
+                        Text("Chưa chọn").tag("")
+                        ForEach(choices, id: \.self) { Text($0).tag($0) }
+                    }
+                } else if let tokens = question.tokens {
+                    JapaneseText([JapaneseSegment(answer.isEmpty ? "＿＿" : answer)], furigana: false)
+                    ForEach(tokens.indices, id: \.self) { index in
+                        Button(tokens[index]) { order.append(index) }.disabled(order.contains(index))
+                    }
+                    Button("Bỏ từ cuối") { _ = order.popLast() }.disabled(order.isEmpty)
+                } else {
+                    Text(answerLabel)
+                    CompositionField(text: $text, composing: $composing, label: answerLabel) { submit() }
+                        .frame(minHeight: 44)
+                        .onChange(of: text) { near = false }
+                    if question.kind != .jpVN { Toggle("Đổi romaji sang kana", isOn: $romaji) }
+                    if romaji && !text.isEmpty {
+                        JapaneseText([JapaneseSegment(answer)], furigana: false)
+                    }
+                }
+                if !exam {
+                    Button(hint == 0 ? "Mở gợi ý" : "Xem gợi ý tiếp") { hint += 1 }.disabled(hint == 2)
+                    if hint > 0 { Text(question.hints[hint - 1]) }
+                }
+            }
+            .disabled(busy || pending != nil)
+            if near && pending == nil {
+                Text("Câu gần với đáp án đã duyệt. Bạn có thể sửa câu trả lời hoặc xác nhận kết quả.")
+                Button("Giữ biến thể, chưa chấm") { submit(.ungradable) }
+                Button("Ghi là chưa đúng") { submit(.incorrect) }
+            }
+            Button(pending == nil ? "Nộp" : "Thử lưu lại") { submit() }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy || !canSubmit)
+            if !message.isEmpty { Text(message) }
+        }
+    }
+
+    private func submit(_ confirmed: SyncReviewEvent.Outcome? = nil, skipping: Bool = false) {
+        guard !busy, feedback == nil, !composing, canSubmit || skipping else { return }
+        if pending == nil {
+            let raw = skipping ? "" : answer
+            let calculated = exercise.grade(raw, hints: hint)
+            let almost = !skipping && calculated == .incorrect && question.choices == nil &&
+                question.tokens == nil && exercise.isNearAnswer(raw)
+            if almost && !exam && confirmed == nil { near = true; return }
+            let outcome = confirmed ?? (exam && almost ? .ungradable : calculated)
+            let time = Date()
+            let result = ExerciseResult(exercise: exercise, outcome: outcome, answer: raw)
+            let draft = SyncReviewEvent(eventId: UUID().uuidString.lowercased(), memoryUnitId: question.unitId,
+                occurredAt: time.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                schedulerConfigId: MemoryEngine.defaultConfigId, contentVersion: exercise.version, outcome: outcome,
+                rating: exercise.rating(for: outcome), hintLevel: hint,
+                responseTimeMs: min(Int(Int32.max), max(0, Int(time.timeIntervalSince(opened) * 1000))),
+                mode: question.mode, questionRevisionId: exercise.id)
+            pending = (draft, result)
+        }
+        guard let (event, result) = pending else { return }
+        busy = true
+        message = ""
+        Task {
+            defer { busy = false }
+            do {
+                try await record(event)
+                feedback = result
+                if exam { next(result) }
+            } catch {
+                message = "Chưa lưu được. Câu trả lời vẫn ở đây. Hãy thử lưu lại."
+            }
+        }
+    }
+}
+
+private struct CompositionField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var composing: Bool
+    let label: String
+    let submit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.borderStyle = .roundedRect
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.returnKeyType = .go
+        field.accessibilityLabel = label
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if field.markedTextRange == nil && field.text != text { field.text = text }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: CompositionField
+        private var compositionEnded: TimeInterval = -.infinity
+        init(_ parent: CompositionField) { self.parent = parent }
+
+        @objc func changed(_ field: UITextField) {
+            let marked = field.markedTextRange != nil
+            if parent.composing && !marked { compositionEnded = ProcessInfo.processInfo.systemUptime }
+            parent.composing = marked
+            if !marked {
+                let text = String((field.text ?? "").prefix(500))
+                if field.text != text { field.text = text }
+                parent.text = text
+            }
+        }
+
+        func textFieldShouldReturn(_ field: UITextField) -> Bool {
+            guard field.markedTextRange == nil, !parent.composing,
+                  ProcessInfo.processInfo.systemUptime - compositionEnded >= 0.05 else { return false }
+            parent.submit()
+            return false
+        }
+    }
+}

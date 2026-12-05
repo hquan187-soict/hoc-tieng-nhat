@@ -1,60 +1,173 @@
-import { Link, NavLink, Route, Routes } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { searchKey } from '@htn/content'
+import type { ContentEntry } from '@htn/content'
 import { AccountScreen, AdminScreen, useTheme } from './Account'
 import { ComponentDemo } from './Japanese'
-import { Knowledge } from './Knowledge'
+import { ExerciseScreen } from './ExerciseScreen'
+import { Explorer } from './Knowledge'
 import { MemoryScreen } from './MemoryScreen'
+import { Today } from './Today'
+import { loadPack, searchPaletteEntries } from './content'
 import { useAccount } from './use-account'
+import { useWorkspace } from './workspace'
 
 const sections = [
   { path: '/', label: 'Hôm nay' },
-  { path: '/hoc', label: 'Học', empty: 'Chưa có bài học.' },
-  { path: '/on-tap', label: 'Ôn tập', empty: 'Chưa có lượt ôn đến hạn.' },
-  { path: '/kham-pha', label: 'Khám phá', empty: 'Chưa có học liệu để khám phá.' },
-  { path: '/ca-nhan', label: 'Cá nhân', empty: 'Chưa có hồ sơ học tập.' },
+  { path: '/hoc', label: 'Học' },
+  { path: '/on-tap', label: 'Ôn tập' },
+  { path: '/kham-pha', label: 'Khám phá' },
+  { path: '/ca-nhan', label: 'Cá nhân' },
 ]
+
+function useOnline() {
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine)
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+  return online
+}
+
+function SearchPalette({ online, trigger, onClose }: { online: boolean; trigger: () => HTMLElement | null; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [entries, setEntries] = useState<ContentEntry[]>([])
+  const [query, setQuery] = useState('')
+  const [failed, setFailed] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const composing = useRef(false)
+  const ended = useRef(-Infinity)
+  const navigate = useNavigate()
+  const pages = sections.filter((section) => searchKey(section.label).includes(searchKey(query)))
+  const matches = online && query.trim() ? searchPaletteEntries(entries, query).slice(0, 12) : []
+  useEffect(() => {
+    const node = dialog.current
+    if (node && !node.open) node.showModal()
+    input.current?.focus()
+    return () => {
+      if (node?.open) node.close()
+      trigger()?.focus()
+    }
+  }, [])
+  useEffect(() => {
+    if (!online) return
+    let current = true
+    loadPack().then((pack) => { if (current) setEntries(pack?.entries ?? []) },
+      () => { if (current) setFailed(true) })
+    return () => { current = false }
+  }, [online])
+  return <dialog ref={dialog} aria-labelledby="palette-title" className="palette"
+    onCancel={(event) => { event.preventDefault(); onClose() }}>
+    <header className="panel-heading"><h2 id="palette-title">Tìm trang hoặc kiến thức</h2>
+      <button type="button" onClick={onClose}>Đóng</button></header>
+    <form className="fields" onSubmit={(event) => {
+      event.preventDefault()
+      if (composing.current || performance.now() - ended.current < 50) return
+      const first = pages[0]?.path ?? (matches[0] && '/kham-pha/' + matches[0].id)
+      if (first) { onClose(); navigate(first) }
+    }}>
+      <label className="field">Từ khóa
+        <input ref={input} type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false; ended.current = performance.now() }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault()
+          }} />
+      </label>
+    </form>
+    <ul>
+      {pages.map((page) => <li key={page.path}><Link to={page.path} onClick={onClose}>{page.label}</Link></li>)}
+      {matches.map((entry) => <li key={entry.id}><Link to={'/kham-pha/' + entry.id} onClick={onClose}>
+        <bdi lang="ja">{entry.text}</bdi> · {entry.senses[0].meaning}</Link></li>)}
+    </ul>
+    {failed && online && <p role="status">Chưa tải được kết quả học liệu.</p>}
+    {!pages.length && !matches.length && <p>Không có kết quả.</p>}
+  </dialog>
+}
 
 export function App() {
   const account = useAccount()
   const theme = useTheme()
-  return (
-    <>
-      <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
-      <header className="masthead">
-        <Link className="brand" to="/">
-          <span lang="ja" aria-hidden="true">日</span>
-          Học Tiếng Nhật
-        </Link>
-      </header>
-      <div className="workspace">
-        <nav aria-label="Điều hướng chính">
-          {sections.map(({ path, label }) => (
-            <NavLink key={path} to={path} end={path !== "/kham-pha"}>{label}</NavLink>
-          ))}
-        </nav>
-        <main id="main" tabIndex={-1}>
-          <Routes>
-            <Route path="/" element={
-              <>
-                <h1>Hôm nay</h1>
-                <section className="plan" aria-labelledby="today-plan">
-                  <h2 id="today-plan">Kế hoạch hôm nay</h2>
-                  <p>Chưa có lượt ôn đến hạn.</p>
-                  <Link className="primary" to="/kham-pha">Khám phá học liệu</Link>
-                </section>
-              </>
-            } />
-            <Route path="/ca-nhan" element={<AccountScreen account={account} theme={theme} />} />
-            <Route path="/admin" element={<AdminScreen key={account.owner?.ownerId} account={account} />} />
-            <Route path="/components" element={<ComponentDemo />} />
-            <Route path="/kham-pha/*" element={<Knowledge />} />
-            <Route path="/on-tap" element={<MemoryScreen key={account.owner?.ownerId} account={account} />} />
-            {sections.slice(1, 2).map(({ path, label, empty }) => (
-              <Route key={path} path={path} element={<><h1>{label}</h1><p>{empty}</p></>} />
-            ))}
-            <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />
-          </Routes>
-        </main>
+  return <WorkspaceShell key={account.owner?.ownerId ?? 'guest'} account={account} theme={theme} />
+}
+
+function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAccount>; theme: ReturnType<typeof useTheme> }) {
+  const workspace = useWorkspace(account.owner?.ownerId.toLowerCase() ?? 'guest')
+  const online = useOnline()
+  const location = useLocation()
+  const [focus, setFocus] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [palette, setPalette] = useState(false)
+  const paletteButton = useRef<HTMLButtonElement>(null)
+  const studying = location.pathname === '/hoc'
+  const focused = studying && focus
+  const draft = workspace.state.drafts[new URLSearchParams(location.search).get('nhap') ?? '']
+  // The exercise panel owns in-question lookups so assisted evidence is written with the same draft.
+  const inQuestion = studying && Boolean(draft && draft.results.length < draft.questionIds.length)
+
+  useEffect(() => {
+    let composing = false
+    const started = () => { composing = true }
+    const ended = () => { composing = false }
+    const key = (event: KeyboardEvent) => {
+      if (composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+      if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey) && !event.altKey && !inQuestion) {
+        event.preventDefault()
+        setPalette(true)
+      }
+      if (event.key === 'Escape' && !palette && focused) setFocus(false)
+    }
+    document.addEventListener('compositionstart', started)
+    document.addEventListener('compositionend', ended)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('compositionstart', started)
+      document.removeEventListener('compositionend', ended)
+      document.removeEventListener('keydown', key)
+    }
+  }, [inQuestion, focused, palette])
+  useEffect(() => {
+    if (!studying) setFocus(false)
+  }, [studying])
+
+  return <>
+    <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
+    <header className="masthead">
+      <Link className="brand" to="/"><span lang="ja" aria-hidden="true">日</span>Học Tiếng Nhật</Link>
+      <div className="workspace-toolbar" aria-label="Công cụ workspace">
+        {!focused && <button type="button" aria-controls="workspace-navigation" aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}>{collapsed ? 'Mở điều hướng' : 'Thu gọn điều hướng'}</button>}
+        {!inQuestion && <button ref={paletteButton} type="button" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPalette(true)}>
+          Tìm trang hoặc kiến thức <kbd>Ctrl / ⌘ K</kbd></button>}
+        {studying && <button type="button" aria-pressed={focused} onClick={() => setFocus(!focused)}>
+          {focused ? 'Thoát tập trung' : 'Chế độ tập trung'}</button>}
+        {!focused && <Link to={account.owner ? '/on-tap' : '/ca-nhan'}>Đồng bộ</Link>}
       </div>
-    </>
-  )
+    </header>
+    {!online && <p className="workspace-message" role="status">Mất kết nối. Bản nháp và lượt chờ đồng bộ vẫn được giữ trên thiết bị. Kết nối lại để học và đồng bộ.</p>}
+    {workspace.failed && <p className="workspace-message" role="status">Chưa lưu được dữ liệu workspace trên máy.</p>}
+    <div className={focused || collapsed ? 'workspace workspace-wide' : 'workspace'}>
+      <nav id="workspace-navigation" aria-label="Điều hướng chính" hidden={focused || collapsed}>
+        {sections.map(({ path, label }) => <NavLink key={path} to={path} end={path !== '/kham-pha'}>{label}</NavLink>)}
+      </nav>
+      <main id="main" tabIndex={-1}>
+        <Routes>
+          <Route path="/" element={<Today account={account} workspace={workspace} online={online} />} />
+          <Route path="/ca-nhan" element={<AccountScreen account={account} theme={theme} />} />
+          <Route path="/admin" element={<AdminScreen account={account} />} />
+          <Route path="/components" element={<ComponentDemo />} />
+          <Route path="/kham-pha/*" element={<Explorer workspace={workspace} online={online} />} />
+          <Route path="/on-tap" element={<MemoryScreen account={account} online={online} />} />
+          <Route path="/hoc" element={<ExerciseScreen account={account} workspace={workspace} online={online} />} />
+          <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />
+        </Routes>
+      </main>
+    </div>
+    {palette && <SearchPalette online={online} trigger={() => paletteButton.current} onClose={() => setPalette(false)} />}
+  </>
 }

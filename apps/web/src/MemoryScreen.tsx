@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { PRIMARY_RATINGS } from '@htn/fsrs'
+import { reviewTimeMs } from '@htn/contracts'
 import type { MemoryProjection } from '@htn/fsrs'
 import { accountRequest } from './auth'
 import type { useAccount } from './use-account'
@@ -14,7 +15,7 @@ const rehab = {
   recall_practice: 'Ôn lại bằng một câu khác.',
 }
 
-export function MemoryScreen({ account }: { account: Account }) {
+export function MemoryScreen({ account, online }: { account: Account; online: boolean }) {
   const [memory, setMemory] = useState<MemoryProjection>()
   const [retention, setRetention] = useState(90)
   const [busy, setBusy] = useState(false)
@@ -53,10 +54,6 @@ export function MemoryScreen({ account }: { account: Account }) {
     }
   }
 
-  if (!account.owner) {
-    return <><h1>Ôn tập</h1><p>Chưa có lượt ôn đến hạn.</p><Link to="/ca-nhan">Đăng nhập để đồng bộ lịch sử ôn</Link></>
-  }
-
   const latest = memory?.units.flatMap(({ history }) => history)
     .filter((event) => event.applied && !event.pending)
     .sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0) || (a.eventId < b.eventId ? 1 : a.eventId > b.eventId ? -1 : 0))[0]
@@ -64,11 +61,12 @@ export function MemoryScreen({ account }: { account: Account }) {
   return (
     <>
       <h1>Ôn tập</h1>
-      <section className="panel" aria-labelledby="memory-controls">
+      {!account.owner && <p><Link to="/ca-nhan">Đăng nhập để đồng bộ lịch sử ôn</Link></p>}
+      {account.owner && <section className="panel" aria-labelledby="memory-controls">
         <h2 id="memory-controls">Lịch ghi nhớ</h2>
         <div className="actions knowledge-detail">
-          <button type="button" disabled={busy} onClick={() => void run(async () => {})}>Đồng bộ lịch sử</button>
-          {latest && <button type="button" disabled={busy} onClick={() => void run(() =>
+          <button type="button" disabled={busy || !online} onClick={() => void run(async () => {})}>Đồng bộ lịch sử</button>
+          {latest && <button type="button" disabled={busy || !online} onClick={() => void run(() =>
             accountRequest('sync/memory/undo', account.owner, { eventId: latest.eventId }))}>Hoàn tác lượt ôn mới nhất</button>}
         </div>
         <form className="fields knowledge-detail" onSubmit={(event) => {
@@ -81,10 +79,10 @@ export function MemoryScreen({ account }: { account: Account }) {
             <input type="number" min="70" max="97" step="1" required value={retention}
               onChange={(event) => setRetention(Number(event.target.value))} />
           </label>
-          <button className="primary" disabled={busy}>Lưu mục tiêu</button>
+          <button className="primary" disabled={busy || !online}>Lưu mục tiêu</button>
         </form>
         {status && <p role="status">{status}</p>}
-      </section>
+      </section>}
       {!memory?.units.length && <p>Chưa có lịch sử ôn.</p>}
       {memory?.units.map((unit) => (
         <article key={unit.memoryUnitId} className="panel knowledge-detail">
@@ -107,7 +105,7 @@ export function MemoryScreen({ account }: { account: Account }) {
             <ul>{unit.preview.map(({ rating, dueMs }) => <li key={rating}>{ratingLabels[rating]} · {dates.format(dueMs)}</li>)}</ul>
             <ul>{unit.history.map((event) => (
               <li key={event.eventId}>
-                {dates.format(Date.parse(event.occurredAt))} · {event.atMs === null ? 'Chờ xử lý lệch giờ' : event.invalidated ? 'Đã vô hiệu' : event.applied ? 'Đã tính lịch' : 'Ngoài lịch gọi nhớ'}
+                {dates.format(reviewTimeMs(event.occurredAt))} · {event.atMs === null ? 'Chờ xử lý lệch giờ' : event.invalidated ? 'Đã vô hiệu' : event.applied ? 'Đã tính lịch' : 'Ngoài lịch gọi nhớ'}
                 {event.pending ? ' · Chờ đồng bộ' : ''}
               </li>
             ))}</ul>

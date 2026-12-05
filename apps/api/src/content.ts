@@ -27,6 +27,11 @@ content.use('*', async (c, next) => {
 })
 
 content.get('/content', async (c) => contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', {})))
+content.get('/content/:version', async (c) => {
+  const version = c.req.param('version')
+  if (!/^[1-9][0-9]{0,9}$/.test(version) || Number(version) > 2_147_483_647) return c.json({ code: 'INVALID_VERSION' }, 400)
+  return contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', { p_version: Number(version) }))
+})
 
 content.post('/admin/content', bodyLimit({
   maxSize: PACK_BYTES,

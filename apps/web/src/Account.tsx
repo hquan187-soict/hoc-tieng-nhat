@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { SubmitEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { isObject, isUuid } from '@htn/contracts'
 import { accountRequest, readSession } from './auth'
 import type { useAccount } from './use-account'
@@ -37,6 +37,15 @@ function ThemeControl({ theme, setTheme }: ReturnType<typeof useTheme>) {
 }
 
 export function AccountScreen({ account, theme }: { account: Account; theme: ReturnType<typeof useTheme> }) {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const draft = params.get('nhap')
+  useEffect(() => {
+    if (isUuid(draft) && account.owner && !account.pending) {
+      void navigate('/hoc?nhap=' + draft, { replace: true })
+    }
+  }, [draft, account.owner?.ownerId, account.pending, navigate])
+
   async function login(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget

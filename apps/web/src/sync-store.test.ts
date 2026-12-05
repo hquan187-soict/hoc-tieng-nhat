@@ -13,6 +13,15 @@ const ownerA = '10000000-0000-4000-8000-000000000001'
 const ownerB = '10000000-0000-4000-8000-000000000002'
 const syntheticToken = (sub: string) => `test.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.signature`
 
+test('restoring a submitted draft does not requeue a committed event', async () => {
+  const store = await SyncStore.open(crypto.randomUUID())
+  const session = await store.activate(ownerA)
+  await store.applyPull(session, fixture.page)
+  expect(await store.enqueue(session, first, true)).toEqual(first)
+  expect((await store.read(session)).pending).toHaveLength(0)
+  store.close()
+})
+
 test('replays split product journal pages after IndexedDB reopens', async () => {
   const replay = JSON.parse(readFileSync(new URL('../../../packages/fsrs/fixtures/replay.json', import.meta.url), 'utf8'))
   const snapshot = readSnapshot(replay.snapshot)

@@ -26,12 +26,14 @@ public struct KnowledgeEntry: Codable, Identifiable, Sendable {
     public let relatedIds: [String]
     public let source: KnowledgeSource
     public let senses: [KnowledgeSense]
+    public let questions: [ExerciseQuestion]?
 }
 
 public struct KnowledgePack: Decodable, Sendable {
     public let schemaVersion: Int
     public let version: Int
     public let entries: [KnowledgeEntry]
+    public var invalidQuestionRevisions: [String]?
 
     public func search(_ input: String) -> [KnowledgeEntry] {
         let keywords = searchKey(input).split(whereSeparator: \.isWhitespace)
@@ -66,6 +68,7 @@ private struct PackEnvelope: Codable {
     let bytes: Int
     let sha256: String
     let payload: String
+    let invalidQuestionRevisions: [String]?
 
     func verified() throws -> KnowledgePack {
         let data = Data(payload.utf8)
@@ -74,7 +77,7 @@ private struct PackEnvelope: Codable {
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
             throw ContentPackError.invalidPack
         }
-        let pack = try JSONDecoder().decode(KnowledgePack.self, from: data)
+        var pack = try JSONDecoder().decode(KnowledgePack.self, from: data)
         let ids = Set(pack.entries.map(\.id))
         guard pack.schemaVersion == schemaVersion, pack.version == version, (1...200).contains(pack.entries.count),
               ids.count == pack.entries.count,
@@ -86,6 +89,16 @@ private struct PackEnvelope: Codable {
                       && ["vocabulary", "kanji", "grammar"].contains(entry.kind)
                       && entry.relatedIds.allSatisfy { ids.contains($0) && $0 != entry.id }
               }) else {
+            throw ContentPackError.invalidPack
+        }
+        pack.invalidQuestionRevisions = invalidQuestionRevisions
+        let questionIDs = pack.entries.flatMap { ($0.questions ?? []).map(\.id) }
+        guard Set(questionIDs).count == questionIDs.count,
+              pack.entries.allSatisfy({ entry in
+                  let questions = entry.questions ?? []
+                  return questions.count <= 24 && questions.allSatisfy { $0.isValid(for: entry) }
+              }),
+              (invalidQuestionRevisions ?? []).allSatisfy({ $0.range(of: #"^p06-[1-9][0-9]*-[a-z0-9][a-z0-9-]{0,63}$"#, options: .regularExpression) != nil }) else {
             throw ContentPackError.invalidPack
         }
         return pack
@@ -119,12 +132,23 @@ public actor ContentPackStore {
         let pack = try incoming.verified()
         let state = try read()
         if let state, incoming.generation <= state.seenGeneration {
+            if incoming.generation == state.seenGeneration && incoming.sha256 == state.active.sha256 {
+                try commit(State(active: incoming, previous: state.previous, seenGeneration: state.seenGeneration))
+                return pack
+            }
             return try state.active.verified()
         }
         if let state { _ = try state.active.verified() }
         let previous = incoming.sha256 == state?.active.sha256 ? state?.previous : state?.active
         try commit(State(active: incoming, previous: previous, seenGeneration: incoming.generation))
         return pack
+    }
+
+    public func archived(version: Int) throws -> KnowledgePack? {
+        let state = try read()
+        if let active = state?.active, active.version == version { return try active.verified() }
+        if let previous = state?.previous, previous.version == version { return try previous.verified() }
+        return nil
     }
 
     public func rollback() throws -> KnowledgePack? {
@@ -156,8 +180,13 @@ public struct ContentPackClient: Sendable {
         self.origin = origin
     }
 
-    public func download() async throws -> Data {
-        let request = URLRequest(url: origin.appendingPathComponent("api/v1/content"),
+    public func archived(version: Int) async throws -> KnowledgePack {
+        try JSONDecoder().decode(PackEnvelope.self, from: await download(version: version)).verified()
+    }
+
+    public func download(version: Int? = nil) async throws -> Data {
+        let path = version.map { "api/v1/content/\($0)" } ?? "api/v1/content"
+        let request = URLRequest(url: origin.appendingPathComponent(path),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }

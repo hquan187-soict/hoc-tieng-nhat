@@ -1,97 +1,212 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { findContent, verifyPack } from '@htn/content'
-import type { ContentEntry, VerifiedContent } from '@htn/content'
-import { apiOrigin } from './auth'
+import { findContent } from '@htn/content'
+import type { ContentEntry, ContentPack } from '@htn/content'
+import { loadPack } from './content'
 import { Japanese } from './Japanese'
+import type { EntryMark, Workspace } from './workspace'
 
-const kindLabels = { vocabulary: 'Từ vựng', kanji: 'Kanji', grammar: 'Ngữ pháp' }
+const labels = { vocabulary: 'Từ vựng', kanji: 'Kanji', grammar: 'Ngữ pháp' }
 
-function KnowledgeCard({ entry, entries }: { entry: ContentEntry; entries: ContentEntry[] }) {
-  return (
-    <>
-      <Link to="/kham-pha">Về Khám phá</Link>
-      <h1><Japanese furigana={false} segments={[{ text: entry.text }]} /></h1>
-      <section className="panel" aria-labelledby="meaning">
-        <p>{kindLabels[entry.kind]} · {entry.level}</p>
-        {entry.readings.length > 0 && <p lang="ja">{entry.readings.join('、')}</p>}
-        {entry.romaji.length > 0 && <p>{entry.romaji.join(', ')}</p>}
-        <h2 id="meaning">Nghĩa</h2>
-        <ul>{entry.senses.map((sense) => <li key={sense.id}>{sense.meaning}</li>)}</ul>
-        {entry.formation && <p>{entry.formation}</p>}
-      </section>
-      {entry.relatedIds.length > 0 && (
-        <section className="panel knowledge-detail" aria-labelledby="related">
-          <h2 id="related">Liên quan</h2>
-          <ul>{entries.filter(({ id }) => entry.relatedIds.includes(id)).map((related) => (
-            <li key={related.id}><Link lang="ja" to={'/kham-pha/' + related.id}>{related.text}</Link></li>
-          ))}</ul>
-        </section>
-      )}
-      <section className="panel knowledge-detail" aria-labelledby="source">
-        <h2 id="source">Nguồn đã rà soát</h2>
-        <p>{entry.source.attribution} · {entry.source.license}</p>
-        <p className="source-reference">{entry.source.url}</p>
-      </section>
-    </>
-  )
+function ContentFields({ entry }: { entry: ContentEntry }) {
+  return <>
+    <p>{labels[entry.kind]} · {entry.level}</p>
+    {entry.readings.length > 0 && <p lang="ja">{entry.readings.join('、')}</p>}
+    {entry.romaji.length > 0 && <p>{entry.romaji.join(', ')}</p>}
+    <ul>{entry.senses.map((sense) => <li key={sense.id}>{sense.meaning}</li>)}</ul>
+    {entry.formation && <p>{entry.formation}</p>}
+  </>
 }
 
-export function Knowledge() {
-  const { '*': selected } = useParams()
-  const [release, setRelease] = useState<VerifiedContent>()
-  const [query, setQuery] = useState('')
-  const [refresh, setRefresh] = useState(0)
-  const [status, setStatus] = useState('Đang tải học liệu…')
-  useEffect(() => {
-    const controller = new AbortController()
-    async function load() {
-      try {
-        const response = await fetch(new URL('/api/v1/content', apiOrigin()), {
-          cache: 'no-store', redirect: 'error', signal: controller.signal,
-        })
-        if (!response.ok) throw new Error()
-        const data: unknown = await response.json()
-        const verified = data === null ? null : await verifyPack(data)
-        if (controller.signal.aborted) return
-        if (verified) setRelease((prior) => prior && prior.generation > verified.generation ? prior : verified)
-        setStatus(verified ? '' : 'Chưa có bản học liệu được phát hành.')
-      } catch {
-        if (!controller.signal.aborted) setStatus('Chưa tải được học liệu mới. Thử lại khi có kết nối.')
-      }
-    }
-    setStatus('Đang tải học liệu…')
-    void load()
-    return () => controller.abort()
-  }, [refresh])
+function KnowledgeCard({ entry, entries }: { entry: ContentEntry; entries: ContentEntry[] }) {
+  return <>
+    <Link to="/kham-pha">Về Khám phá</Link>
+    <h1><Japanese furigana={false} segments={[{ text: entry.text }]} /></h1>
+    <section className="panel" aria-label="Nghĩa và cách đọc"><ContentFields entry={entry} /></section>
+    {entry.relatedIds.length > 0 && <section className="panel knowledge-detail" aria-labelledby="related">
+      <h2 id="related">Liên quan</h2>
+      <ul>{entries.filter(({ id }) => entry.relatedIds.includes(id)).map((related) => (
+        <li key={related.id}><Link lang="ja" to={'/kham-pha/' + related.id}>{related.text}</Link></li>
+      ))}</ul>
+    </section>}
+    <section className="panel knowledge-detail" aria-labelledby="source">
+      <h2 id="source">Nguồn đã rà soát</h2>
+      <p>{entry.source.attribution} · {entry.source.license}</p>
+      <p className="source-reference">{entry.source.url}</p>
+    </section>
+  </>
+}
 
-  const matches = release ? findContent(release.pack.entries, query) : []
-  const entry = release?.pack.entries.find(({ id }) => id === selected)
-  if (entry && release) return <KnowledgeCard entry={entry} entries={release.pack.entries} />
-  return (
-    <>
-      <h1>Khám phá</h1>
-      <div className="knowledge-tools">
+function download(filename: string, body: string, type: string) {
+  const uri = URL.createObjectURL(new Blob([body], { type }))
+  const link = document.createElement('a')
+  link.href = uri
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(uri), 1_000)
+}
+
+export function Explorer({ workspace, online }: { workspace: Workspace; online: boolean }) {
+  const { '*': selected } = useParams()
+  const [pack, setPack] = useState<ContentPack>()
+  const [status, setStatus] = useState('Đang tải học liệu…')
+  const [announce, setAnnounce] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const [selection, setSelection] = useState<string[]>([])
+  const [comparison, setComparison] = useState<ContentEntry[]>([])
+  const [tag, setTag] = useState('')
+  const [deck, setDeck] = useState('')
+  const { state, apply } = workspace
+  const { filter, marks } = state
+
+  useEffect(() => {
+    if (!online) return
+    let current = true
+    setStatus('Đang tải học liệu…')
+    loadPack().then((value) => {
+      if (!current) return
+      setPack(value)
+      setStatus(value ? '' : 'Chưa có bản học liệu được phát hành.')
+    }, () => { if (current) setStatus('Chưa tải được học liệu. Thử lại khi có kết nối.') })
+    return () => { current = false }
+  }, [refresh, online])
+
+  const visible = pack && online ? findContent(pack.entries, filter.query)
+    .filter((entry) => (!filter.kind || entry.kind === filter.kind) && (!filter.level || entry.level === filter.level)) : []
+  const chosen = visible.filter((entry) => selection.includes(entry.id))
+  const chosenIds = chosen.map((entry) => entry.id)
+  const comparable = chosen.length >= 2 && chosen.length <= 3 && chosen[0].kind !== 'vocabulary' &&
+    chosen.every((entry) => entry.kind === chosen[0].kind)
+  const entry = online && pack?.entries.find(({ id }) => id === selected)
+
+  function setFilter(part: Partial<typeof filter>) {
+    setSelection([])
+    setComparison([])
+    apply((prior) => ({ ...prior, filter: { ...prior.filter, ...part } }))
+  }
+
+  async function mark(change: (value: EntryMark) => EntryMark) {
+    if (!chosenIds.length) return
+    try {
+      await workspace.update((previous) => ({
+        ...previous,
+        marks: { ...previous.marks, ...Object.fromEntries(chosenIds.map((id) => [id, change(previous.marks[id] ?? {})])) },
+      }))
+      setAnnounce(`Đã cập nhật ${chosenIds.length} mục.`)
+    } catch { setAnnounce('Chưa lưu được thay đổi.') }
+  }
+
+  function exportFile(kind: 'vocabulary' | 'grammar' | 'note') {
+    try {
+      if (kind === 'note') {
+        if (!state.note.trim()) throw new Error()
+        download('ghi-chu-hoc.md', state.note, 'text/markdown;charset=utf-8')
+        setAnnounce('Đã chuẩn bị ghi chú để tải.')
+        return
+      }
+      const entries = visible.filter((item) => item.kind === kind && item.visibility === 'public' && item.source.license)
+      if (!pack || !entries.length) throw new Error()
+      const items = entries.map(({ id, text, readings, senses, formation, source }) => ({
+        id, text, readings, meanings: senses.map((sense) => sense.meaning), formation, source,
+      }))
+      download(kind === 'grammar' ? 'bang-ngu-phap.json' : 'bo-tu.json',
+        JSON.stringify({ version: pack.version, items }, null, 2) + '\n', 'application/json;charset=utf-8')
+      setAnnounce(`Đã chuẩn bị ${items.length} mục để tải.`)
+    } catch { setAnnounce('Chưa xuất được. Kiểm tra dữ liệu và bộ lọc.') }
+  }
+
+  if (entry && pack) return <KnowledgeCard entry={entry} entries={pack.entries} />
+  return <>
+    <h1>Khám phá</h1>
+    <section className="panel" aria-label="Bộ lọc học liệu">
+      <div className="explorer-filters">
         <label className="field">Tìm học liệu
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-            placeholder="Nhập kana, romaji hoặc tiếng Việt" maxLength={120} />
+          <input type="search" defaultValue={filter.query} key={workspace.ready ? 'ready' : 'loading'}
+            onChange={(event) => setFilter({ query: event.target.value })} disabled={!workspace.ready || !online}
+            placeholder="Kana, romaji hoặc tiếng Việt" maxLength={120} />
         </label>
-        <button type="button" onClick={() => setRefresh((generation) => generation + 1)}>Tải lại học liệu</button>
+        <label className="field">Loại học liệu
+          <select value={filter.kind} disabled={!workspace.ready || !online} onChange={(event) => setFilter({ kind: event.target.value })}>
+            <option value="">Tất cả loại</option>
+            {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label className="field">Cấp độ
+          <select value={filter.level} disabled={!workspace.ready || !online} onChange={(event) => setFilter({ level: event.target.value })}>
+            <option value="">Tất cả cấp</option>
+            {['N5', 'N4', 'N3'].map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={!online} onClick={() => setRefresh((value) => value + 1)}>Tải lại học liệu</button>
       </div>
-      {status && <p role="status">{status}</p>}
-      {selected && release && <p>Mục này không có trong bản phát hành hiện tại.</p>}
-      {release && <p role="status">Bản {release.pack.version} · {matches.length} kết quả</p>}
-      <ul className="knowledge-list">
-        {matches.map((item) => (
-          <li key={item.id}>
-            <Link className="knowledge-link" to={'/kham-pha/' + item.id}>
-              <span lang="ja">{item.text}</span>
-              <span>{item.senses[0].meaning}</span>
-              <span>{kindLabels[item.kind]} · {item.level}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </>
-  )
+      {online && status && <p role="status">{status}</p>}
+      {selected && online && pack && <p>Mục này không có trong bản phát hành hiện tại.</p>}
+      {online && pack && <p role="status">Bản {pack.version} · {visible.length} kết quả</p>}
+      {online && visible.length > 0 && <div className="actions">
+        <label className="check"><input type="checkbox" checked={chosen.length === visible.length}
+          onChange={(event) => setSelection(event.target.checked ? visible.map((item) => item.id) : [])} />
+          Chọn tất cả kết quả lọc</label>
+        {chosen.length > 0 && <span>{chosen.length} mục đã chọn</span>}
+        {state.reviewItems.length > 0 && <Link to="/hoc?da-chon=1">Ôn mục đã chọn</Link>}
+      </div>}
+    </section>
+    {chosen.length > 0 && <section className="panel knowledge-detail" aria-label="Thao tác trên kết quả đã chọn">
+      <div className="actions">
+        <button onClick={() => void mark((value) => ({ ...value, known: true }))}>Đánh dấu đã biết</button>
+        <button onClick={() => void mark((value) => ({ ...value, known: false }))}>Bỏ dấu đã biết</button>
+        <button disabled={!comparable} onClick={() => setComparison(chosen)}>So sánh</button>
+        <button type="button" onClick={() => {
+          if (!pack?.entries.some((item) => chosenIds.includes(item.id) && item.questions?.length)) {
+            setAnnounce('Các mục đã chọn chưa có câu để ôn.'); return
+          }
+          void workspace.update((prior) => ({ ...prior, reviewItems: chosenIds })).then(() => {
+            setAnnounce('Đã chọn nhóm câu để ôn.')
+          }, () => setAnnounce('Chưa lưu được nhóm câu.'))
+        }}>Chọn để ôn</button>
+      </div>
+      <form className="explorer-filters knowledge-detail" onSubmit={(event) => { event.preventDefault(); void mark((value) => ({
+        ...value, tags: [...new Set([...(value.tags ?? []), tag.trim()].filter(Boolean))],
+        deck: deck.trim() || value.deck,
+      })) }}>
+        <label className="field">Nhãn <input value={tag} maxLength={40} onChange={(event) => setTag(event.target.value)} /></label>
+        <label className="field">Bộ từ cá nhân <input value={deck} maxLength={40} onChange={(event) => setDeck(event.target.value)} /></label>
+        <button disabled={!tag.trim() && !deck.trim()}>Gán nhãn hoặc bộ từ</button>
+      </form>
+    </section>}
+    {online && comparison.length > 0 && <section className="panel knowledge-detail" aria-labelledby="comparison-title">
+      <header className="panel-heading"><h2 id="comparison-title">So sánh {labels[comparison[0].kind]}</h2>
+        <button onClick={() => setComparison([])}>Đóng so sánh</button></header>
+      <label className="inline-field desktop-width">Độ rộng vùng chính
+        <input type="range" min={40} max={70} step={2} value={state.width} onChange={(event) => {
+          const width = Number(event.target.value)
+          apply((prior) => ({ ...prior, width }))
+        }} />
+      </label>
+      <div className="compare-cols" style={{ gridTemplateColumns: `minmax(0, ${state.width}fr) repeat(${comparison.length - 1}, minmax(0, ${(100 - state.width) / (comparison.length - 1)}fr))` }}>
+        {comparison.map((item) => <article key={item.id}><h3 lang="ja">{item.text}</h3><ContentFields entry={item} /></article>)}
+      </div>
+    </section>}
+    <ul className="explorer-grid">
+      {visible.map((item) => <li className="panel" key={item.id}>
+        <label className="check"><input type="checkbox" checked={selection.includes(item.id)} onChange={(event) =>
+          setSelection(event.target.checked ? [...selection, item.id] : selection.filter((id) => id !== item.id))} />
+          Chọn <bdi lang="ja">{item.text}</bdi></label>
+        <Link to={'/kham-pha/' + item.id}><strong lang="ja">{item.text}</strong></Link>
+        <p>{item.senses[0].meaning}</p>
+        <p>{labels[item.kind]} · {item.level}</p>
+        {marks[item.id]?.known && <p>Đã biết</p>}
+        {marks[item.id]?.tags?.length ? <p>Nhãn {marks[item.id].tags!.join(', ')}</p> : null}
+        {marks[item.id]?.deck && <p>Bộ từ {marks[item.id].deck}</p>}
+      </li>)}
+    </ul>
+    {online && <section className="panel knowledge-detail" aria-labelledby="download-title">
+      <h2 id="download-title">Xuất dữ liệu</h2>
+      <div className="actions">
+        <button onClick={() => exportFile('vocabulary')}>Xuất bộ từ đã lọc</button>
+        <button onClick={() => exportFile('grammar')}>Xuất bảng ngữ pháp đã lọc</button>
+        <button onClick={() => exportFile('note')}>Xuất ghi chú của tôi</button>
+      </div>
+    </section>}
+    {announce && <p role="status">{announce}</p>}
+  </>
 }

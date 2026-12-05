@@ -1,0 +1,172 @@
+import { openDB } from 'idb'
+import type { DBSchema } from 'idb'
+import { useEffect, useState } from 'react'
+import type { Outcome } from '@htn/content'
+import type { ReviewEvent } from '@htn/contracts'
+
+type ReviewDraft = Omit<ReviewEvent, 'deviceSequence' | 'schedulerConfigId'>
+export type StudyResult = { outcome: Outcome; answer: string }
+export type AnswerDraft = {
+  id: string; answer: string; hint: number; romaji: boolean; order: number[]
+  submission?: { event: ReviewDraft; result: StudyResult }
+  saved?: StudyResult
+}
+export type StudyDraft = {
+  id: string; title: string; version: number; questionIds: string[]
+  exam: boolean; results: StudyResult[]; answer: AnswerDraft; touchedAt: number; scrollY?: number
+}
+export type EntryMark = { known?: boolean; tags?: string[]; deck?: string }
+export const dashboardPanels = ['plan', 'drafts', 'progress'] as const
+type Panel = typeof dashboardPanels[number]
+export type WorkspaceState = {
+  minutes: number
+  panels: Panel[]
+  drafts: Record<string, StudyDraft>
+  activeMs: Record<string, number>
+  filter: { query: string; kind: string; level: string }
+  marks: Record<string, EntryMark>
+  reviewItems: string[]
+  note: string
+  width: number
+}
+interface WorkspaceDatabase extends DBSchema {
+  profiles: { key: string; value: WorkspaceState }
+}
+let database: ReturnType<typeof openDB<WorkspaceDatabase>> | undefined
+function connect() {
+  database ??= openDB<WorkspaceDatabase>('htn-web-workspace', 1, {
+    upgrade(db) { db.createObjectStore('profiles') },
+  }).catch((error) => { database = undefined; throw error })
+  return database
+}
+
+export function emptyWorkspace(): WorkspaceState {
+  return {
+    minutes: 20, panels: [...dashboardPanels], drafts: {}, activeMs: {},
+    filter: { query: '', kind: '', level: '' }, marks: {}, reviewItems: [], note: '', width: 64,
+  }
+}
+
+export async function readWorkspace(scope: string) {
+  return (await (await connect()).get('profiles', scope)) ?? emptyWorkspace()
+}
+
+export async function writeWorkspace(scope: string, change: (state: WorkspaceState) => WorkspaceState) {
+  const tx = (await connect()).transaction('profiles', 'readwrite', { durability: 'strict' })
+  const state = change(await tx.store.get(scope) ?? emptyWorkspace())
+  await tx.store.put(state, scope)
+  await tx.done
+  return state
+}
+
+export function useWorkspace(scope: string) {
+  const [state, setState] = useState(emptyWorkspace)
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let current = true
+    readWorkspace(scope).then((value) => {
+      if (current) { setState(value); setReady(true) }
+    }, () => { if (current) setFailed(true) })
+    return () => { current = false }
+  }, [scope])
+  async function update(change: (state: WorkspaceState) => WorkspaceState) {
+    try {
+      const next = await writeWorkspace(scope, change)
+      setState(next)
+      setReady(true)
+      setFailed(false)
+      return next
+    } catch (error) {
+      setFailed(true)
+      throw error
+    }
+  }
+  function apply(change: Parameters<typeof update>[0]) {
+    void update(change).catch(() => {})
+  }
+  return { state, ready, failed, update, apply }
+}
+
+export type Workspace = ReturnType<typeof useWorkspace>
+
+export function newAnswer(): AnswerDraft {
+  return { id: crypto.randomUUID(), answer: '', hint: 0, romaji: false, order: [] }
+}
+
+export function updateDraft(state: WorkspaceState, draft: StudyDraft): WorkspaceState {
+  return { ...state, drafts: { ...state.drafts, [draft.id]: draft } }
+}
+
+export function omitDraft(state: WorkspaceState, id: string) {
+  const drafts = { ...state.drafts }
+  delete drafts[id]
+  return { ...state, drafts }
+}
+
+export function localDay(date = new Date()) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-')
+}
+
+export function useStudyTime(enabled: boolean, update: Workspace['apply']) {
+  useEffect(() => {
+    if (!enabled) return
+    const active = () => !document.hidden && document.hasFocus()
+    let since = active() ? Date.now() : undefined
+    function flush() {
+      const now = Date.now()
+      if (since !== undefined) {
+        const elapsed = Math.min(now - since, 5_000)
+        const day = localDay(new Date(since))
+        if (elapsed > 0) update((state) => ({
+          ...state, activeMs: { ...state.activeMs, [day]: (state.activeMs[day] ?? 0) + elapsed },
+        }))
+      }
+      since = active() ? now : undefined
+    }
+    const timer = window.setInterval(flush, 4_000)
+    document.addEventListener('visibilitychange', flush)
+    window.addEventListener('blur', flush)
+    window.addEventListener('focus', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      flush()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', flush)
+      window.removeEventListener('blur', flush)
+      window.removeEventListener('focus', flush)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [enabled])
+}
+
+export function useDraftScroll(draft: StudyDraft | undefined, enabled: boolean, apply: Workspace['apply']) {
+  useEffect(() => {
+    if (!draft || !enabled) return
+    let position = draft.scrollY ?? 0
+    const frame = window.requestAnimationFrame(() => window.scrollTo(0, position))
+    let timer: number | undefined
+    function flush() {
+      if (!draft || window.scrollY === position) return
+      position = window.scrollY
+      const scrollY = position
+      apply((state) => {
+        const current = state.drafts[draft.id]
+        return current?.answer.id === draft.answer.id ? updateDraft(state, { ...current, scrollY }) : state
+      })
+    }
+    function schedule() {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(flush, 100)
+    }
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+      if (timer !== undefined) flush()
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [draft?.id, draft?.answer.id, enabled])
+}

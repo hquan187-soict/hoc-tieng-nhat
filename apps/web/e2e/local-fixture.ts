@@ -1,0 +1,78 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import type { Page } from '@playwright/test'
+
+const ownerId = '81000000-0000-4000-8000-000000000001'
+const sessionId = '82000000-0000-4000-8000-000000000001'
+const claims = { sub: ownerId, session_id: sessionId, role: 'authenticated', aal: 'aal2' }
+const sessionFixture = `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`
+const sqlJSON = (data: unknown) => `convert_from(decode('${Buffer.from(JSON.stringify(data)).toString('base64')}','base64'),'UTF8')::jsonb`
+
+function sql(query: string) {
+  const container = process.env.HTN_E2E_DB_CONTAINER
+  if (!container || !/^supabase_db_htn-verify-[A-Za-z0-9]+$/.test(container)) {
+    throw new Error('Playwright requires the disposable local database created by pnpm verify.')
+  }
+  return execFileSync('docker', ['exec', '-i', container, 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'postgres'], {
+    input: query, encoding: 'utf8', timeout: 8_000,
+  }).trim()
+}
+
+function invoke(expression: string, authenticated = true) {
+  const result = sql(authenticated
+    ? `SET ROLE authenticated; SET request.jwt.claims = '${JSON.stringify(claims)}'; SELECT ${expression};`
+    : `SET ROLE anon; SELECT ${expression};`)
+  return result ? JSON.parse(result) : null
+}
+
+export function publishFixture() {
+  const entries = JSON.parse(readFileSync(new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const grammar = structuredClone(entries[2])
+  Object.assign(grammar, {
+    id: 'p07-fixture-grammar-compare', text: '起きます', readings: ['おきます'], romaji: ['okimasu'],
+    formation: '起きる → 起きます', relatedIds: [], questions: [],
+    senses: [{ id: 'p07-fixture-awake', unitId: 'p07-fixture-awake-unit', meaningKey: 'get-up-fixture', meaning: 'Thức dậy' }],
+  })
+  entries.push(grammar)
+  sql(`INSERT INTO auth.users(id) VALUES ('${ownerId}') ON CONFLICT DO NOTHING;
+    INSERT INTO auth.sessions(id,user_id) VALUES ('${sessionId}','${ownerId}') ON CONFLICT DO NOTHING;
+    INSERT INTO htn_private.account_access(user_id,is_admin) VALUES ('${ownerId}',true) ON CONFLICT DO NOTHING;`)
+  const candidate = invoke(`public.htn_content_admin(${sqlJSON({ action: 'import', entries })})`)
+  if (!candidate.draftId) {
+    if (!invoke('public.htn_content_pack()', false)) throw new Error('Fixture did not import')
+    return
+  }
+  invoke(`public.htn_content_admin(${sqlJSON({ action: 'approve', draftId: candidate.draftId })})`)
+  const published = invoke(`public.htn_content_admin(${sqlJSON({ action: 'publish', draftId: candidate.draftId })})`)
+  if (!published.version) throw new Error('Fixture did not publish')
+}
+
+export function recordedReviews(): number {
+  return Number(sql(`SELECT count(*) FROM public.review_event WHERE owner_id = '${ownerId}';`))
+}
+
+export async function connectFixture(page: Page) {
+  const cors = { 'Access-Control-Allow-Origin': 'http://127.0.0.1:5197',
+    'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' }
+  await page.route('http://127.0.0.1:8787/api/v1/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url())
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    function reply(json: unknown, status = 200) { return route.fulfill({ json, status, headers: cors }) }
+    if (path.pathname === '/api/v1/content') return reply(invoke('public.htn_content_pack()', false))
+    const version = path.pathname.match(/^\/api\/v1\/content\/([0-9]+)$/)?.[1]
+    if (version) return reply(invoke(`public.htn_content_pack(${Number(version)})`, false))
+    if (path.pathname === '/api/v1/auth/login') return reply({ ownerId, accessToken: sessionFixture, access: 'owner' })
+    if (request.headers().authorization !== `Bearer ${sessionFixture}`) return reply({ code: 'AUTH_REQUIRED' }, 401)
+    if (path.pathname === '/api/v1/auth/logout') return reply({})
+    if (path.pathname === '/api/v1/sync/push') {
+      return reply(invoke(`(SELECT public.htn_sync_push((p->>'deviceId')::uuid,(p->>'batchId')::uuid,p->'events')
+        FROM (SELECT ${sqlJSON(request.postDataJSON())} AS p) fixture)`))
+    }
+    if (path.pathname === '/api/v1/sync/pull') {
+      return reply(invoke(`(SELECT public.htn_sync_read((p->>'cursor')::uuid,false,(p->>'retained')::boolean)
+        FROM (SELECT ${sqlJSON(Object.fromEntries(path.searchParams))} AS p) fixture)`))
+    }
+    return reply({ code: 'FIXTURE_ROUTE_NOT_FOUND' }, 404)
+  })
+}

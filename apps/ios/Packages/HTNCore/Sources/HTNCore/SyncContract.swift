@@ -16,7 +16,7 @@ public struct SyncReviewEvent: Codable, Equatable, Sendable {
     public let memoryUnitId: String
     public internal(set) var deviceSequence: Int
     public let occurredAt: String
-    public let schedulerConfigId: String
+    public internal(set) var schedulerConfigId: String
     public let contentVersion: Int
     public let outcome: Outcome
     public let rating: Int?

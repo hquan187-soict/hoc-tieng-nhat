@@ -96,14 +96,23 @@ export class SyncStore {
     return result
   }
 
-  enqueue(session: SyncSession, draft: Draft): Promise<ReviewEvent> {
+  enqueue(session: SyncSession, draft: Draft, usingCurrentScheduler = false): Promise<ReviewEvent> {
     return this.update(session, (account) => {
-      const prior = account.pending.find(({ event }) => event.eventId.toLowerCase() === draft.eventId.toLowerCase())
-      const event = { ...draft, deviceSequence: prior?.event.deviceSequence ?? account.nextSequence }
+      const id = draft.eventId.toLowerCase()
+      const queued = account.pending.find(({ event }) => event.eventId.toLowerCase() === id)?.event
+      const committed = usingCurrentScheduler ? account.journal.find(({ change }) =>
+        change.type === 'review.completed' && change.event.eventId.toLowerCase() === id)?.change : undefined
+      const prior = queued ?? (committed?.type === 'review.completed' ? committed.event : undefined)
+      const config = usingCurrentScheduler
+        ? [...account.journal].reverse().find(({ change }) => change.type === 'scheduler.configured')?.change
+        : undefined
+      const schedulerConfigId = usingCurrentScheduler && prior ? prior.schedulerConfigId
+        : config?.type === 'scheduler.configured' ? config.configId : draft.schedulerConfigId
+      const event = { ...draft, schedulerConfigId, deviceSequence: prior?.deviceSequence ?? account.nextSequence }
       if (!isReviewEvent(event)) throw new Error('Invalid review event')
       if (prior) {
-        if (!sameJson(prior.event, event)) throw new Error('Event ID already queued with different data')
-        return prior.event
+        if (!sameJson(prior, event)) throw new Error('Event ID already saved with different data')
+        return prior
       }
       account.pending.push({ event })
       account.nextSequence += 1

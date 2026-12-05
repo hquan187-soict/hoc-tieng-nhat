@@ -2,6 +2,7 @@ import HTNCore
 import SwiftUI
 
 struct KnowledgeScreen: View {
+    let account: MemoryAccount?
     @State private var store: ContentPackStore?
     @State private var pack: KnowledgePack?
     @State private var query = ""
@@ -26,6 +27,8 @@ struct KnowledgeScreen: View {
                     if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                 }
                 if let pack {
+                    ExerciseLibrary(pack: pack, content: store, account: account)
+                        .id(account?.local.sessionId)
                     Section("Kết quả") {
                         let matches = pack.search(query)
                         if matches.isEmpty { Text("Không tìm thấy học liệu phù hợp.") }
