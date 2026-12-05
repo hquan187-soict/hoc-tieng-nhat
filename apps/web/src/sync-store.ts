@@ -15,6 +15,7 @@ type Account = {
   journal: JournalEntry[]
 }
 export type SyncSession = { ownerId: string; sessionId: string }
+const guest = 'guest'
 
 interface SyncDatabase extends DBSchema {
   accounts: { key: string; value: Account }
@@ -39,6 +40,14 @@ export class SyncStore {
 
   async activate(ownerId: string): Promise<SyncSession> {
     if (!isUuid(ownerId)) throw new Error('Invalid account')
+    return this.start(ownerId)
+  }
+
+  async activateGuest() {
+    return this.start(guest)
+  }
+
+  private async start(ownerId: string): Promise<SyncSession> {
     const session = { ownerId: ownerId.toLowerCase(), sessionId: crypto.randomUUID() }
     const tx = this.db.transaction(['accounts', 'session'], 'readwrite')
     const accounts = tx.objectStore('accounts')
@@ -58,6 +67,7 @@ export class SyncStore {
     if (sameJson(await sessions.get('current'), session)) {
       const account = await accounts.get(session.ownerId)
       if (account && !account.pending.length) await accounts.delete(session.ownerId)
+      else if (account) await accounts.put({ ...account, cursor: null, journal: [] }, session.ownerId)
       await sessions.delete('current')
     }
     await tx.done
@@ -72,17 +82,17 @@ export class SyncStore {
     return account
   }
 
-  private async update<T>(session: SyncSession, update: (account: Account) => T): Promise<T> {
+  private async update<T>(session: SyncSession, update: (account: Account) => T, key = session.ownerId): Promise<T> {
     const tx = this.db.transaction(['accounts', 'session'], 'readwrite', { durability: 'strict' })
     const active = await tx.objectStore('session').get('current')
     const store = tx.objectStore('accounts')
-    const account = await store.get(session.ownerId)
+    const account = await store.get(key)
     if (!sameJson(active, session) || !account) {
       await tx.done
       throw new Error('Inactive sync session')
     }
     const result = update(account)
-    await Promise.all([store.put(account, session.ownerId), tx.done])
+    await Promise.all([store.put(account, key), tx.done])
     return result
   }
 
@@ -102,7 +112,11 @@ export class SyncStore {
   }
 
   async batch(session: SyncSession): Promise<PushRequest | null> {
-    const account = await this.read(session)
+    if (session.ownerId === guest) throw new Error('Guest Push requires a signed-in owner')
+    return this.makeBatch(await this.read(session))
+  }
+
+  private makeBatch(account: Account): PushRequest | null {
     const batch: PushRequest = { deviceId: account.deviceId, batchId: crypto.randomUUID(), events: [] }
     for (const pending of account.pending) {
       if (pending.rejection) continue
@@ -118,6 +132,42 @@ export class SyncStore {
   }
 
   async applyAck(session: SyncSession, batch: PushRequest, value: unknown) {
+    await this.recordAck(session, batch, value, session.ownerId)
+  }
+
+  async guestBatch(session: SyncSession): Promise<PushRequest | null> {
+    if (!isUuid(session.ownerId)) throw new Error('Guest import requires a signed-in owner')
+    const key = 'guest-import/' + session.ownerId
+    const tx = this.db.transaction(['accounts', 'session'], 'readwrite', { durability: 'strict' })
+    const accounts = tx.objectStore('accounts')
+    if (!sameJson(await tx.objectStore('session').get('current'), session)) {
+      await tx.done
+      throw new Error('Inactive sync session')
+    }
+    let account = await accounts.get(key)
+    if (!account?.pending.length) {
+      account = await accounts.get(guest)
+      if (account?.pending.length) {
+        // Claim the guest queue atomically for this owner before the first Push.
+        await accounts.put(account, key)
+        await accounts.delete(guest)
+      } else {
+        await accounts.delete(key)
+      }
+    }
+    await tx.done
+    if (!account?.pending.length) return null
+    const batch = this.makeBatch(account)
+    if (!batch) throw new Error('Guest import has rejected events')
+    return batch
+  }
+
+  async applyGuestAck(session: SyncSession, batch: PushRequest, value: unknown) {
+    if (!isUuid(session.ownerId)) throw new Error('Guest import requires a signed-in owner')
+    await this.recordAck(session, batch, value, 'guest-import/' + session.ownerId)
+  }
+
+  private async recordAck(session: SyncSession, batch: PushRequest, value: unknown, key: string) {
     const accepted = new Set(acknowledgedIds(batch.events, value))
     const rejected = new Map((value as PushResult).rejected.map((item) => [item.eventId.toLowerCase(), item.code]))
     const sent = new Map(batch.events.map((event) => [event.eventId.toLowerCase(), event]))
@@ -130,7 +180,7 @@ export class SyncStore {
         item.rejection = rejected.get(id)
         return true
       })
-    })
+    }, key)
   }
 
   async applyPull(session: SyncSession, value: unknown) {

@@ -14,12 +14,9 @@ function belongsToSession(accessToken: string, session: SyncSession) {
   }
 }
 
-export async function syncOnce(store: SyncStore, session: SyncSession, options: SyncOptions) {
-  // Prevent accidental submission of local reviews with another account's session.
-  // Supabase still verifies the bearer token before authorizing any database access.
-  if (!belongsToSession(options.accessToken, session)) return 401
+function transport(options: SyncOptions) {
   const fetcher = options.fetcher ?? fetch
-  const send = (path: string, init: RequestInit = {}) => fetcher(
+  return (path: string, init: RequestInit = {}) => fetcher(
     new URL(`/api/v1/sync/${path}`, options.apiOrigin),
     {
       ...init,
@@ -30,6 +27,25 @@ export async function syncOnce(store: SyncStore, session: SyncSession, options: 
       },
     },
   )
+}
+
+export async function importGuest(store: SyncStore, session: SyncSession, options: SyncOptions) {
+  if (!belongsToSession(options.accessToken, session)) return 401
+  const send = transport(options)
+  let batch = await store.guestBatch(session)
+  while (batch) {
+    const response = await send('push', { method: 'POST', body: JSON.stringify(batch) })
+    if (!response.ok) return response.status
+    await store.applyGuestAck(session, batch, await response.json())
+    batch = await store.guestBatch(session)
+  }
+  return 200
+}
+
+export async function syncOnce(store: SyncStore, session: SyncSession, options: SyncOptions) {
+  // The local subject guard prevents sending one owner's outbox with another session.
+  if (!belongsToSession(options.accessToken, session)) return 401
+  const send = transport(options)
 
   const batch = await store.batch(session)
   if (batch) {

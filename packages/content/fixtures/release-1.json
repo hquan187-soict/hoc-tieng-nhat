@@ -1,0 +1,45 @@
+[
+  {
+    "id": "p04-fixture-vocab",
+    "kind": "vocabulary",
+    "visibility": "public",
+    "text": "架空猫",
+    "level": "N5",
+    "readings": ["かくうねこ"],
+    "romaji": ["kakuuneko", "kakuu neko"],
+    "formation": "",
+    "relatedIds": ["p04-fixture-kanji"],
+    "source": {"url": "https://fixtures.example.invalid/p04/vocab", "license": "FIXTURE", "attribution": "Dữ liệu giả P04"},
+    "senses": [
+      {"id": "p04-fixture-vocab-sense", "unitId": "p04-fixture-vocab-unit", "meaningKey": "fictional-cat", "meaning": "Mèo tưởng tượng"},
+      {"id": "p04-fixture-vocab-sense-2", "unitId": "p04-fixture-vocab-unit-2", "meaningKey": "fictional-cat-label", "meaning": "Tên mẫu trong kiểm thử"}
+    ]
+  },
+  {
+    "id": "p04-fixture-kanji",
+    "kind": "kanji",
+    "visibility": "public",
+    "text": "猫",
+    "level": "N5",
+    "readings": ["ねこ"],
+    "romaji": ["neko"],
+    "formation": "",
+    "relatedIds": [],
+    "source": {"url": "https://fixtures.example.invalid/p04/kanji", "license": "FIXTURE", "attribution": "Dữ liệu giả P04"},
+    "senses": [{"id": "p04-fixture-kanji-sense", "unitId": "p04-fixture-kanji-unit", "meaningKey": "cat-label", "meaning": "Ký tự mẫu cho thẻ mèo"}]
+  },
+  {
+    "id": "p04-fixture-grammar",
+    "kind": "grammar",
+    "visibility": "public",
+    "text": "～です",
+    "level": "N5",
+    "readings": ["です"],
+    "romaji": ["desu"],
+    "formation": "Danh từ + mẫu thử",
+    "relatedIds": [],
+    "source": {"url": "https://fixtures.example.invalid/p04/grammar", "license": "FIXTURE", "attribution": "Dữ liệu giả P04"},
+    "senses": [{"id": "p04-fixture-grammar-sense", "unitId": "p04-fixture-grammar-unit", "meaningKey": "grammar-label", "meaning": "Cấu trúc minh họa"}]
+  },
+  {"id": "p04-fixture-private", "visibility": "private", "text": "Nội dung riêng giả dùng để kiểm"}
+]

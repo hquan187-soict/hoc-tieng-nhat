@@ -9,8 +9,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "hono": "4.13.22",
-    "@htn/contracts": "workspace:*"
+    "@htn/content": "workspace:*",
+    "@htn/contracts": "workspace:*",
+    "hono": "4.13.22"
   },
   "devDependencies": {
     "@types/node": "22.19.21",

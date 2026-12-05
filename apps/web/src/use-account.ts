@@ -1,0 +1,87 @@
+import { useRef, useState } from 'react'
+import { accountRequest, apiOrigin, readSession } from './auth'
+import type { OwnerSession } from './auth'
+import { importGuest } from './sync'
+import { SyncStore } from './sync-store'
+import type { SyncSession } from './sync-store'
+
+export function useAccount() {
+  const [owner, setOwner] = useState<OwnerSession>()
+  const [status, setStatus] = useState('')
+  const [pending, setPending] = useState(false)
+  const [retry, setRetry] = useState(false)
+  const local = useRef<{ store: SyncStore; session: SyncSession } | undefined>(undefined)
+
+  async function run(action: () => Promise<void>) {
+    setPending(true)
+    setStatus('')
+    try { await action() } finally { setPending(false) }
+  }
+
+  async function importFor(session: OwnerSession) {
+    const target = local.current
+    if (!target) return
+    try {
+      const code = await importGuest(target.store, target.session, { accessToken: session.accessToken, apiOrigin: apiOrigin() })
+      if (code !== 200) throw new Error('Guest import did not complete')
+      setRetry(false)
+    } catch {
+      setRetry(true)
+      setStatus('Chưa nhập xong dữ liệu khách. Lượt chưa xác nhận vẫn được giữ trên máy.')
+    }
+  }
+
+  async function signIn(email: string, password: string) {
+    await run(async () => {
+      let session: OwnerSession
+      try {
+        session = readSession(await accountRequest('auth/login', undefined, { email, password }))
+      } catch {
+        setStatus('Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
+        return
+      }
+      setOwner(session)
+      try {
+        const store = await SyncStore.open()
+        try {
+          local.current = { store, session: await store.activate(session.ownerId) }
+        } catch (error) {
+          store.close()
+          throw error
+        }
+        await importFor(session)
+      } catch {
+        setStatus('Không mở được kho dữ liệu trên máy. Đăng xuất rồi thử lại.')
+      }
+    })
+  }
+
+  async function signOut() {
+    if (!owner) return
+    await run(async () => {
+      const target = local.current
+      if (target) {
+        try {
+          await target.store.logout(target.session)
+        } catch {
+          setStatus('Chưa khóa được dữ liệu trên máy. Thử đăng xuất lại.')
+          return
+        }
+        target.store.close()
+        local.current = undefined
+      }
+      setOwner(undefined)
+      setRetry(false)
+      try {
+        await accountRequest('auth/logout', owner, {}, 'POST')
+      } catch {
+        setStatus('Đã thoát trên máy này. Máy chủ chưa xác nhận đăng xuất.')
+      }
+    })
+  }
+
+  return {
+    owner, status, pending, retry, signIn, signOut, setOwner,
+    retryImport: () => owner && run(() => importFor(owner)),
+  }
+}

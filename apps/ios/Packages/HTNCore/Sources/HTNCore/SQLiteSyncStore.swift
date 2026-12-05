@@ -22,6 +22,7 @@ public struct StoredReviews: Codable, Sendable {
 public actor SQLiteSyncStore {
     private let database: ReviewDatabase
     private let sessionKey = "current-session"
+    private let guest = "guest"
 
     public init(url: URL) throws {
         self.database = try ReviewDatabase(url: url)
@@ -29,6 +30,14 @@ public actor SQLiteSyncStore {
 
     public func activate(ownerId: String) throws -> SyncSession {
         guard UUID(uuidString: ownerId) != nil else { throw SyncStoreError.invalidAccount }
+        return try start(ownerId)
+    }
+
+    public func activateGuest() throws -> SyncSession {
+        try start(guest)
+    }
+
+    private func start(_ ownerId: String) throws -> SyncSession {
         let session = SyncSession(ownerId: ownerId.lowercased(), sessionId: UUID())
         return try database.transaction {
             let key = accountKey(session)
@@ -43,8 +52,14 @@ public actor SQLiteSyncStore {
     public func logout(_ session: SyncSession) throws {
         try database.transaction {
             if try database.read(SyncSession.self, key: sessionKey) == session {
-                let account = try current(session)
-                if account.pending.isEmpty { try database.delete(key: accountKey(session)) }
+                var account = try current(session)
+                if account.pending.isEmpty {
+                    try database.delete(key: accountKey(session))
+                } else {
+                    account.cursor = nil
+                    account.journal = []
+                    try database.write(account, key: accountKey(session))
+                }
                 try database.delete(key: sessionKey)
             }
         }
@@ -72,7 +87,11 @@ public actor SQLiteSyncStore {
     }
 
     public func batch(_ session: SyncSession) throws -> SyncBatch? {
-        let account = try read(session)
+        guard session.ownerId != guest else { throw SyncStoreError.invalidAccount }
+        return try makeBatch(read(session))
+    }
+
+    private func makeBatch(_ account: StoredReviews) throws -> SyncBatch? {
         var batch = SyncBatch(deviceId: account.deviceId, batchId: UUID().uuidString.lowercased(), events: [])
         let encoder = JSONEncoder()
         for pending in account.pending where pending.rejection == nil {
@@ -88,10 +107,41 @@ public actor SQLiteSyncStore {
     }
 
     public func acknowledge(_ ack: SyncAck, for batch: SyncBatch, in session: SyncSession) throws {
+        try recordAck(ack, for: batch, in: session, key: accountKey(session))
+    }
+
+    public func guestBatch(for session: SyncSession) throws -> SyncBatch? {
+        guard UUID(uuidString: session.ownerId) != nil else { throw SyncStoreError.invalidAccount }
+        let key = "guest-import/" + session.ownerId
+        let guestKey = "account/" + guest
+        let account: StoredReviews? = try database.transaction {
+            _ = try current(session)
+            if let claimed = try database.read(StoredReviews.self, key: key), !claimed.pending.isEmpty {
+                return claimed
+            }
+            if let claimed = try database.read(StoredReviews.self, key: guestKey), !claimed.pending.isEmpty {
+                try database.write(claimed, key: key)
+                try database.delete(key: guestKey)
+                return claimed
+            }
+            try database.delete(key: key)
+            return nil
+        }
+        guard let account else { return nil }
+        guard let batch = try makeBatch(account) else { throw SyncStoreError.invalidAcknowledgement }
+        return batch
+    }
+
+    public func acknowledgeGuest(_ ack: SyncAck, for batch: SyncBatch, in session: SyncSession) throws {
+        guard UUID(uuidString: session.ownerId) != nil else { throw SyncStoreError.invalidAccount }
+        try recordAck(ack, for: batch, in: session, key: "guest-import/" + session.ownerId)
+    }
+
+    private func recordAck(_ ack: SyncAck, for batch: SyncBatch, in session: SyncSession, key: String) throws {
         let confirmed = try ack.confirmed(for: batch.events)
         let sent = Dictionary(uniqueKeysWithValues: batch.events.map { ($0.eventId.lowercased(), $0) })
         let rejected = Dictionary(uniqueKeysWithValues: ack.rejected.map { ($0.eventId.lowercased(), $0.code) })
-        try update(session) { account in
+        try update(session, key: key) { account in
             guard account.deviceId == batch.deviceId else { throw SyncStoreError.invalidAcknowledgement }
             account.pending = account.pending.compactMap { pending in
                 let id = pending.event.eventId.lowercased()
@@ -139,11 +189,15 @@ public actor SQLiteSyncStore {
         return account
     }
 
-    private func update<T>(_ session: SyncSession, _ operation: (inout StoredReviews) throws -> T) throws -> T {
+    private func update<T>(_ session: SyncSession, key: String? = nil, _ operation: (inout StoredReviews) throws -> T) throws -> T {
         try database.transaction {
-            var account = try current(session)
+            let target = key ?? accountKey(session)
+            guard try database.read(SyncSession.self, key: sessionKey) == session,
+                  var account = try database.read(StoredReviews.self, key: target) else {
+                throw SyncStoreError.inactiveSession
+            }
             let result = try operation(&account)
-            try database.write(account, key: accountKey(session))
+            try database.write(account, key: target)
             return result
         }
     }

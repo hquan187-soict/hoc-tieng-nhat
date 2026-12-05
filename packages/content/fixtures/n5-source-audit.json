@@ -1,0 +1,14 @@
+[
+  {"id": "N5-01", "source": "JMdict · ent_seq 1358280", "decision": "candidate"},
+  {"id": "N5-02", "source": "KANJIDIC2 · 一", "decision": "candidate"},
+  {"id": "N5-03", "source": "KANJIDIC2 · 日", "decision": "candidate"},
+  {"id": "N5-04", "source": "KanjiVG · 04e00.svg", "decision": "candidate"},
+  {"id": "N5-05", "source": "Unihan 17.0.0 · kVietnamese U+4E00", "decision": "pending"},
+  {"id": "N5-06", "source": "Tatoeba · #373351", "decision": "pending"},
+  {"id": "N5-07", "source": "Tatoeba · #385517 audio 1042695", "decision": "excluded"},
+  {"id": "N5-08", "source": "Irodori Starter L3 · ngữ pháp", "decision": "excluded"},
+  {"id": "N5-09", "source": "Irodori Starter L3 · minh họa", "decision": "excluded"},
+  {"id": "N5-10", "source": "Irodori Starter L3 · track 03-01", "decision": "excluded"},
+  {"id": "N5-11", "source": "JF/JEES Workbook Vol. 2 · N5G trang 7", "decision": "excluded"},
+  {"id": "N5-12", "source": "JF/JEES Workbook Vol. 2 · N5 Listening", "decision": "excluded"}
+]

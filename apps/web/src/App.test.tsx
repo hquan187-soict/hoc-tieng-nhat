@@ -20,3 +20,14 @@ test('restores deep links and highlights the current section', () => {
   expect(html).toMatch(/<a[^>]+aria-current="page"[^>]+href="\/on-tap"/)
   expect(renderRoute('/absent')).toContain('Không tìm thấy trang')
 })
+
+test('renders a Japanese ruby component and a labelled owner-only account form', () => {
+  const demo = renderRoute('/components')
+  expect(demo).toContain('lang="ja"')
+  expect(demo).toContain('<rt>きょう</rt>')
+  const account = renderRoute('/ca-nhan')
+  expect(account).toContain('autoComplete="username"')
+  expect(account).toContain('autoComplete="current-password"')
+  expect(account).not.toContain('Đăng ký')
+  expect(renderRoute('/admin')).toContain('Trang này cần quyền quản trị')
+})

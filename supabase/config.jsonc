@@ -1,5 +1,10 @@
 {
   "project_id": "hoc-tieng-nhat",
+  "auth": {
+    "enable_signup": false,
+    "enable_anonymous_sign_ins": false,
+    "mfa": { "totp": { "enroll_enabled": true, "verify_enabled": true } }
+  },
   "db": {
     "port": 54322,
     "major_version": 17,

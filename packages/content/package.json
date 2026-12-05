@@ -1,0 +1,16 @@
+{
+  "name": "@htn/content",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "cli": "node src/cli.ts",
+    "check": "tsc",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.21",
+    "typescript": "7.0.2",
+    "vitest": "4.1.0"
+  }
+}

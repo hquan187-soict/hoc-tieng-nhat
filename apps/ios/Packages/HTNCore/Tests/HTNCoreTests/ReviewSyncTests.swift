@@ -104,3 +104,29 @@ private func fixtureDirectory() throws -> URL {
     }
     #expect(try await store.read(session).pending.count == 2)
 }
+
+@Test func guestImportRetriesOriginalDeviceAndEventAfterAccountSwitch() async throws {
+    let fixture = try Fixture.load()
+    let directory = try fixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("sync.sqlite")
+    let store = try SQLiteSyncStore(url: url)
+    let guest = try await store.activateGuest()
+    let original = try await store.enqueue(fixture.events[0], in: guest)
+    let owner = try await store.activate(ownerId: accountA)
+    let firstAttempt = try #require(await store.guestBatch(for: owner))
+    #expect(firstAttempt.events == [original])
+    try await store.logout(owner)
+
+    let reopened = try SQLiteSyncStore(url: url)
+    let other = try await reopened.activate(ownerId: accountB)
+    #expect(try await reopened.guestBatch(for: other) == nil)
+    let resumed = try await reopened.activate(ownerId: accountA)
+    let retry = try #require(await reopened.guestBatch(for: resumed))
+    #expect(retry.deviceId == firstAttempt.deviceId)
+    #expect(retry.events == firstAttempt.events)
+    let body = try JSONEncoder().encode(["accepted": [], "duplicates": [original.eventId], "rejected": []])
+    let duplicate = try JSONDecoder().decode(SyncAck.self, from: body)
+    try await reopened.acknowledgeGuest(duplicate, for: retry, in: resumed)
+    #expect(try await reopened.guestBatch(for: resumed) == nil)
+}

@@ -27,7 +27,7 @@ async function rpc(c: Context<Env>, name: 'htn_sync_push' | 'htn_sync_read', arg
   try {
     const response = await fetch(`${c.env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       headers: {
         Authorization: c.req.header('Authorization')!,
         apikey: c.env.SUPABASE_PUBLISHABLE_KEY,

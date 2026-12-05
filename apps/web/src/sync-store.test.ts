@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 import type { ReviewEvent } from '@htn/contracts'
 import { SyncStore } from './sync-store'
-import { syncOnce } from './sync'
+import { importGuest, syncOnce } from './sync'
 
 const fixture = JSON.parse(readFileSync(new URL('../../../packages/contracts/fixtures/sync-v1.json', import.meta.url), 'utf8'))
 const [first, second] = fixture.events as [ReviewEvent, ReviewEvent]
@@ -96,4 +96,29 @@ test('does not transmit cached reviews with a different account’s bearer sessi
   expect(fetcher).not.toHaveBeenCalled()
   expect((await store.read(session)).pending).toHaveLength(1)
   store.close()
+})
+
+test('guest import survives a lost ACK and cannot be claimed by a second account', async () => {
+  const name = crypto.randomUUID()
+  const store = await SyncStore.open(name)
+  const guest = await store.activateGuest()
+  const original = await store.enqueue(guest, first)
+  const session = await store.activate(ownerA)
+  const options = { apiOrigin: 'http://localhost:8787', accessToken: syntheticToken(ownerA) }
+  const lost = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error('lost reply'))
+  await expect(importGuest(store, session, { ...options, fetcher: lost })).rejects.toThrow('lost reply')
+  const sent = JSON.parse(String(lost.mock.calls[0]?.[1]?.body))
+  await store.logout(session)
+  store.close()
+
+  const reopened = await SyncStore.open(name)
+  const other = await reopened.activate(ownerB)
+  expect(await reopened.guestBatch(other)).toBeNull()
+  const resumed = await reopened.activate(ownerA)
+  const retry = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ accepted: [], duplicates: [original.eventId], rejected: [] }))
+  expect(await importGuest(reopened, resumed, { ...options, fetcher: retry })).toBe(200)
+  expect(JSON.parse(String(retry.mock.calls[0]?.[1]?.body))).toMatchObject({ deviceId: sent.deviceId, events: sent.events })
+  expect(await reopened.guestBatch(resumed)).toBeNull()
+  expect((await reopened.read(resumed)).pending).toEqual([])
+  reopened.close()
 })

@@ -6,6 +6,11 @@ SELECT plan(24);
 INSERT INTO auth.users (id) VALUES
     ('10000000-0000-4000-8000-000000000001'),
     ('10000000-0000-4000-8000-000000000002');
+INSERT INTO htn_private.account_access(user_id)
+SELECT id FROM auth.users WHERE id IN ('10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002');
+INSERT INTO auth.sessions(id, user_id) VALUES
+    ('11000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001'),
+    ('11000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002');
 
 CREATE FUNCTION pg_temp.fixture_event(i integer, seq integer, at_value text DEFAULT '2026-01-01T00:00:00Z')
 RETURNS jsonb LANGUAGE sql AS $$
@@ -21,7 +26,7 @@ SELECT ok(NOT has_function_privilege('anon', 'public.htn_sync_read(uuid,boolean)
 SELECT ok(NOT has_table_privilege('authenticated', 'public.review_event', 'INSERT, UPDATE, DELETE'), 'No direct event writes');
 
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT is(
     public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(pg_temp.fixture_event(1, 1)))->'accepted',
     '["20000000-0000-4000-8000-000000000001"]'::jsonb, 'First event is accepted');
@@ -68,7 +73,7 @@ SELECT is(public.htn_sync_read(NULL, false)->'changes'->1->>'previousCursor',
 RESET ROLE;
 SELECT set_config('htn.test.first_cursor', (SELECT cursor::text FROM public.review_journal WHERE position = 1), true);
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.review_event), 0::bigint, 'RLS hides another user’s events');
 SELECT is((SELECT count(*) FROM public.sync_device), 0::bigint, 'RLS hides another user’s devices');
 SELECT is((SELECT count(*) FROM public.review_journal), 0::bigint, 'RLS hides another user’s journal');
@@ -80,7 +85,7 @@ SELECT throws_ok(
 RESET ROLE;
 UPDATE public.review_journal SET recorded_at = now() - interval '31 days' WHERE position = 1;
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT is(public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false)->>'code', 'CURSOR_EXPIRED', 'An expired cursor requires snapshot');
 SELECT is(
     public.htn_sync_read((public.htn_sync_read(NULL, true)->>'cursor')::uuid, false)->'changes',

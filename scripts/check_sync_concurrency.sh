@@ -8,17 +8,20 @@ case "${1:-}" in
 esac
 psql=(docker exec -i "$1" psql -qXAt -v ON_ERROR_STOP=1 -U postgres -d postgres)
 owner=40000000-0000-4000-8000-000000000001
-"${psql[@]}" -v owner="$owner" <<'SQL'
+session=40000000-0000-4000-8000-000000000002
+"${psql[@]}" -v owner="$owner" -v session="$session" <<'SQL'
 INSERT INTO auth.users(id) VALUES (:'owner'::uuid);
+INSERT INTO htn_private.account_access(user_id) VALUES (:'owner'::uuid);
+INSERT INTO auth.sessions(id, user_id) VALUES (:'session'::uuid, :'owner'::uuid);
 SQL
 
 push() {
     local device=$1
     local event_id=$2
-    "${psql[@]}" -v owner="$owner" -v device="$device" -v event_id="$event_id" <<'SQL'
+    "${psql[@]}" -v owner="$owner" -v session="$session" -v device="$device" -v event_id="$event_id" <<'SQL'
 BEGIN;
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claims', jsonb_build_object('sub', :'owner', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', jsonb_build_object('sub', :'owner', 'role', 'authenticated', 'session_id', :'session')::text, true);
 SELECT public.htn_sync_push(:'device'::uuid, gen_random_uuid(), jsonb_build_array(jsonb_build_object(
     'schemaVersion', 1, 'eventId', :'event_id', 'type', 'review.completed', 'memoryUnitId', 'fixture-unit',
     'deviceSequence', 1, 'occurredAt', '2026-01-01T00:00:00Z',

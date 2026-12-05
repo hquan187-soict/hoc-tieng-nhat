@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import sync from './sync'
+import { auth, admin } from './auth'
+import content from './content'
 
 type Bindings = {
   APP_ENV: 'local' | 'staging'
@@ -26,6 +28,9 @@ app.use('*', cors({
 }))
 
 app.route('/api/v1/sync', sync)
+app.route('/api/v1/auth', auth)
+app.route('/api/v1/admin', admin)
+app.route('/api/v1', content)
 app.get('/health', (c) => c.json({ status: 'ok' }))
 app.notFound((c) => c.json({ code: 'NOT_FOUND' }, 404))
 app.onError((_error, c) => c.json({ code: 'INTERNAL_ERROR' }, 500))

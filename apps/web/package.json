@@ -9,19 +9,20 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@htn/content": "workspace:*",
+    "@htn/contracts": "workspace:*",
+    "idb": "8.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router": "7.13.2",
-    "@htn/contracts": "workspace:*",
-    "idb": "8.0.3"
+    "react-router": "7.13.2"
   },
   "devDependencies": {
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "fake-indexeddb": "6.2.5",
     "typescript": "7.0.2",
     "vite": "8.3.8",
-    "vitest": "4.1.0",
-    "fake-indexeddb": "6.2.5"
+    "vitest": "4.1.0"
   }
 }

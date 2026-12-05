@@ -1,4 +1,8 @@
 import { Link, NavLink, Route, Routes } from 'react-router'
+import { AccountScreen, AdminScreen, useTheme } from './Account'
+import { ComponentDemo } from './Japanese'
+import { Knowledge } from './Knowledge'
+import { useAccount } from './use-account'
 
 const sections = [
   { path: '/', label: 'Hôm nay' },
@@ -9,6 +13,8 @@ const sections = [
 ]
 
 export function App() {
+  const account = useAccount()
+  const theme = useTheme()
   return (
     <>
       <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
@@ -21,7 +27,7 @@ export function App() {
       <div className="workspace">
         <nav aria-label="Điều hướng chính">
           {sections.map(({ path, label }) => (
-            <NavLink key={path} to={path} end>{label}</NavLink>
+            <NavLink key={path} to={path} end={path !== "/kham-pha"}>{label}</NavLink>
           ))}
         </nav>
         <main id="main" tabIndex={-1}>
@@ -36,7 +42,11 @@ export function App() {
                 </section>
               </>
             } />
-            {sections.slice(1).map(({ path, label, empty }) => (
+            <Route path="/ca-nhan" element={<AccountScreen account={account} theme={theme} />} />
+            <Route path="/admin" element={<AdminScreen key={account.owner?.ownerId} account={account} />} />
+            <Route path="/components" element={<ComponentDemo />} />
+            <Route path="/kham-pha/*" element={<Knowledge />} />
+            {sections.slice(1, -2).map(({ path, label, empty }) => (
               <Route key={path} path={path} element={<><h1>{label}</h1><p>{empty}</p></>} />
             ))}
             <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />
