@@ -1,0 +1,227 @@
+import Foundation
+import SQLite3
+
+public struct SyncSession: Codable, Equatable, Sendable {
+    public let ownerId: String
+    public let sessionId: UUID
+}
+
+public struct PendingReview: Codable, Equatable, Sendable {
+    public let event: SyncReviewEvent
+    public internal(set) var rejection: SyncAck.Code?
+}
+
+public struct StoredReviews: Codable, Sendable {
+    public let deviceId: String
+    public internal(set) var pending: [PendingReview] = []
+    public internal(set) var cursor: String?
+    public internal(set) var journal: [SyncJournalEntry] = []
+    var nextSequence = 1
+}
+
+public actor SQLiteSyncStore {
+    private let database: ReviewDatabase
+    private let sessionKey = "current-session"
+
+    public init(url: URL) throws {
+        self.database = try ReviewDatabase(url: url)
+    }
+
+    public func activate(ownerId: String) throws -> SyncSession {
+        guard UUID(uuidString: ownerId) != nil else { throw SyncStoreError.invalidAccount }
+        let session = SyncSession(ownerId: ownerId.lowercased(), sessionId: UUID())
+        return try database.transaction {
+            let key = accountKey(session)
+            if try database.read(StoredReviews.self, key: key) == nil {
+                try database.write(StoredReviews(deviceId: UUID().uuidString.lowercased()), key: key)
+            }
+            try database.write(session, key: sessionKey)
+            return session
+        }
+    }
+
+    public func logout(_ session: SyncSession) throws {
+        try database.transaction {
+            if try database.read(SyncSession.self, key: sessionKey) == session {
+                let account = try current(session)
+                if account.pending.isEmpty { try database.delete(key: accountKey(session)) }
+                try database.delete(key: sessionKey)
+            }
+        }
+    }
+
+    public func read(_ session: SyncSession) throws -> StoredReviews {
+        try database.transaction { try current(session) }
+    }
+
+    @discardableResult
+    public func enqueue(_ draft: SyncReviewEvent, in session: SyncSession) throws -> SyncReviewEvent {
+        try update(session) { account in
+            let prior = account.pending.first { $0.event.eventId.lowercased() == draft.eventId.lowercased() }
+            var event = draft
+            event.deviceSequence = prior?.event.deviceSequence ?? account.nextSequence
+            guard event.isValid else { throw SyncStoreError.invalidEvent }
+            if let prior {
+                guard prior.event == event else { throw SyncStoreError.conflictingEvent }
+                return prior.event
+            }
+            account.nextSequence += 1
+            account.pending.append(PendingReview(event: event))
+            return event
+        }
+    }
+
+    public func batch(_ session: SyncSession) throws -> SyncBatch? {
+        let account = try read(session)
+        var batch = SyncBatch(deviceId: account.deviceId, batchId: UUID().uuidString.lowercased(), events: [])
+        let encoder = JSONEncoder()
+        for pending in account.pending where pending.rejection == nil {
+            batch.events.append(pending.event)
+            if try encoder.encode(batch).count > 65_536 {
+                batch.events.removeLast()
+                guard !batch.events.isEmpty else { throw SyncStoreError.batchTooLarge }
+                break
+            }
+            if batch.events.count == 20 { break }
+        }
+        return batch.events.isEmpty ? nil : batch
+    }
+
+    public func acknowledge(_ ack: SyncAck, for batch: SyncBatch, in session: SyncSession) throws {
+        let confirmed = try ack.confirmed(for: batch.events)
+        let sent = Dictionary(uniqueKeysWithValues: batch.events.map { ($0.eventId.lowercased(), $0) })
+        let rejected = Dictionary(uniqueKeysWithValues: ack.rejected.map { ($0.eventId.lowercased(), $0.code) })
+        try update(session) { account in
+            guard account.deviceId == batch.deviceId else { throw SyncStoreError.invalidAcknowledgement }
+            account.pending = account.pending.compactMap { pending in
+                let id = pending.event.eventId.lowercased()
+                guard sent[id] == pending.event else { return pending }
+                return confirmed.contains(id) ? nil : PendingReview(event: pending.event, rejection: rejected[id])
+            }
+        }
+    }
+
+    public func apply(_ page: SyncPullPage, in session: SyncSession) throws {
+        try update(session) { account in
+            guard page.fromCursor == account.cursor else { throw SyncStoreError.staleResponse }
+            let combined = account.journal + page.changes
+            guard page.schemaVersion == 1, !page.hasMore || !page.changes.isEmpty,
+                  SyncJournalEntry.validChain(combined, endingAt: page.nextCursor) else {
+                throw SyncStoreError.invalidJournal
+            }
+            account.journal = combined
+            account.cursor = page.nextCursor
+        }
+    }
+
+    public func install(_ snapshot: SyncSnapshot, from cursor: String?, in session: SyncSession) throws {
+        try update(session) { account in
+            guard cursor == account.cursor else { throw SyncStoreError.staleResponse }
+            guard snapshot.schemaVersion == 1, SyncJournalEntry.validChain(snapshot.changes, endingAt: snapshot.cursor),
+                  snapshot.changes.count >= account.journal.count,
+                  zip(account.journal, snapshot.changes).allSatisfy({ old, new in
+                      old.changeId == new.changeId && old.change == new.change
+                  }) else { throw SyncStoreError.invalidJournal }
+            account.journal = snapshot.changes
+            account.cursor = snapshot.cursor
+        }
+    }
+
+    private func accountKey(_ session: SyncSession) -> String {
+        "account/" + session.ownerId
+    }
+
+    private func current(_ session: SyncSession) throws -> StoredReviews {
+        guard try database.read(SyncSession.self, key: sessionKey) == session,
+              let account = try database.read(StoredReviews.self, key: accountKey(session)) else {
+            throw SyncStoreError.inactiveSession
+        }
+        return account
+    }
+
+    private func update<T>(_ session: SyncSession, _ operation: (inout StoredReviews) throws -> T) throws -> T {
+        try database.transaction {
+            var account = try current(session)
+            let result = try operation(&account)
+            try database.write(account, key: accountKey(session))
+            return result
+        }
+    }
+}
+
+// The connection never escapes the actor. SQLite serializes transactions across connections.
+private final class ReviewDatabase: @unchecked Sendable {
+    private let connection: OpaquePointer
+    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    init(url: URL) throws {
+        var connection: OpaquePointer?
+        let rc = sqlite3_open_v2(url.path, &connection, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+        guard rc == SQLITE_OK, let connection else {
+            if let connection { sqlite3_close(connection) }
+            throw SyncStoreError.sqlite(rc)
+        }
+        self.connection = connection
+        sqlite3_busy_timeout(connection, 5_000)
+        try execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value BLOB NOT NULL)")
+    }
+
+    deinit { sqlite3_close(connection) }
+
+    func transaction<T>(_ action: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try action()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func read<T: Decodable>(_ type: T.Type, key: String) throws -> T? {
+        let statement = try prepare("SELECT value FROM sync_state WHERE key = ?")
+        defer { sqlite3_finalize(statement) }
+        try require(sqlite3_bind_text(statement, 1, key, -1, transient), equals: SQLITE_OK)
+        let result = sqlite3_step(statement)
+        if result == SQLITE_DONE { return nil }
+        try require(result, equals: SQLITE_ROW)
+        guard let bytes = sqlite3_column_blob(statement, 0) else { throw SyncStoreError.sqlite(SQLITE_CORRUPT) }
+        let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func write<T: Encodable>(_ value: T, key: String) throws {
+        let data = try JSONEncoder().encode(value)
+        let statement = try prepare("INSERT INTO sync_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        defer { sqlite3_finalize(statement) }
+        try require(sqlite3_bind_text(statement, 1, key, -1, transient), equals: SQLITE_OK)
+        try data.withUnsafeBytes {
+            try require(sqlite3_bind_blob64(statement, 2, $0.baseAddress, UInt64($0.count), transient), equals: SQLITE_OK)
+        }
+        try require(sqlite3_step(statement), equals: SQLITE_DONE)
+    }
+
+    func delete(key: String) throws {
+        let statement = try prepare("DELETE FROM sync_state WHERE key = ?")
+        defer { sqlite3_finalize(statement) }
+        try require(sqlite3_bind_text(statement, 1, key, -1, transient), equals: SQLITE_OK)
+        try require(sqlite3_step(statement), equals: SQLITE_DONE)
+    }
+
+    private func execute(_ sql: String) throws {
+        try require(sqlite3_exec(connection, sql, nil, nil, nil), equals: SQLITE_OK)
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        try require(sqlite3_prepare_v2(connection, sql, -1, &statement, nil), equals: SQLITE_OK)
+        guard let statement else { throw SyncStoreError.sqlite(SQLITE_ERROR) }
+        return statement
+    }
+
+    private func require(_ actual: Int32, equals expected: Int32) throws {
+        guard actual == expected else { throw SyncStoreError.sqlite(actual) }
+    }
+}

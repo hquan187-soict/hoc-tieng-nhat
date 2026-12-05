@@ -8,6 +8,8 @@ pnpm test
 python3 scripts/test_g3_content_identity.py
 python3 scripts/test_g3_sync_contract.py
 bash scripts/check_g3_content_catalog.sh
+uv run --offline --no-project --with fsrs==6.3.3 --with typing-extensions==4.16.0 \
+    python -B -m unittest discover -s spikes/sp-05
 swift test --package-path apps/ios/Packages/HTNCore --scratch-path build/swift
 
 mkdir -p build
@@ -33,5 +35,6 @@ sed -e "s/\"hoc-tieng-nhat\"/\"${database_workdir##*/}\"/" -e 's/54322/55422/' \
 "${supabase[@]}" db start >/dev/null
 "${supabase[@]}" db reset >/dev/null
 "${supabase[@]}" test db
+bash scripts/check_sync_concurrency.sh "supabase_db_${database_workdir##*/}"
 
 pnpm build

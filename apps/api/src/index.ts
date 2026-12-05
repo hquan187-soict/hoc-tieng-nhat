@@ -1,9 +1,12 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import sync from './sync'
 
 type Bindings = {
   APP_ENV: 'local' | 'staging'
   PILOT_DAU_LIMIT: number
+  SUPABASE_URL: string
+  SUPABASE_PUBLISHABLE_KEY: string
 }
 
 const localWebOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173']
@@ -17,9 +20,12 @@ app.use('*', cors({
     if (c.env.APP_ENV === 'local' && localWebOrigins.includes(origin)) return origin
     return null
   },
-  allowMethods: ['GET', 'OPTIONS'],
+  allowMethods: ['GET', 'POST', 'OPTIONS'],
+  allowHeaders: ['Authorization', 'Content-Type'],
+  exposeHeaders: ['Retry-After'],
 }))
 
+app.route('/api/v1/sync', sync)
 app.get('/health', (c) => c.json({ status: 'ok' }))
 app.notFound((c) => c.json({ code: 'NOT_FOUND' }, 404))
 app.onError((_error, c) => c.json({ code: 'INTERNAL_ERROR' }, 500))

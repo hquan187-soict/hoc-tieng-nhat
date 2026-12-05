@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import app from './index'
 
-const staging = { APP_ENV: 'staging' as const, PILOT_DAU_LIMIT: 15 }
+const staging = { APP_ENV: 'staging' as const, PILOT_DAU_LIMIT: 15, SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: '' }
 const local = { ...staging, APP_ENV: 'local' as const }
 const origin = 'https://htn-web-staging.pages.dev'
 

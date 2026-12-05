@@ -6,6 +6,7 @@
   "preview_urls": false,
   "vars": {
     "APP_ENV": "local",
+    "SUPABASE_URL": "http://127.0.0.1:54321",
     "PILOT_DAU_LIMIT": 15
   },
   "env": {
@@ -15,6 +16,7 @@
       "preview_urls": false,
       "vars": {
         "APP_ENV": "staging",
+        "SUPABASE_URL": "https://exampleprojectrefabc.supabase.co",
         "PILOT_DAU_LIMIT": 15
       }
     }

@@ -1,0 +1,99 @@
+import 'fake-indexeddb/auto'
+import { readFileSync } from 'node:fs'
+import { expect, test, vi } from 'vitest'
+import type { ReviewEvent } from '@htn/contracts'
+import { SyncStore } from './sync-store'
+import { syncOnce } from './sync'
+
+const fixture = JSON.parse(readFileSync(new URL('../../../packages/contracts/fixtures/sync-v1.json', import.meta.url), 'utf8'))
+const [first, second] = fixture.events as [ReviewEvent, ReviewEvent]
+const ownerA = '10000000-0000-4000-8000-000000000001'
+const ownerB = '10000000-0000-4000-8000-000000000002'
+const syntheticToken = (sub: string) => `test.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.signature`
+
+test('reopens a durable queue, retries the exact event, and clears only an acknowledged ID', async () => {
+  const name = crypto.randomUUID()
+  let store = await SyncStore.open(name)
+  const session = await store.activate(ownerA)
+  await store.enqueue(session, first)
+  await store.enqueue(session, second)
+  const original = (await store.batch(session))!
+  store.close()
+
+  store = await SyncStore.open(name)
+  const retry = (await store.batch(session))!
+  expect(retry.events).toEqual(original.events)
+  expect(retry.deviceId).toBe(original.deviceId)
+  await expect(store.applyAck(session, retry, { accepted: [first.eventId] })).rejects.toThrow()
+  expect((await store.read(session)).pending).toHaveLength(2)
+  await store.applyAck(session, retry, fixture.ack)
+  expect((await store.read(session)).pending).toEqual([{ event: second, rejection: 'CONFLICT' }])
+  expect(await store.batch(session)).toBeNull()
+  expect((await store.read(session)).cursor).toBeNull()
+  store.close()
+})
+
+test('rejects late responses after logout and preserves the original account queue', async () => {
+  const store = await SyncStore.open(crypto.randomUUID())
+  const sessionA = await store.activate(ownerA)
+  await store.enqueue(sessionA, first)
+  const batch = (await store.batch(sessionA))!
+  await store.logout(sessionA)
+  const sessionB = await store.activate(ownerB)
+  expect((await store.read(sessionB)).pending).toEqual([])
+  await expect(store.applyAck(sessionA, batch, { accepted: [first.eventId], duplicates: [], rejected: [] })).rejects.toThrow()
+  const reopened = await store.activate(ownerA)
+  expect((await store.read(reopened)).pending.map(({ event }) => event)).toEqual([first])
+  store.close()
+})
+
+test('retryable failures and cursor recovery preserve the durable outbox', async () => {
+  const store = await SyncStore.open(crypto.randomUUID())
+  const session = await store.activate(ownerA)
+  await store.enqueue(session, first)
+  const options = { apiOrigin: 'http://localhost:8787', accessToken: syntheticToken(ownerA) }
+  const unavailable = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 429 }))
+  expect(await syncOnce(store, session, { ...options, fetcher: unavailable })).toBe(429)
+  expect((await store.read(session)).pending).toHaveLength(1)
+  await store.applyPull(session, fixture.page)
+  await expect(store.applyPull(session, fixture.page)).rejects.toThrow()
+  await expect(store.applySnapshot(session, null, fixture.snapshot)).rejects.toThrow()
+  await store.applySnapshot(session, fixture.page.nextCursor, fixture.snapshot)
+  const data = await store.read(session)
+  expect(data.cursor).toBe(fixture.snapshot.cursor)
+  expect(data.journal).toHaveLength(2)
+  expect(data.pending.map(({ event }) => event)).toEqual([first])
+  store.close()
+})
+
+test('drains Pull pages and clears synced local history on logout', async () => {
+  const store = await SyncStore.open(crypto.randomUUID())
+  const session = await store.activate(ownerA)
+  const last = {
+    ...fixture.page, fromCursor: fixture.page.nextCursor, nextCursor: fixture.snapshot.cursor,
+    changes: [fixture.snapshot.changes[1]], hasMore: false,
+  }
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(fixture.page))
+    .mockResolvedValueOnce(Response.json(last))
+  expect(await syncOnce(store, session, { apiOrigin: 'http://localhost:8787', accessToken: syntheticToken(ownerA), fetcher })).toBe(200)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect((await store.read(session)).journal).toHaveLength(2)
+  await store.logout(session)
+  const resumed = await store.activate(ownerA)
+  expect((await store.read(resumed)).journal).toEqual([])
+  store.close()
+})
+
+test('does not transmit cached reviews with a different account’s bearer session', async () => {
+  const store = await SyncStore.open(crypto.randomUUID())
+  const session = await store.activate(ownerA)
+  await store.enqueue(session, first)
+  const fetcher = vi.fn<typeof fetch>()
+  expect(await syncOnce(store, session, {
+    apiOrigin: 'http://localhost:8787', accessToken: syntheticToken(ownerB), fetcher,
+  })).toBe(401)
+  expect(fetcher).not.toHaveBeenCalled()
+  expect((await store.read(session)).pending).toHaveLength(1)
+  store.close()
+})

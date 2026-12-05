@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Hoc Tieng Nhat provisional sync contract
-  version: 0.3.0-draft
+  title: Hoc Tieng Nhat sync contract
+  version: 1.0.0
   description: >-
-    G3 local contract draft under D30, limited to the review journal.
-    Production replay, projection, retention and migration are pending.
+    Authenticated review journal transport. Replay, FSRS projection and undo policy
+    are handled separately from transport and do not alter persisted review events.
 paths:
   /api/v1/sync/push:
     post:
@@ -14,21 +14,15 @@ paths:
         eventId and unchanged event fields. An already committed identical event
         is returned as a duplicate. Reusing an eventId or scoped device sequence
         with different data is rejected. A request containing repeated event IDs
-        is rejected before processing. batchId is for correlation.
+        is rejected before processing. batchId is for correlation. The server flags
+        timestamps more than five minutes in the future and preserves all valid
+        late events. A batch is limited to 20 events and 64 KiB.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [deviceId, batchId, events]
-              properties:
-                deviceId: {type: string, format: uuid}
-                batchId: {type: string, format: uuid}
-                events:
-                  type: array
-                  items: {$ref: '#/components/schemas/ReviewEvent'}
+            schema: {$ref: '#/components/schemas/PushRequest'}
       responses:
         '200':
           description: >-
@@ -38,23 +32,12 @@ paths:
             the Pull cursor.
           content:
             application/json:
-              schema:
-                type: object
-                required: [accepted, duplicates, rejected]
-                properties:
-                  accepted: {type: array, items: {type: string, format: uuid}}
-                  duplicates: {type: array, items: {type: string, format: uuid}}
-                  rejected:
-                    type: array
-                    items:
-                      type: object
-                      required: [eventId, code]
-                      properties:
-                        eventId: {type: string, format: uuid}
-                        code: {type: string}
+              schema: {$ref: '#/components/schemas/PushResult'}
         '400': {description: Invalid request envelope or repeated event ID within the same request}
         '401': {description: Authentication required}
         '403': {description: Device inaccessible to the authenticated account}
+        '413': {description: Request body exceeds 64 KiB}
+        '503': {description: Sync unavailable; retry without changing event IDs}
         '429':
           description: Rate or quota limit
           headers:
@@ -69,7 +52,9 @@ paths:
         its previousCursor to the preceding position. Verify the entire chain, reject cursor reuse within the installed chain and
         commit entries with nextCursor in one local transaction. An empty page echoes
         fromCursor as nextCursor and hasMore is false. A Push ACK never moves this
-        cursor. When a cursor owned by the caller has expired, use the snapshot endpoint.
+        cursor. Pages contain at most 50 entries. A known cursor older than 30 days
+        can expire if newer entries exist. The current tail remains usable after
+        snapshot recovery.
       security: [{bearerAuth: []}]
       parameters:
         - name: cursor
@@ -128,6 +113,32 @@ components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
   schemas:
+    PushRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, batchId, events]
+      properties:
+        deviceId: {type: string, format: uuid}
+        batchId: {type: string, format: uuid}
+        events:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {$ref: '#/components/schemas/ReviewEvent'}
+    PushResult:
+      type: object
+      required: [accepted, duplicates, rejected]
+      properties:
+        accepted: {type: array, items: {type: string, format: uuid}}
+        duplicates: {type: array, items: {type: string, format: uuid}}
+        rejected:
+          type: array
+          items:
+            type: object
+            required: [eventId, code]
+            properties:
+              eventId: {type: string, format: uuid}
+              code: {enum: [INVALID_EVENT, CONFLICT, UNSUPPORTED_VERSION]}
     SyncCursor:
       type: string
       minLength: 1
@@ -181,6 +192,7 @@ components:
       properties:
         type: {const: review.completed}
         deviceId: {type: string, format: uuid}
+        clockSkew: {const: future}
         event: {$ref: '#/components/schemas/ReviewEvent'}
     InvalidatedReviewChange:
       type: object
@@ -191,19 +203,21 @@ components:
         reason: {type: string, minLength: 1}
     ReviewEvent:
       type: object
-      required: [eventId, type, memoryUnitId, deviceSequence, occurredAt, schedulerConfigId, contentVersion, outcome]
+      additionalProperties: false
+      required: [schemaVersion, eventId, type, memoryUnitId, deviceSequence, occurredAt, schedulerConfigId, contentVersion, outcome]
       properties:
+        schemaVersion: {const: 1}
         eventId: {type: string, format: uuid}
         type: {const: review.completed}
         memoryUnitId:
           type: string
           minLength: 1
           description: Catalog-assigned memory unit identifier. Preserve its exact value from the content pack through the event and journal.
-        deviceSequence: {type: integer, minimum: 1}
+        deviceSequence: {type: integer, minimum: 1, maximum: 9007199254740991}
         occurredAt: {type: string, format: date-time}
         schedulerConfigId: {type: string, format: uuid}
-        contentVersion: {type: integer, minimum: 1}
+        contentVersion: {type: integer, minimum: 1, maximum: 2147483647}
         outcome: {enum: [correct_independent, correct_assisted, incorrect, skipped, ungradable]}
         rating: {type: [integer, 'null'], minimum: 1, maximum: 4}
-        hintLevel: {type: integer, minimum: 0}
-        responseTimeMs: {type: integer, minimum: 0}
+        hintLevel: {type: integer, minimum: 0, maximum: 2147483647}
+        responseTimeMs: {type: integer, minimum: 0, maximum: 2147483647}

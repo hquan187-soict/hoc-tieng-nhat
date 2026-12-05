@@ -4,7 +4,7 @@
   "packageManager": "pnpm@12.15.0",
   "scripts": {
     "check": "pnpm -r check",
-    "lint": "oxlint apps --deny-warnings",
+    "lint": "oxlint apps packages --deny-warnings",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
     "verify": "bash scripts/verify.sh",

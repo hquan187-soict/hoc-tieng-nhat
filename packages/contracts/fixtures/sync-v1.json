@@ -1,0 +1,118 @@
+{
+  "events": [
+    {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000001",
+      "type": "review.completed",
+      "memoryUnitId": "unit-vocab-production",
+      "deviceSequence": 1,
+      "occurredAt": "2026-12-06T00:00:00Z",
+      "schedulerConfigId": "00000000-0000-4000-8000-000000000003",
+      "contentVersion": 2,
+      "outcome": "correct_independent",
+      "rating": 3
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000002",
+      "type": "review.completed",
+      "memoryUnitId": "unit-grammar",
+      "deviceSequence": 2,
+      "occurredAt": "2026-12-06T00:00:00Z",
+      "schedulerConfigId": "00000000-0000-4000-8000-000000000003",
+      "contentVersion": 2,
+      "outcome": "correct_independent",
+      "rating": null
+    }
+  ],
+  "ack": {
+    "accepted": [
+      "00000000-0000-4000-8000-000000000001"
+    ],
+    "duplicates": [],
+    "rejected": [
+      {
+        "eventId": "00000000-0000-4000-8000-000000000002",
+        "code": "CONFLICT"
+      }
+    ]
+  },
+  "page": {
+    "schemaVersion": 1,
+    "fromCursor": null,
+    "changes": [
+      {
+        "changeId": "00000000-0000-4000-8000-000000000004",
+        "previousCursor": null,
+        "cursor": "catalog-cursor-a",
+        "change": {
+          "type": "review.completed",
+          "deviceId": "00000000-0000-4000-8000-000000000005",
+          "event": {
+            "schemaVersion": 1,
+            "eventId": "00000000-0000-4000-8000-000000000001",
+            "type": "review.completed",
+            "memoryUnitId": "unit-vocab-production",
+            "deviceSequence": 1,
+            "occurredAt": "2026-12-06T00:00:00Z",
+            "schedulerConfigId": "00000000-0000-4000-8000-000000000003",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 3
+          }
+        }
+      }
+    ],
+    "nextCursor": "catalog-cursor-a",
+    "hasMore": true
+  },
+  "snapshot": {
+    "schemaVersion": 1,
+    "changes": [
+      {
+        "changeId": "00000000-0000-4000-8000-000000000004",
+        "previousCursor": null,
+        "cursor": "catalog-cursor-a",
+        "change": {
+          "type": "review.completed",
+          "deviceId": "00000000-0000-4000-8000-000000000005",
+          "event": {
+            "schemaVersion": 1,
+            "eventId": "00000000-0000-4000-8000-000000000001",
+            "type": "review.completed",
+            "memoryUnitId": "unit-vocab-production",
+            "deviceSequence": 1,
+            "occurredAt": "2026-12-06T00:00:00Z",
+            "schedulerConfigId": "00000000-0000-4000-8000-000000000003",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": 3
+          }
+        }
+      },
+      {
+        "changeId": "00000000-0000-4000-8000-000000000006",
+        "previousCursor": "catalog-cursor-a",
+        "cursor": "catalog-cursor-b",
+        "change": {
+          "type": "review.completed",
+          "deviceId": "00000000-0000-4000-8000-000000000005",
+          "event": {
+            "schemaVersion": 1,
+            "eventId": "00000000-0000-4000-8000-000000000002",
+            "type": "review.completed",
+            "memoryUnitId": "unit-grammar",
+            "deviceSequence": 2,
+            "occurredAt": "2026-12-06T00:00:00Z",
+            "schedulerConfigId": "00000000-0000-4000-8000-000000000003",
+            "contentVersion": 2,
+            "outcome": "correct_independent",
+            "rating": null
+          },
+          "clockSkew": "future"
+        }
+      }
+    ],
+    "cursor": "catalog-cursor-b"
+  }
+}
