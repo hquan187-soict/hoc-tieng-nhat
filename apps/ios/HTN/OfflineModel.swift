@@ -41,6 +41,7 @@ final class OfflineModel: ObservableObject {
             if let index = arguments.firstIndex(of: "--htn-uitest"), arguments.indices.contains(index + 1),
                let id = UUID(uuidString: arguments[index + 1]) {
                 testID = id
+                online = arguments.contains("--htn-uitest-loopback")
                 folder = folder.appendingPathComponent("HTN-P08-UITest", isDirectory: true)
                     .appendingPathComponent(id.uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

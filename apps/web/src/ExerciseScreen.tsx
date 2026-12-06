@@ -51,12 +51,12 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
     return () => { current = false }
   }, [account.owner?.ownerId, refresh, online])
   useEffect(() => {
-    if (activeDraft) return
+    if (activeDraft && activeDraft.results.length < activeDraft.questionIds.length) return
     let current = true
     account.pendingReviews().then((value) => { if (current) setCount(value) }, () => {})
     account.exerciseHistory().then((rows) => { if (current) setHistory(rows) }, () => {})
     return () => { current = false }
-  }, [account.owner?.ownerId, activeDraft?.id])
+  }, [account.owner?.ownerId, activeDraft?.id, activeDraft?.results.length, refresh])
 
   const bank = pack ? exercises(pack) : []
   const kinds = [...new Set(bank.map((question) => question.kind))]
@@ -73,6 +73,11 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   const source = version === pack?.version ? pack : version === archive?.version ? archive : undefined
   const catalog = source ? exercises(source, true) : []
   const ordered = activeDraft?.questionIds.map((id) => catalog.find((question) => question.revisionId === id)) ?? []
+  const invalidRevisions = new Set(source?.invalidQuestionRevisions ?? [])
+  for (const { event, invalidatedReason } of history) {
+    if (invalidatedReason === 'content_error' && event.questionRevisionId) invalidRevisions.add(event.questionRevisionId)
+  }
+  const scoredResults = activeDraft?.results.filter((_, index) => !invalidRevisions.has(activeDraft.questionIds[index]))
   const active = activeDraft && ordered[activeDraft.results.length]
   useStudyTime(Boolean(active && online && workspace.ready), workspace.apply)
   useDraftScroll(activeDraft, Boolean(active && online), workspace.apply)
@@ -161,10 +166,10 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
         </> : activeDraft.results.length === activeDraft.questionIds.length ? <>
           <h3>Kết quả phiên</h3>
           <p>{Object.entries(outcomeLabels).map(([key, label]) =>
-            `${label} ${activeDraft.results.filter(({ outcome }) => outcome === key).length}`).join(' · ')}</p>
+            `${label} ${scoredResults?.filter(({ outcome }) => outcome === key).length ?? 0}`).join(' · ')}</p>
           {activeDraft.results.map((result, index) => {
             const question = ordered[index]
-            return question && <details key={question.revisionId}><summary>{question.prompt}</summary>
+            return question && <details key={question.revisionId}><summary>{question.prompt}{invalidRevisions.has(question.revisionId) && ' · Đã vô hiệu'}</summary>
               <Feedback {...result} question={question} /></details>
           })}
           <div className="actions"><button type="button" onClick={() => void closeAttempt()}>Về Bài tập</button>

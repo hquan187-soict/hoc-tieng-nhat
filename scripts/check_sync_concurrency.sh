@@ -42,7 +42,11 @@ wait "$second" || failed=1
 test "$failed" -eq 0
 
 result=$("${psql[@]}" -v owner="$owner" <<'SQL'
-SELECT (SELECT count(DISTINCT device_id) FROM public.review_event WHERE owner_id = :'owner'::uuid) = 2
+SELECT (SELECT count(DISTINCT device_id) = 2
+           AND array_agg(id ORDER BY id) = ARRAY[
+               '40000000-0000-4000-8000-000000000021'::uuid,
+               '40000000-0000-4000-8000-000000000022'::uuid]
+        FROM public.review_event WHERE owner_id = :'owner'::uuid)
    AND array_agg(position ORDER BY position) = ARRAY[1, 2]::bigint[]
 FROM public.review_journal
 WHERE owner_id = :'owner'::uuid

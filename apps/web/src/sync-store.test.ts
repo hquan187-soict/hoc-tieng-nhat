@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { openDB } from 'idb'
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 import type { ReviewEvent } from '@htn/contracts'
@@ -11,7 +12,38 @@ const fixture = JSON.parse(readFileSync(new URL('../../../packages/contracts/fix
 const [first, second] = fixture.events as [ReviewEvent, ReviewEvent]
 const ownerA = '10000000-0000-4000-8000-000000000001'
 const ownerB = '10000000-0000-4000-8000-000000000002'
-const syntheticToken = (sub: string) => `test.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.signature`
+const syntheticToken = (sub: string, session = 'original') => `test.${Buffer.from(JSON.stringify({ sub, session })).toString('base64url')}.signature`
+
+test('E12-01 opens P02 IndexedDB v1 and preserves the old outbox on an unsupported Pull', async () => {
+  const name = crypto.randomUUID()
+  const old = await openDB(name, 1, { upgrade(db) {
+    db.createObjectStore('accounts')
+    db.createObjectStore('session')
+  } })
+  const deviceId = '10000000-0000-4000-8000-000000000004'
+  const archived = { deviceId, nextSequence: 3, pending: [{ event: second }],
+    cursor: fixture.page.nextCursor, journal: fixture.page.changes }
+  await old.put('accounts', archived, ownerA)
+  await old.put('session', { ownerId: ownerA, sessionId: crypto.randomUUID() }, 'current')
+  old.close()
+
+  const store = await SyncStore.open(name)
+  const session = await store.activate(ownerA)
+  expect(await store.read(session)).toEqual(archived)
+  const last = { ...fixture.page, fromCursor: archived.cursor, nextCursor: fixture.snapshot.cursor,
+    changes: [fixture.snapshot.changes[1]], hasMore: false }
+  await expect(store.applyPull(session, { ...last, schemaVersion: 99 })).rejects.toThrow('Invalid Pull page')
+  await expect(store.applySnapshot(session, archived.cursor, { ...fixture.snapshot, schemaVersion: 99 }))
+    .rejects.toThrow('Invalid snapshot')
+  store.close()
+
+  const reopened = await SyncStore.open(name)
+  expect(await reopened.read(session)).toEqual(archived)
+  expect(await reopened.batch(session)).toMatchObject({ deviceId, events: [second] })
+  const other = await reopened.activate(ownerB)
+  expect(await reopened.read(other)).toMatchObject({ pending: [], cursor: null, journal: [] })
+  reopened.close()
+})
 
 test('restoring a submitted draft does not requeue a committed event', async () => {
   const store = await SyncStore.open(crypto.randomUUID())
@@ -66,19 +98,79 @@ test('reopens a durable queue, retries the exact event, and clears only an ackno
   store.close()
 })
 
-test('rejects late responses after logout and preserves the original account queue', async () => {
+test('preserves the queue across session expiry and account switch, then retries the original event', async () => {
   const store = await SyncStore.open(crypto.randomUUID())
   const sessionA = await store.activate(ownerA)
   await store.enqueue(sessionA, first)
   const batch = (await store.batch(sessionA))!
+  const options = { apiOrigin: 'http://localhost:8787', accessToken: syntheticToken(ownerA) }
+  const expired = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 401 }))
+  expect(await syncOnce(store, sessionA, { ...options, fetcher: expired })).toBe(401)
+  expect(JSON.parse(String(expired.mock.calls[0][1]?.body))).toMatchObject({ deviceId: batch.deviceId, events: batch.events })
+  expect((await store.read(sessionA)).pending.map(({ event }) => event)).toEqual([first])
   await store.logout(sessionA)
   const sessionB = await store.activate(ownerB)
-  expect((await store.read(sessionB)).pending).toEqual([])
+  const other = await store.read(sessionB)
+  expect(other.pending).toEqual([])
+  expect(other.journal).toEqual([])
+  expect(other.cursor).toBeNull()
   await expect(store.applyAck(sessionA, batch, { accepted: [first.eventId], duplicates: [], rejected: [] })).rejects.toThrow()
   const reopened = await store.activate(ownerA)
   expect((await store.read(reopened)).pending.map(({ event }) => event)).toEqual([first])
+  const retry = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ accepted: [], duplicates: [first.eventId], rejected: [] }))
+    .mockResolvedValueOnce(Response.json({ ...fixture.page, hasMore: false }))
+  expect(await syncOnce(store, reopened, { ...options, accessToken: syntheticToken(ownerA, 'renewed'), fetcher: retry })).toBe(200)
+  expect(JSON.parse(String(retry.mock.calls[0][1]?.body))).toMatchObject({ deviceId: batch.deviceId, events: batch.events })
+  const synced = await store.read(reopened)
+  expect(synced.pending).toEqual([])
+  expect(synced.cursor).toBe(fixture.page.nextCursor)
   store.close()
 })
+
+test.each(['push denied', 'empty pull', 'empty snapshot'] as const)(
+  'revoked session preserves the local review and history: %s', async (scenario) => {
+    const name = crypto.randomUUID()
+    const store = await SyncStore.open(name)
+    const session = await store.activate(ownerA)
+    const event = { ...second, deviceSequence: (await store.read(session)).nextSequence }
+    if (scenario !== 'empty pull') await store.applyPull(session, fixture.page)
+    if (scenario === 'push denied') await store.enqueue(session, second)
+    const before = await store.read(session)
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input))
+      if (scenario === 'push denied') {
+        expect(url.pathname).toBe('/api/v1/sync/push')
+        return Response.json({ code: 'FORBIDDEN' }, { status: 403 })
+      }
+      if (scenario === 'empty snapshot' && url.pathname.endsWith('/pull')) {
+        expect(url.searchParams.get('cursor')).toBe(before.cursor)
+        return Response.json({ code: 'CURSOR_EXPIRED' }, { status: 410 })
+      }
+      // The next review is saved locally while the read request is in flight.
+      await store.enqueue(session, second)
+      if (scenario === 'empty snapshot') {
+        expect(url.pathname).toBe('/api/v1/sync/snapshot')
+        return Response.json({ schemaVersion: 1, changes: [], cursor: null })
+      }
+      expect(url.pathname).toBe('/api/v1/sync/pull')
+      expect(url.searchParams.get('retained')).toBe('true')
+      return Response.json({ schemaVersion: 1, changes: [], fromCursor: null, nextCursor: null, hasMore: false })
+    })
+    const result = syncOnce(store, session, { apiOrigin: 'http://localhost:8787',
+      accessToken: syntheticToken(ownerA), fetcher })
+    if (scenario === 'empty snapshot') await expect(result).rejects.toThrow()
+    else expect(await result).toBe(scenario === 'push denied' ? 403 : 200)
+    expect(fetcher).toHaveBeenCalledTimes(scenario === 'empty snapshot' ? 2 : 1)
+    store.close()
+    const reopened = await SyncStore.open(name)
+    expect(await reopened.read(session)).toMatchObject({
+      journal: before.journal, cursor: before.cursor, pending: [{ event }], deviceId: before.deviceId,
+      nextSequence: event.deviceSequence + 1,
+    })
+    reopened.close()
+  },
+)
 
 test('retryable failures and cursor recovery preserve the durable outbox', async () => {
   const store = await SyncStore.open(crypto.randomUUID())

@@ -40,3 +40,7 @@ bash scripts/check_sync_concurrency.sh "supabase_db_${database_workdir##*/}"
 
 pnpm build
 HTN_E2E_DB_CONTAINER="supabase_db_${database_workdir##*/}" pnpm --filter @htn/web test:e2e
+python3 -B scripts/check_p09_restore_http.py
+python3 -B scripts/check_p09_restore_http.py --web
+python3 -B scripts/check_p09_restore_http.py --legacy
+python3 -B scripts/check_p09_restore_http.py --ios

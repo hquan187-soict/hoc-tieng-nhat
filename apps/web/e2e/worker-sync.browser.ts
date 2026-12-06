@@ -1,0 +1,518 @@
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import type { ReviewEvent } from '@htn/contracts'
+import type { ContentEntry } from '@htn/content'
+import type { MemoryProjection } from '@htn/fsrs'
+
+const origin = 'http://127.0.0.1:8787'
+const container = process.env.HTN_P09_WEB_DB ?? ''
+const owner = process.env.HTN_P09_WEB_OWNER ?? ''
+const other = process.env.HTN_P09_WEB_OTHER ?? ''
+const token = process.env.HTN_P09_WEB_TOKEN ?? ''
+const pushUrl = origin + '/api/v1/sync/push'
+
+function sql(query: string) {
+  if (!/^htn-p09-web-[a-f0-9]{10}$/.test(container) || ![owner, other].every((id) => /^[a-f0-9-]{36}$/.test(id))) {
+    throw new Error('Expected the disposable P09 web fixture.')
+  }
+  return execFileSync('docker', ['exec', '-i', container, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'],
+    { input: query, encoding: 'utf8', timeout: 8_000 }).trim()
+}
+
+function serverState(id = owner) {
+  return JSON.parse(sql(`WITH journal AS (
+    SELECT *, lag(cursor) OVER (ORDER BY position) AS previous FROM public.review_journal WHERE owner_id='${id}'
+  ) SELECT jsonb_build_object(
+    'events', (SELECT coalesce(jsonb_agg(body ORDER BY id), '[]') FROM public.review_event WHERE owner_id='${id}'),
+    'cursor', (SELECT cursor FROM journal ORDER BY position DESC LIMIT 1),
+    'rows', (SELECT count(*) FROM journal),
+    'journal', (SELECT coalesce(jsonb_agg(jsonb_build_object('changeId', change_id, 'cursor', cursor,
+      'previousCursor', previous, 'change', change) ORDER BY position), '[]') FROM journal));`)) as {
+    events: ReviewEvent[]; cursor: string | null; rows: number; journal: unknown[]
+  }
+}
+
+function appendConfigurations(count: number) {
+  sql(`SET ROLE authenticated; SET request.jwt.claim.sub = '${owner}';
+    SET request.jwt.claims = '{"sub":"${owner}","session_id":"90000000-0000-4000-8000-000000000004"}';
+    SELECT public.htn_memory_configure(gen_random_uuid(), 0.92) FROM generate_series(1, ${count});`)
+}
+
+function browserState(page: Page, accountId = owner) {
+  return page.evaluate((id) => new Promise<{ cursor: string | null; pending: { event: ReviewEvent }[]; journal: unknown[] }>((resolve, reject) => {
+    const request = indexedDB.open('htn-review-sync')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const read = db.transaction('accounts').objectStore('accounts').get(id)
+      read.onerror = () => { db.close(); reject(read.error) }
+      read.onsuccess = () => { db.close(); resolve(read.result) }
+    }
+  }), accountId)
+}
+
+async function signIn(page: Page, accountId = owner) {
+  await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
+  await page.getByLabel('Email').fill(accountId === other ? 'p09-other@fixture.example.invalid' : 'p09@fixture.example.invalid')
+  await page.getByLabel('Mật khẩu').fill('fixture-only')
+  const login = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/login' && response.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  const reply = await login
+  expect(reply.status()).toBe(200)
+  await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
+  return reply
+}
+
+async function queueReview(page: Page) {
+  await page.getByRole('navigation').getByRole('link', { name: 'Hôm nay' }).click()
+  await page.getByRole('link', { name: 'Bắt đầu kế hoạch' }).click()
+  await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
+  await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+  await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  await expect(page.getByText('1 lượt chờ đồng bộ')).toBeVisible()
+}
+
+function memorySync(page: Page) {
+  return page.getByRole('button', { name: 'Đồng bộ lịch sử' })
+}
+
+function openMemory(page: Page) {
+  return page.getByRole('navigation').getByRole('link', { name: 'Ôn tập' }).click()
+}
+
+test('web review, lost ACK retry, paginated Pull and expired cursor recovery through local Worker', async ({ page }, info) => {
+  await page.goto('/')
+  await signIn(page)
+  await queueReview(page)
+  const queued = await browserState(page)
+  const event = queued.pending[0].event
+  expect(queued.cursor).toBeNull()
+  expect(serverState().events).toEqual([])
+
+  await openMemory(page)
+  await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
+  const sync = memorySync(page)
+  let originalBatch: { batchId: string; deviceId: string; events: ReviewEvent[] } | undefined
+  let lostAck: unknown
+  await page.route(pushUrl, async (route) => {
+    if (route.request().method() !== 'POST') { await route.continue(); return }
+    originalBatch = route.request().postDataJSON()
+    const response = await route.fetch({ maxRedirects: 0 })
+    lostAck = await response.json()
+    await route.abort('failed')
+  })
+  await sync.click()
+  await expect(page.getByText('Yêu cầu chưa hoàn tất.', { exact: false })).toBeVisible()
+  expect(lostAck).toEqual({ accepted: [event.eventId], duplicates: [], rejected: [] })
+  expect(originalBatch?.events).toEqual([event])
+  expect(serverState().events).toEqual([event])
+  expect(await browserState(page)).toEqual(queued)
+  await page.unroute(pushUrl)
+  console.log('PASS web commit before ACK; lost reply retains original IndexedDB outbox and pending projection')
+
+  appendConfigurations(51)
+  const pullPages: { fromCursor: string | null; nextCursor: string; changes: unknown[]; hasMore: boolean }[] = []
+  page.on('response', async (response) => {
+    if (response.url().startsWith(origin + '/api/v1/sync/pull?') && response.status() === 200) {
+      pullPages.push(await response.json())
+    }
+  })
+  await page.reload()
+  await signIn(page)
+  expect(await browserState(page)).toEqual(queued)
+  await openMemory(page)
+  const retry = page.waitForResponse((response) => response.url() === pushUrl && response.request().method() === 'POST')
+  await sync.click()
+  const retryResponse = await retry
+  expect(retryResponse.status()).toBe(200)
+  expect(retryResponse.request().postDataJSON()).toMatchObject({ deviceId: originalBatch?.deviceId, events: [event] })
+  expect(await retryResponse.json()).toEqual({ accepted: [], duplicates: [event.eventId], rejected: [] })
+  const retried = serverState()
+  await expect.poll(async () => (await browserState(page)).cursor).toBe(retried.cursor)
+  expect(retried.events).toEqual([event])
+  expect((await browserState(page)).pending).toEqual([])
+  await expect.poll(() => pullPages.map((entry) => entry.changes.length)).toEqual([50, 2])
+  expect(pullPages[0].hasMore).toBe(true)
+  expect(pullPages[1].fromCursor).toBe(pullPages[0].nextCursor)
+  expect(pullPages[1].hasMore).toBe(false)
+  await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
+  console.log('PASS retry after reload retains device and event ID; two Pull pages reach the server cursor')
+
+  sql(`UPDATE public.review_journal SET recorded_at = now() - interval '31 days'
+       WHERE owner_id = '${owner}' AND position = ${retried.rows};`)
+  appendConfigurations(1)
+  const snapshotUrl = origin + '/api/v1/sync/snapshot'
+  const beforeSnapshot = await browserState(page)
+  await page.route(snapshotUrl, (route) => route.abort('failed'))
+  const expired = page.waitForResponse((response) => response.url().startsWith(origin + '/api/v1/sync/pull?') && response.status() === 410)
+  await sync.click()
+  expect(await (await expired).json()).toEqual({ code: 'CURSOR_EXPIRED' })
+  await expect(page.getByText('Yêu cầu chưa hoàn tất.', { exact: false })).toBeVisible()
+  expect(await browserState(page)).toEqual(beforeSnapshot)
+  await page.unroute(snapshotUrl)
+  const snapshot = page.waitForResponse((response) => response.url() === snapshotUrl && response.status() === 200)
+  await sync.click()
+  const recovered = await (await snapshot).json()
+  expect(recovered.cursor).toBe(serverState().cursor)
+  await expect.poll(async () => (await browserState(page)).cursor).toBe(recovered.cursor)
+  expect((await browserState(page)).journal).toEqual(recovered.changes)
+  await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
+  await expect(page.getByLabel('Mục tiêu ghi nhớ (%)')).toHaveValue('92')
+  console.log('PASS expired cursor and interrupted snapshot preserve local journal; next snapshot restores cursor and visible memory')
+
+  const canonical = serverState()
+  expect(originalBatch).toBeDefined()
+  for (const conflicting of [{ ...event, responseTimeMs: 1234 }, { ...event, eventId: randomUUID() }]) {
+    const result = await page.request.post(pushUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { ...originalBatch, batchId: randomUUID(), events: [conflicting] },
+    })
+    expect(result.status()).toBe(200)
+    expect(await result.json()).toEqual({ accepted: [], duplicates: [], rejected: [{ eventId: conflicting.eventId, code: 'CONFLICT' }] })
+    expect(serverState()).toEqual(canonical)
+  }
+  console.log('PASS changed body for a known ID and reused sequence both preserve the committed event')
+  await page.screenshot({ path: info.outputPath('worker-sync-memory.png') })
+})
+
+test('E12-04 two browser clients Push together and Pull the committed journal', async ({ page, browser, baseURL }) => {
+  const second = await browser.newContext({ baseURL })
+  const bothAtPush = Promise.withResolvers<void>()
+  try {
+    const peers = [page, await second.newPage()]
+    const batches: { deviceId: string; events: ReviewEvent[] }[] = []
+    const baseline = serverState(other)
+    await Promise.all(peers.map(async (peer) => {
+      await peer.goto('/')
+      await signIn(peer, other)
+      await queueReview(peer)
+      await openMemory(peer)
+      await peer.route(pushUrl, async (route) => {
+        if (route.request().method() === 'POST') {
+          batches.push(route.request().postDataJSON())
+          if (batches.length === peers.length) bothAtPush.resolve()
+          await bothAtPush.promise
+        }
+        await route.continue()
+      })
+    }))
+    await Promise.all(peers.map(async (peer) => {
+      const push = peer.waitForResponse((response) => response.url() === pushUrl && response.request().method() === 'POST')
+      await memorySync(peer).click()
+      const reply = await push
+      expect(reply.status()).toBe(200)
+      expect(await reply.json()).toEqual({ accepted: [reply.request().postDataJSON().events[0].eventId], duplicates: [], rejected: [] })
+    }))
+    const [first, secondEvent] = batches.map(({ events }) => events[0])
+    expect(batches[0].deviceId).not.toBe(batches[1].deviceId)
+    expect(first.eventId).not.toBe(secondEvent.eventId)
+    expect(first.memoryUnitId).toBe(secondEvent.memoryUnitId)
+    const canonical = serverState(other)
+    expect(canonical.events).toEqual(expect.arrayContaining([first, secondEvent]))
+    expect(canonical.events).toHaveLength(baseline.events.length + 2)
+    expect(canonical.rows).toBe(baseline.rows + 2)
+
+    await Promise.all(peers.map(async (peer) => {
+      await expect(memorySync(peer)).toBeEnabled()
+      const pull = peer.waitForResponse((response) => response.url().startsWith(origin + '/api/v1/sync/pull?') &&
+        response.request().method() === 'GET')
+      await memorySync(peer).click()
+      expect((await pull).status()).toBe(200)
+      await expect.poll(() => browserState(peer, other)).toMatchObject({
+        pending: [], cursor: canonical.cursor, journal: canonical.journal,
+      })
+      await expect(peer.getByText(/2 lượt đã tính/)).toBeVisible()
+    }))
+    console.log('PASS E12-04 two distinct devices and IDs on one unit, two ACKs and both browser journals match DB')
+  } finally {
+    bothAtPush.resolve()
+    await second.close()
+  }
+})
+
+test('E12-05 one browser switches accounts with a pending review after session expiry', async ({ page }) => {
+  const before = serverState()
+  const otherBefore = serverState(other)
+  await page.goto('/')
+  await signIn(page)
+  await queueReview(page)
+  const queued = await browserState(page)
+  const [pending] = queued.pending
+  await openMemory(page)
+
+  const closedSession = sql(`DELETE FROM auth.sessions WHERE user_id = '${owner}' RETURNING id;`)
+  expect(closedSession).toMatch(/^[a-f0-9-]{36}$/)
+  const expired = page.waitForResponse((response) => response.url() === pushUrl && response.request().method() === 'POST')
+  await memorySync(page).click()
+  const expiredReply = await expired
+  expect(expiredReply.status()).toBe(401)
+  await expect(page.getByText('Chưa đồng bộ xong. Dữ liệu trên máy vẫn được giữ.')).toBeVisible()
+  expect(await browserState(page)).toEqual(queued)
+  expect(serverState()).toEqual(before)
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
+  const logout = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/logout' && response.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Đăng xuất' }).click()
+  expect((await logout).status()).toBe(204)
+  await signIn(page, other)
+  expect(await browserState(page, other)).toMatchObject({ pending: [], journal: [], cursor: null })
+  await openMemory(page)
+  const otherPull = page.waitForResponse((response) => response.url().startsWith(origin + '/api/v1/sync/pull?') &&
+    response.request().method() === 'GET')
+  await memorySync(page).click()
+  expect((await otherPull).status()).toBe(200)
+  await expect.poll(() => browserState(page, other)).toMatchObject({
+    pending: [], cursor: otherBefore.cursor, journal: otherBefore.journal,
+  })
+  expect((await browserState(page)).pending).toEqual([pending])
+  expect(serverState(other)).toEqual(otherBefore)
+  expect(serverState()).toEqual(before)
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
+  await page.getByRole('button', { name: 'Đăng xuất' }).click()
+  await signIn(page)
+  const renewed = sql(`SELECT id FROM auth.sessions WHERE user_id = '${owner}';`)
+  expect(renewed).toMatch(/^[a-f0-9-]{36}$/)
+  expect(renewed).not.toBe(closedSession)
+  await openMemory(page)
+  const retry = page.waitForResponse((response) => response.url() === pushUrl && response.request().method() === 'POST')
+  await memorySync(page).click()
+  const reply = await retry
+  expect(reply.status()).toBe(200)
+  expect(reply.request().postDataJSON()).toMatchObject({
+    deviceId: expiredReply.request().postDataJSON().deviceId, events: [pending.event],
+  })
+  expect(await reply.json()).toEqual({ accepted: [pending.event.eventId], duplicates: [], rejected: [] })
+  const canonical = serverState()
+  expect(canonical.events).toHaveLength(before.events.length + 1)
+  expect(canonical.events).toContainEqual(pending.event)
+  await expect.poll(() => browserState(page)).toMatchObject({ pending: [], cursor: canonical.cursor, journal: canonical.journal })
+  console.log('PASS E12-05 expired session returns 401, account B pulls only B, renewed A commits original event once')
+})
+
+async function adminRequest(page: Page, path: string, body: object, status = 200) {
+  const response = await page.request.post(origin + '/api/v1/' + path, {
+    headers: { Authorization: process.env.HTN_P09_CONTENT_ADMIN ?? '' }, data: body,
+  })
+  expect(response.status()).toBe(status)
+  return response.json()
+}
+
+test('E02 and CS-06 retain published provenance and exercise history after rollback', async ({ page }) => {
+  const admin = (body: object, status = 200) => adminRequest(page, 'admin/content', body, status)
+  const readPack = async (version?: number) => {
+    const response = await page.request.get(origin + '/api/v1/content' + (version ? '/' + version : ''))
+    expect(response.status()).toBe(200)
+    const envelope = await response.json()
+    expect(envelope.schemaVersion).toBe(1)
+    expect(envelope.bytes).toBe(Buffer.byteLength(envelope.payload))
+    expect(envelope.sha256).toBe(createHash('sha256').update(envelope.payload).digest('hex'))
+    const pack = JSON.parse(envelope.payload) as { version: number; entries: ContentEntry[] }
+    expect(pack.version).toBe(envelope.version)
+    return { ...pack, generation: envelope.generation as number, digest: envelope.sha256 as string }
+  }
+  const baseline = await readPack()
+  const before = serverState()
+  const counts = sql('SELECT count(*) FROM public.content_release;')
+  const entries: ContentEntry[] = JSON.parse(readFileSync(
+    new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const source: ContentEntry['source'] = {
+    url: 'https://fixtures.example.invalid/p09/cat-revision', license: 'FIXTURE', attribution: 'Nguồn giả đã sửa P09',
+  }
+  const cat = entries.find((entry) => entry.id === 'p04-fixture-vocab')!
+  cat.source = source
+  cat.senses[0].meaning = 'Mèo trong tưởng tượng'
+  const extra = { ...cat, id: 'p09-extra', senses: [{ ...cat.senses[0], id: 'p09-extra-sense', unitId: 'p09-extra-unit' }],
+    text: '試験猫', relatedIds: [] }
+  delete extra.questions
+  entries.push(extra)
+
+  const overview = await admin({ action: 'inspect' })
+  const excluded = [
+    { ...cat, visibility: 'private' },
+    { ...cat, source: { ...source, license: '' } },
+    { ...cat, source: { ...source, license: 'NC-TEST' } },
+  ]
+  for (const entry of excluded) {
+    expect(await admin({ action: 'import', entries: [entry] }, 400)).toEqual({ code: 'INVALID_ENTRIES' })
+  }
+  for (const run of [1, 2]) {
+    expect(await admin({ action: 'preview', entries }), `preview ${run}`)
+      .toEqual({ added: 1, updated: 1, unchanged: 2, removed: 0 })
+  }
+  expect(await admin({ action: 'inspect' })).toEqual(overview)
+  expect(await readPack()).toEqual(baseline)
+  expect(sql('SELECT count(*) FROM public.content_release;')).toBe(counts)
+  console.log('PASS CS-02/03 private, missing and disallowed license excluded; two identical dry-runs leave state unchanged')
+
+  const invalid = structuredClone(entries)
+  invalid.find((entry) => entry.id === cat.id)!.senses[0].meaningKey = 'p09-incompatible-identity'
+  const conflict = await admin({ action: 'import', entries: invalid })
+  await admin({ action: 'approve', draftId: conflict.draftId })
+  expect(await admin({ action: 'publish', draftId: conflict.draftId }, 409)).toEqual({ code: 'CONTENT_CONFLICT' })
+  expect(await readPack()).toEqual(baseline)
+  expect(sql('SELECT count(*) FROM public.content_release;')).toBe(counts)
+  const draft = await admin({ action: 'import', entries })
+  expect(draft.draftId).not.toBe(conflict.draftId)
+  expect(await admin({ action: 'publish', draftId: draft.draftId }, 409)).toEqual({ code: 'REVIEW_REQUIRED' })
+  expect(await readPack()).toEqual(baseline)
+  await admin({ action: 'approve', draftId: draft.draftId })
+  const published = await admin({ action: 'publish', draftId: draft.draftId })
+  const active = await readPack()
+  expect(active.version).toBe(published.version)
+  expect(active.generation).toBe(baseline.generation + 1)
+  expect(active.entries.find(({ id }) => id === cat.id)).toEqual(cat)
+  expect((await readPack(baseline.version)).digest).toBe(baseline.digest)
+  console.log('PASS CS-04/06 failed build and lack of review keep active pack; approved revision publishes with valid hash and attribution')
+
+  await page.goto('/')
+  await signIn(page)
+  await queueReview(page)
+  const queued = (await browserState(page)).pending[0].event
+  expect(queued.contentVersion).toBe(active.version)
+  expect(queued.questionRevisionId).toBe(`p06-${active.version}-cat-from-vietnamese`)
+  const rolledBack = await admin({ action: 'rollback', generation: active.generation })
+  expect(rolledBack).toEqual({ version: baseline.version, generation: active.generation + 1 })
+  expect(await readPack()).toEqual({ ...baseline, generation: rolledBack.generation })
+  expect(serverState()).toEqual(before)
+  expect((await browserState(page)).pending.map(({ event }) => event)).toEqual([queued])
+
+  await openMemory(page)
+  await memorySync(page).click()
+  await expect.poll(() => browserState(page)).toMatchObject({ pending: [] })
+  const committed = serverState()
+  expect(committed.events).toHaveLength(before.events.length + 1)
+  expect(committed.events).toEqual(expect.arrayContaining([...before.events, queued]))
+  await expect.poll(() => browserState(page)).toMatchObject({ cursor: committed.cursor, journal: committed.journal })
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await page.getByRole('button', { name: 'Tải lại học liệu' }).click()
+  await expect(page.getByText(new RegExp(`Bản ${baseline.version} · [0-9]+ câu`))).toBeVisible()
+  const archived = page.waitForResponse((response) => response.url() === origin + '/api/v1/content/' + active.version)
+  await page.getByRole('button', { name: 'Đúng độc lập · Bản ' + active.version, exact: true }).click()
+  expect((await archived).status()).toBe(200)
+  await expect(page.locator('article').getByText('Nhập từ tiếng Nhật cho “mèo trong tưởng tượng”.', { exact: true })).toBeVisible()
+  expect(await readPack(active.version)).toEqual({ ...active, generation: rolledBack.generation })
+  console.log('PASS E02/CS-06 rollback preserves learning data, queued original version syncs and history opens archived revision and source')
+})
+
+test('E04 and E05 measure the schedule and exam results after correcting a bad rubric', async ({ page }) => {
+  const [example]: ContentEntry[] = JSON.parse(readFileSync(
+    new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const entries: ContentEntry[] = ['bad', 'control'].map((name) => {
+    const unitId = 'p09-assessment-' + name
+    return { ...example, id: unitId, text: name === 'bad' ? '架空猫' : '架空鳥', relatedIds: [],
+      senses: [{ ...example.senses[0], id: unitId + '-sense', unitId }],
+      questions: [{ id: unitId, unitId, kind: 'vn-jp', prompt: 'Câu giả P09 ' + name,
+        answers: [name === 'bad' ? '偽の答え' : '架空鳥'], explanation: 'Dữ liệu giả để kiểm chấm.',
+        hints: ['Gợi ý giả thứ nhất', 'Gợi ý giả thứ hai'] }],
+    }
+  })
+  const admin = (body: object, status = 200) => adminRequest(page, 'admin/content', body, status)
+  const publish = async (content: ContentEntry[]) => {
+    const { draftId } = await admin({ action: 'import', entries: content })
+    expect(await admin({ action: 'publish', draftId }, 409)).toEqual({ code: 'REVIEW_REQUIRED' })
+    await admin({ action: 'approve', draftId })
+    return (await admin({ action: 'publish', draftId })).version as number
+  }
+  const badVersion = await publish(entries)
+  await page.goto('/')
+  const login = await signIn(page)
+  const { accessToken } = await login.json() as { accessToken: string }
+  const readMemory = async () => {
+    const response = await page.request.get(origin + '/api/v1/sync/memory', { headers: { Authorization: 'Bearer ' + accessToken } })
+    expect(response.status()).toBe(200)
+    return await response.json() as MemoryProjection
+  }
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await page.getByRole('button', { name: 'Làm đề luyện' }).click()
+  for (const [name, answer] of [['bad', '架空猫'], ['control', '架空鳥']]) {
+    await expect(page.getByText('Câu giả P09 ' + name, { exact: true })).toBeVisible()
+    await page.getByLabel('Câu trả lời tiếng Nhật').fill(answer)
+    await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+  }
+  await expect(page.getByRole('heading', { name: 'Kết quả phiên' })).toBeVisible()
+  const attempt = page.url()
+  const readScore = () => page.getByText(/^Đúng độc lập \d+ · Có trợ giúp \d+ · Chưa đúng \d+ · Chưa chấm \d+$/).innerText()
+  const beforeScore = await readScore()
+  expect(beforeScore).toContain('Đúng độc lập 1 · Có trợ giúp 0 · Chưa đúng 1')
+  const pending = (await browserState(page)).pending.map(({ event }) => event)
+  const badReview = pending.find((event) => event.memoryUnitId === 'p09-assessment-bad')!
+  const control = pending.find((event) => event.memoryUnitId === 'p09-assessment-control')!
+  const badRevision = `p06-${badVersion}-p09-assessment-bad`
+  expect(badReview).toMatchObject({ questionRevisionId: badRevision, outcome: 'incorrect', rating: 1 })
+  expect(control).toMatchObject({ outcome: 'correct_independent', rating: 3 })
+  const sync = async () => {
+    await memorySync(page).click()
+    await expect(memorySync(page)).toBeEnabled()
+    const server = serverState()
+    await expect.poll(() => browserState(page)).toMatchObject({ pending: [], cursor: server.cursor, journal: server.journal })
+    return server
+  }
+  await openMemory(page)
+  const committed = await sync()
+  const before = await readMemory()
+  const target = (projection: MemoryProjection, name: string) =>
+    projection.units.find(({ memoryUnitId }) => memoryUnitId === 'p09-assessment-' + name)!
+  const selectState = ({ card, evidence, history }: MemoryProjection['units'][number]) => ({ card, evidence, history })
+  const badBefore = selectState(target(before, 'bad'))
+  const controlBefore = selectState(target(before, 'control'))
+  expect(badBefore).toMatchObject({ card: { reps: 1, dueMs: expect.any(Number) },
+    evidence: { opportunities: 1, incorrect: 1 }, history: [{ eventId: badReview.eventId, applied: true }] })
+  expect(controlBefore).toMatchObject({ card: { reps: 1, dueMs: expect.any(Number) },
+    evidence: { opportunities: 1, incorrect: 0 }, history: [{ eventId: control.eventId, applied: true }] })
+
+  const corrected = structuredClone(entries)
+  corrected[0].questions![0].answers = ['架空猫']
+  const fixedVersion = await publish(corrected)
+  expect(fixedVersion).toBeGreaterThan(badVersion)
+  expect(selectState(target(await readMemory(), 'bad'))).toEqual(badBefore)
+  expect(serverState()).toEqual(committed)
+
+  const invalidate = () => adminRequest(page, 'sync/memory/invalidate-question', { revisionId: badRevision })
+  expect(await invalidate()).toEqual({ invalidated: 1 })
+  expect(await invalidate()).toEqual({ invalidated: 0 })
+  const afterJournal = await sync()
+  expect(afterJournal.events).toEqual(committed.events)
+  expect(afterJournal.rows).toBe(committed.rows + 1)
+  const after = await readMemory()
+  const badAfter = selectState(target(after, 'bad'))
+  expect(badAfter).toMatchObject({ card: null, evidence: { opportunities: 0, incorrect: 0 },
+    history: [{ eventId: badReview.eventId, applied: false, invalidated: 'content_error' }] })
+  expect(selectState(target(after, 'control'))).toEqual(controlBefore)
+  const badCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'p09-assessment-bad' }) })
+  await expect(badCard.getByText('0 sai · 0 có gợi ý · 0 lượt gọi nhớ')).toBeVisible()
+  await expect(badCard.getByText(/Đến hạn/)).toHaveCount(0)
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await page.getByRole('button', { name: `Chưa đúng · Bản ${badVersion} · Đã vô hiệu`, exact: true }).click()
+  await expect(page.getByText('Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.')).toBeVisible()
+  await page.getByRole('link', { name: 'Tiếp tục Làm đề luyện', exact: true }).click()
+  await expect(page).toHaveURL(attempt)
+  const expectedScore = 'Đúng độc lập 1 · Có trợ giúp 0 · Chưa đúng 0 · Chưa chấm 0'
+  await expect.poll(readScore).toBe(expectedScore)
+  await expect(page.getByText('Câu giả P09 bad · Đã vô hiệu', { exact: true })).toBeVisible()
+  const afterScore = await readScore()
+  console.log(`PASS E04-03 bad due ${badBefore.card?.dueMs} -> none; control keeps due ${controlBefore.card?.dueMs}`)
+  console.log(`E05-03 archived exam counts before: ${beforeScore}; after: ${afterScore}`)
+  await page.reload()
+  await signIn(page)
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await page.getByRole('link', { name: 'Tiếp tục Làm đề luyện', exact: true }).click()
+  await expect.poll(readScore).toBe(expectedScore)
+  await expect(page.getByText('Câu giả P09 bad · Đã vô hiệu', { exact: true })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  await expect(page.getByText(`Bản ${fixedVersion} · 2 câu`, { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Làm đề luyện' }).click()
+  await expect(page.getByText('Câu giả P09 bad', { exact: true })).toBeVisible()
+  await page.getByLabel('Câu trả lời tiếng Nhật').fill('架空猫')
+  await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+  await expect.poll(async () => (await browserState(page)).pending).toMatchObject([{
+    event: { questionRevisionId: `p06-${fixedVersion}-p09-assessment-bad`, outcome: 'correct_independent', rating: 3 },
+  }])
+  console.log('PASS E05-03 the same answer is marked correct by the new revision')
+})

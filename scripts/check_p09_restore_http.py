@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Run the product Worker over loopback against restored PostgreSQL fixtures."""
+
+from argparse import ArgumentParser
+from base64 import b64encode, urlsafe_b64encode
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+from urllib.parse import urlencode
+from urllib.request import ProxyHandler, Request, build_opener
+from uuid import uuid4
+
+from drill_p09_backup import (
+    DEVICE, MIGRATIONS, NEW_SESSION, OTHER, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT,
+    capture, claims, database, drill, encode, event, push, sql, user_rows,
+)
+
+
+def fixture_bearer(owner, session):
+    payload = urlsafe_b64encode(encode({"sub": owner, "session_id": session})).decode().rstrip("=")
+    return "Bearer fixture." + payload + ".fixture"
+
+
+FIXTURE_BEARER = fixture_bearer(OWNER, NEW_SESSION)
+FIXTURE_PUBLISHABLE = "public-p09-loopback-fixture"
+SYNC = "/api/v1/sync/"
+HTTP = build_opener(ProxyHandler({}))
+
+
+def sql_json(value):
+    payload = b64encode(encode(value)).decode("ascii")
+    return f"convert_from(decode('{payload}','base64'),'UTF8')::jsonb"
+
+
+@contextmanager
+def upstream(container, web=False, invalidated_revision=None):
+    sessions = {FIXTURE_BEARER: (OWNER, NEW_SESSION)}
+    if web:
+        sessions[fixture_bearer(OTHER, OTHER_SESSION)] = (OTHER, OTHER_SESSION)
+        sessions[fixture_bearer(OUTSIDER, OUTSIDER_SESSION)] = (OUTSIDER, OUTSIDER_SESSION)
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, result):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(result)))
+            self.end_headers()
+            self.wfile.write(result)
+
+        def do_POST(self):
+            if self.headers.get("apikey") != FIXTURE_PUBLISHABLE:
+                self.send_error(401)
+                return
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 131_072:
+                self.send_error(400)
+                return
+            body = json.loads(self.rfile.read(size))
+            if web and self.path == "/auth/v1/token?grant_type=password":
+                owner = {"p09@fixture.example.invalid": OWNER, "p09-other@fixture.example.invalid": OTHER}.get(body.get("email"))
+                if not owner or body.get("password") != "fixture-only":
+                    self.send_error(401)
+                    return
+                session = sql(container, f"SELECT id FROM auth.sessions WHERE user_id = '{owner}' LIMIT 1;")
+                if not session:
+                    session = str(uuid4())
+                    sql(container, f"INSERT INTO auth.sessions(id,user_id) VALUES ('{session}','{owner}');")
+                bearer = fixture_bearer(owner, session)
+                sessions[bearer] = (owner, session)
+                self.reply(encode({"access_token": bearer.removeprefix("Bearer "), "user": {"id": owner}}))
+                return
+            rpc = self.path.removeprefix("/rest/v1/rpc/")
+            if web and rpc == "htn_content_pack":
+                version = body.get("p_version") if isinstance(body, dict) else None
+                assert version is None or type(version) is int
+                argument = "" if version is None else str(version)
+                self.reply(sql(container, f"SET ROLE anon; SELECT public.htn_content_pack({argument});").encode())
+                return
+            identity = sessions.get(self.headers.get("Authorization"))
+            if not identity:
+                self.send_error(401)
+                return
+            owner, session = identity
+            if web and self.path == "/auth/v1/logout?scope=local":
+                sql(container, f"DELETE FROM auth.sessions WHERE id = '{session}' AND user_id = '{owner}';")
+                self.send_response(204)
+                self.end_headers()
+                return
+            if web and sql(container, f"SELECT EXISTS(SELECT 1 FROM auth.sessions WHERE id = '{session}' AND user_id = '{owner}');") != "t":
+                self.send_error(401)
+                return
+            if web and rpc == "htn_account_access":
+                result = sql(container, claims("to_jsonb(public.htn_account_access())", owner, session))
+                self.reply(result.encode())
+                return
+            if web and rpc in ("htn_content_admin", "htn_memory_invalidate_question"):
+                if owner != OUTSIDER:
+                    self.send_error(403)
+                    return
+                if rpc == "htn_content_admin":
+                    call = f"public.htn_content_admin({sql_json(body['p_request'])})"
+                else:
+                    call = f"public.htn_memory_invalidate_question({sql_json(body)}->>'p_revision')"
+                self.reply(sql(container, claims(call, owner, session, aal="aal2")).encode())
+                return
+            if rpc not in ("htn_sync_read", "htn_sync_push"):
+                self.send_error(404)
+                return
+            value = sql_json(body)
+            if rpc == "htn_sync_read":
+                call = "public.htn_sync_read((p->>'p_cursor')::uuid, (p->>'p_snapshot')::boolean, coalesce((p->>'p_retained')::boolean,false))"
+            else:
+                call = "public.htn_sync_push((p->>'p_device_id')::uuid, (p->>'p_batch_id')::uuid, p->'p_events')"
+            result = sql(container, claims(f"{call} FROM (SELECT {value} AS p) AS args", owner, session)).encode()
+            if invalidated_revision and rpc == "htn_sync_push" and any(
+                item.get("questionRevisionId") == invalidated_revision for item in body["p_events"]
+            ):
+                call = f"public.htn_memory_invalidate_question('{invalidated_revision}')"
+                marker = sql(container, claims(call, OUTSIDER, OUTSIDER_SESSION, aal="aal2"))
+                print(f"iOS fixture invalidation after Push: {marker}", flush=True)
+            self.reply(result)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@contextmanager
+def worker(work, upstream_url, generation, port=0):
+    folder = work / f"worker-{generation}"
+    folder.mkdir()
+    config = folder / "wrangler.json"
+    config.write_bytes(encode({
+        "name": "htn-p09-restore-fixture", "main": str(ROOT / "apps/api/src/index.ts"),
+        "compatibility_date": "2026-11-25", "workers_dev": False, "preview_urls": False,
+        "vars": {"APP_ENV": "local", "PILOT_DAU_LIMIT": 15, "SUPABASE_URL": upstream_url,
+                 "SUPABASE_PUBLISHABLE_KEY": FIXTURE_PUBLISHABLE},
+    }))
+    log = ROOT / "build" / f"p09-worker-{generation}.log" if port else ROOT / "build" / f"p09-restore-worker-{generation}.log"
+    # Keep real account bindings and dotenv files out of this local session.
+    env = {"PATH": os.environ["PATH"], "WRANGLER_SEND_METRICS": "false",
+           "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV": "false", "CI": "true", "NO_COLOR": "1"}
+    wrangler = ROOT / "apps/api/node_modules/.bin/wrangler"
+    with log.open("w") as output:
+        process = subprocess.Popen([str(wrangler), "dev", "--local", "--config", str(config),
+                                    "--ip", "127.0.0.1", "--port", str(port), "--inspector-port", "0",
+                                    "--show-interactive-dev-session=false"], cwd=folder, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+        try:
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                match = re.search(r"Ready on (http://127\.0\.0\.1:\d+)", log.read_text())
+                if match:
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError(f"Worker did not start. See {log}")
+            url = match[1]
+            if port:
+                assert url == f"http://127.0.0.1:{port}", url
+            assert request(url, "/health") == {"status": "ok"}
+            yield url
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+
+
+def request(url, path, body=None):
+    content = encode(body) if body is not None else None
+    headers = {"Authorization": FIXTURE_BEARER, "Content-Type": "application/json"}
+    with HTTP.open(Request(url + path, data=content, headers=headers), timeout=10) as response:
+        assert response.status == 200
+        if path.startswith(SYNC):
+            assert response.headers["Cache-Control"] == "no-store"
+        return json.load(response)
+
+
+def check_restored(work, container, metadata, data):
+    generation = metadata["generation"]
+    journal = data["review_journal"]
+    tail = metadata["cursor"]
+    changes = [{"changeId": row["change_id"], "cursor": row["cursor"], "change": row["change"],
+                "previousCursor": journal[index - 1]["cursor"] if index else None} for index, row in enumerate(journal)]
+    with upstream(container) as upstream_url, worker(work, upstream_url, generation) as url:
+        assert request(url, SYNC + "pull") == {
+            "schemaVersion": 1, "fromCursor": None, "changes": changes, "nextCursor": tail, "hasMore": False,
+        }
+        print(f"HTTP PASS generation={generation} full pull cursor={tail} reviews={len(data['review_event'])}", flush=True)
+        first_cursor = changes[0]["cursor"]
+        assert request(url, SYNC + "pull?" + urlencode({"cursor": first_cursor})) == {
+            "schemaVersion": 1, "fromCursor": first_cursor, "changes": changes[1:], "nextCursor": tail, "hasMore": False,
+        }
+        print(f"HTTP PASS generation={generation} resume from saved cursor", flush=True)
+        reviews = data["review_event"]
+        payload = {"deviceId": DEVICE, "batchId": str(uuid4()), "events": [row["body"] for row in reviews]}
+        assert request(url, SYNC + "push", payload) == {
+            "accepted": [], "duplicates": [row["id"] for row in reviews], "rejected": [],
+        }
+        assert capture(container) == data
+        assert request(url, SYNC + "pull?" + urlencode({"cursor": tail})) == {
+            "schemaVersion": 1, "fromCursor": tail, "changes": [], "nextCursor": tail, "hasMore": False,
+        }
+        print(f"HTTP PASS generation={generation} retry duplicates={len(reviews)}, rows and cursor unchanged", flush=True)
+
+        pending = event(generation + 1)
+        batch = {"deviceId": DEVICE, "batchId": str(uuid4()), "events": [pending]}
+        assert request(url, SYNC + "push", batch) == {"accepted": [pending["eventId"]], "duplicates": [], "rejected": []}
+        committed = capture(container)
+        assert len(committed["review_event"]) == len(reviews) + 1
+        assert len(committed["review_journal"]) == len(journal) + 1
+        assert request(url, SYNC + "push", batch) == {"accepted": [], "duplicates": [pending["eventId"]], "rejected": []}
+        assert capture(container) == committed
+        appended = request(url, SYNC + "pull?" + urlencode({"cursor": tail}))
+        assert appended["fromCursor"] == tail and appended["hasMore"] is False
+        assert len(appended["changes"]) == 1 and appended["changes"][0]["change"]["event"] == pending
+        assert appended["nextCursor"] == committed["review_journal"][-1]["cursor"]
+        print(f"HTTP PASS generation={generation} new push plus exact retry commits once and advances one cursor", flush=True)
+
+
+def check_legacy(work):
+    recovery = next(path for path in MIGRATIONS if path.name.endswith("_review_recovery.sql"))
+    with database("legacy", [path for path in MIGRATIONS if path < recovery]) as container:
+        sql(container, user_rows(OWNER, NEW_SESSION))
+        old, pending = event(1), event(2)
+        assert json.loads(sql(container, claims(push(old), session=NEW_SESSION)))["accepted"] == [old["eventId"]]
+        before = capture(container)
+        tail = before["review_journal"][0]["cursor"]
+        signature = "public.htn_sync_read(uuid, boolean, boolean)"
+        sql(container, f"CREATE FUNCTION {signature} RETURNS jsonb LANGUAGE SQL AS $$ SELECT '{{}}'::jsonb $$;")
+        migration = f"BEGIN;\n{recovery.read_text()}\nCOMMIT;"
+        failed = subprocess.run(["docker", "exec", "-i", container, "psql", "-qXAt", "-v", "ON_ERROR_STOP=1",
+                                 "-U", "postgres", "-d", "postgres"], input=migration, capture_output=True, text=True, timeout=20)
+        assert failed.returncode == 3 and 'function "htn_sync_read" already exists' in failed.stderr, failed.stderr
+        assert sql(container, "SELECT NOT EXISTS (SELECT 1 FROM pg_constraint "
+                              "WHERE conname = 'review_event_supported_clock');") == "t"
+        assert capture(container) == before
+        print(f"PASS E12-01 migration failure exit={failed.returncode} rolls back DDL and preserves owner data and cursor")
+        sql(container, f"DROP FUNCTION {signature};")
+        for path in MIGRATIONS:
+            if path >= recovery:
+                sql(container, f"BEGIN;\n{path.read_text()}\nCOMMIT;")
+        assert capture(container) == before
+
+        with upstream(container) as upstream_url, worker(work, upstream_url, "legacy") as url:
+            pull = request(url, SYNC + "pull")
+            assert pull["nextCursor"] == tail
+            assert len(pull["changes"]) == 1 and pull["changes"][0]["change"]["event"] == old
+            print("PASS E12-01 current Worker reads the pre-migration event v1 and cursor")
+            unknown = {**pending, "schemaVersion": 99}
+            payload = {"deviceId": DEVICE, "batchId": str(uuid4()), "events": [unknown]}
+            assert request(url, SYNC + "push", payload) == {
+                "accepted": [], "duplicates": [], "rejected": [
+                    {"eventId": pending["eventId"], "code": "UNSUPPORTED_VERSION"}
+                ],
+            }
+            assert capture(container) == before
+            print("PASS E12-01 Worker rejects schemaVersion 99 without changing events or cursor")
+            payload = {**payload, "batchId": str(uuid4()), "events": [pending]}
+            assert request(url, SYNC + "push", payload)["accepted"] == [pending["eventId"]]
+            assert request(url, SYNC + "push", payload)["duplicates"] == [pending["eventId"]]
+            page = request(url, SYNC + "pull?" + urlencode({"cursor": tail}))
+            assert page["fromCursor"] == tail and len(page["changes"]) == 1
+            assert page["changes"][0]["change"]["event"] == pending
+            assert page["changes"][0]["change"]["deviceId"] == DEVICE
+            assert [row["body"] for row in capture(container)["review_event"]] == [old, pending]
+            print("PASS E12-01 old outbox payload keeps event ID, contentVersion, owner and device across Push/retry")
+
+
+def check_web(work, ios=False):
+    with database("web") as container:
+        sql(container, "GRANT DELETE ON auth.sessions TO postgres;", role="supabase_admin")
+        sql(container, user_rows(OWNER, NEW_SESSION) + user_rows(OTHER, OTHER_SESSION))
+        sql(container, user_rows(OUTSIDER, OUTSIDER_SESSION) +
+            f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
+        entries = json.loads((ROOT / "packages/content/fixtures/p06-exercises.json").read_text())
+        if ios:
+            example = entries[0]
+            entries = []
+            for name, text, answer in (("bad", "架空猫", "sai rubric"), ("control", "架空鳥", "chim")):
+                key = f"p09-ios-{name}"
+                entries.append({**example, "id": key, "text": text, "relatedIds": [],
+                                "senses": [{**example["senses"][0], "id": f"{key}-sense", "unitId": key}],
+                                "questions": [{"id": key, "unitId": key, "kind": "jp-vn", "prompt": f"Cau gia {name}",
+                                               "answers": [answer], "explanation": "Du lieu gia",
+                                               "hints": ["Goi y mot", "Goi y hai"]}]})
+        version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
+        sql(container, f"UPDATE htn_private.content_state SET active = {version}, generation = 1;")
+        revision = f"p06-{version}-p09-ios-bad" if ios else None
+        with upstream(container, web=True, invalidated_revision=revision) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787):
+            if ios:
+                env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/testInvalidatedExamScoreAfterSync"}
+                subprocess.run(["bash", "scripts/verify_ios_ui.sh"], cwd=ROOT, env=env, check=True, timeout=240)
+                state = capture(container)
+                events = {row["body"]["memoryUnitId"]: row["body"] for row in state["review_event"]}
+                assert len(state["review_event"]) == 2
+                assert events["p09-ios-bad"]["outcome"] == "incorrect"
+                assert events["p09-ios-control"]["outcome"] == "correct_independent"
+                markers = state["review_invalidation"]
+                assert len(markers) == 1 and markers[0]["target_event_id"] == events["p09-ios-bad"]["eventId"]
+                assert markers[0]["reason"] == "content_error"
+                print("PASS iOS fixture retains both original events and exactly one content_error marker")
+                return
+            env = {**os.environ, "HTN_P09_WEB_DB": container, "HTN_P09_WEB_OWNER": OWNER,
+                   "HTN_P09_WEB_OTHER": OTHER, "HTN_P09_WEB_TOKEN": FIXTURE_BEARER.removeprefix("Bearer "),
+                   "HTN_P09_CONTENT_ADMIN": fixture_bearer(OUTSIDER, OUTSIDER_SESSION)}
+            subprocess.run(["pnpm", "--filter", "@htn/web", "test:e2e"], cwd=ROOT, env=env, check=True, timeout=150)
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--web", action="store_true", help="run the browser workflow")
+    mode.add_argument("--ios", action="store_true", help="run the iPhone Simulator exam workflow")
+    mode.add_argument("--legacy", action="store_true", help="run the pre-migration sync workflow")
+    args = parser.parse_args()
+    (ROOT / "build").mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="p09-restore-http-", dir=ROOT / "build") as path:
+        if args.web or args.ios:
+            check_web(Path(path), ios=args.ios)
+        elif args.legacy:
+            check_legacy(Path(path))
+        else:
+            drill(Path(path), check_restored=check_restored)

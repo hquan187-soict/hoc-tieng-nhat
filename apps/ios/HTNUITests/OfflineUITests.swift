@@ -1,6 +1,183 @@
 import XCTest
 
 final class OfflineUITests: XCTestCase {
+    func testJapanesePreviewTogglesReadingAndMeaningAtLargeTextSize() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString,
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        app.tabBars.buttons["Cá nhân"].tap()
+        let preview = app.buttons["Mẫu giao diện"]
+        for _ in 0..<5 where !preview.isHittable { app.swipeUp() }
+        XCTAssertTrue(preview.isHittable)
+        preview.tap()
+        let spoken = app.staticTexts["きょうはにほんごをべんきょうします。がっこうでかんじを読みます。"]
+        XCTAssertTrue(spoken.waitForExistence(timeout: 6))
+        let furigana = app.switches["Hiện furigana"].switches.firstMatch
+        furigana.tap()
+        XCTAssertTrue(app.staticTexts["今日は日本語を勉強します。学校で漢字を読みます。"].exists)
+        let flip = app.buttons["Xem nghĩa tiếng Việt"]
+        if !flip.isHittable { app.swipeUp() }
+        flip.tap()
+        let meaning = app.staticTexts["Hôm nay tôi học tiếng Nhật. Tôi đọc chữ Hán ở trường."]
+        XCTAssertTrue(meaning.waitForExistence(timeout: 6))
+        if !meaning.isHittable { app.swipeDown() }
+        XCTAssertTrue(meaning.isHittable)
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "P09 iOS large text and Vietnamese meaning"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
+    func testJapaneseKeyboardComposition() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString]
+        app.launch()
+        app.tabBars.buttons["Học"].tap()
+        app.buttons["Cài gói thử P08"].tap()
+        XCTAssertTrue(app.staticTexts["Đã cài gói giả trên máy."].waitForExistence(timeout: 8))
+        let practice = app.buttons["Bắt đầu luyện"]
+        if !practice.isHittable { app.swipeUp() }
+        XCTAssertTrue(practice.waitForExistence(timeout: 5))
+        practice.tap()
+        let field = app.textFields["Câu trả lời tiếng Nhật"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        let key = keyboard.keys["k"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 5) && key.isHittable, keyboard.debugDescription)
+        for letter in "kakuuneko" { keyboard.keys[String(letter)].firstMatch.tap() }
+        XCTAssertEqual(field.value as? String, "かくうねこ")
+        XCTAssertFalse(app.staticTexts["Đúng độc lập"].exists)
+
+        let confirm = keyboard.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN[c] %@ OR identifier IN[c] %@", ["確定", "confirm", "go", "開く", "return"], ["Go", "Return"]
+        )).firstMatch
+        XCTAssertTrue(confirm.exists, keyboard.debugDescription)
+        confirm.tap()
+        XCTAssertEqual(field.value as? String, "かくうねこ")
+        XCTAssertFalse(app.staticTexts["Đúng độc lập"].exists)
+        app.buttons["Nộp"].tap()
+        XCTAssertTrue(app.staticTexts["Đúng độc lập"].waitForExistence(timeout: 6))
+        app.tabBars.buttons["Cá nhân"].tap()
+        XCTAssertTrue(app.staticTexts["1 lượt chờ đồng bộ"].waitForExistence(timeout: 5))
+    }
+
+    func testExerciseRomajiHintsAndNearAnswer() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString]
+        app.launch()
+        app.tabBars.buttons["Học"].tap()
+        let sample = app.buttons["Cài gói thử P08"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 8))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["Đã cài gói giả trên máy."].waitForExistence(timeout: 8))
+
+        func start(_ title: String) {
+            let button = app.buttons[title]
+            if !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.waitForExistence(timeout: 8))
+            button.tap()
+            XCTAssertTrue(app.textFields["Câu trả lời tiếng Nhật"].waitForExistence(timeout: 5))
+        }
+        func submitRomaji(_ text: String) {
+            app.switches["Đổi romaji sang kana"].switches.firstMatch.tap()
+            let field = app.textFields["Câu trả lời tiếng Nhật"]
+            field.tap()
+            field.typeText(text)
+            field.typeText("\n")
+        }
+        start("Bắt đầu luyện")
+        submitRomaji("kakuuneko")
+        XCTAssertTrue(app.staticTexts["Đúng độc lập"].waitForExistence(timeout: 6))
+        app.tabBars.buttons["Cá nhân"].tap()
+        XCTAssertTrue(app.staticTexts["1 lượt chờ đồng bộ"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Học"].tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        start("Bắt đầu luyện")
+        app.buttons["Mở gợi ý"].tap()
+        submitRomaji("kakuuneko")
+        XCTAssertTrue(app.staticTexts["Có trợ giúp"].waitForExistence(timeout: 6))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        start("Bắt đầu luyện")
+        submitRomaji("kakuneko")
+        XCTAssertTrue(app.buttons["Giữ biến thể, chưa chấm"].waitForExistence(timeout: 6))
+        app.buttons["Giữ biến thể, chưa chấm"].tap()
+        XCTAssertTrue(app.staticTexts["Chưa chấm"].waitForExistence(timeout: 6))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        start("Làm đề luyện")
+        XCTAssertFalse(app.buttons["Mở gợi ý"].exists)
+        submitRomaji("kakuneko")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Câu 2 /")).firstMatch
+            .waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Giữ biến thể, chưa chấm"].exists)
+        app.tabBars.buttons["Cá nhân"].tap()
+        XCTAssertTrue(app.staticTexts["4 lượt chờ đồng bộ"].waitForExistence(timeout: 5))
+    }
+
+    func testInvalidatedExamScoreAfterSync() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString, "--htn-uitest-loopback"]
+        app.launch()
+        func login() {
+            app.tabBars.buttons["Cá nhân"].tap()
+            let email = app.textFields["Email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 8))
+            email.tap()
+            email.typeText("p09@fixture.example.invalid")
+            let password = app.secureTextFields["Mật khẩu"]
+            password.tap()
+            password.typeText("fixture-only")
+            app.buttons["Đăng nhập"].tap()
+            XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+        }
+        login()
+        app.tabBars.buttons["Học"].tap()
+        app.buttons["Tải bản học liệu mới nhất"].tap()
+        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 10))
+        let exam = app.buttons["Làm đề luyện"]
+        if !exam.isHittable { app.swipeUp() }
+        XCTAssertTrue(exam.waitForExistence(timeout: 5))
+        exam.tap()
+        for (prompt, answer) in [("Cau gia bad", "meo"), ("Cau gia control", "chim")] {
+            XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 5))
+            let field = app.textFields["Câu trả lời tiếng Việt"]
+            field.tap()
+            field.typeText(answer)
+            app.buttons["Nộp"].tap()
+        }
+        XCTAssertTrue(app.staticTexts["Kết quả phiên"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Cau gia bad · Đã vô hiệu"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Đúng độc lập 1"].exists)
+        XCTAssertTrue(app.staticTexts["Chưa đúng 0"].exists)
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "P09 iOS score after invalidation Pull"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+
+        app.terminate()
+        app.launch()
+        login()
+        app.tabBars.buttons["Học"].tap()
+        let former = app.staticTexts["Chưa đúng · Bản 3"]
+        if !former.isHittable { app.swipeUp() }
+        XCTAssertTrue(former.waitForExistence(timeout: 8))
+        former.tap()
+        XCTAssertTrue(app.staticTexts["Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá."].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Cau gia bad"].exists)
+        let history = XCTAttachment(screenshot: app.screenshot())
+        history.name = "P09 iOS archived invalidated review after relaunch"
+        history.lifetime = .keepAlways
+        add(history)
+    }
+
     func testBedtimeNotificationOpensReviewAndKeepsPausedSession() {
         continueAfterFailure = false
         let app = XCUIApplication()

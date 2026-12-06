@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(31);
+SELECT plan(35);
 
 INSERT INTO auth.users (id) VALUES
     ('10000000-0000-4000-8000-000000000001'),
@@ -123,6 +123,23 @@ SELECT ok(NOT has_function_privilege('anon', 'public.htn_sync_read(uuid,boolean,
 SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is(public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false, true)->>'code',
     'INVALID_CURSOR', 'Retained Pull remains owner-scoped');
+
+RESET ROLE;
+DELETE FROM auth.sessions WHERE id = '11000000-0000-4000-8000-000000000001';
+INSERT INTO auth.sessions(id, user_id) VALUES
+    ('11000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SELECT throws_ok(
+    $$SELECT public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(pg_temp.fixture_event(1, 1)))$$,
+    '42501', 'Account inaccessible', 'A closed session cannot send its queued review');
+SELECT is((SELECT count(*) FROM public.review_event), 0::bigint, 'A closed session cannot read its old event rows');
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(
+    public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(pg_temp.fixture_event(1, 1)))->'duplicates',
+    '["20000000-0000-4000-8000-000000000001"]'::jsonb, 'A new session for A acknowledges the original review as duplicate');
+SELECT is((SELECT count(*) FROM public.review_event WHERE id = '20000000-0000-4000-8000-000000000001'),
+    1::bigint, 'Reauthentication and retry keep exactly one original event');
 
 SELECT * FROM finish();
 ROLLBACK;

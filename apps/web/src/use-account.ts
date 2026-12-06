@@ -118,7 +118,7 @@ export function useAccount() {
       }
       return [...records].filter(([, { event }]) => event.questionRevisionId?.startsWith('p06-'))
         .sort(([, a], [, b]) => b.event.occurredAt.localeCompare(a.event.occurredAt))
-        .map(([id, record]) => ({ ...record, invalidated: invalidated.has(id) }))
+        .map(([id, record]) => ({ ...record, invalidated: invalidated.has(id), invalidatedReason: invalidated.get(id) }))
     },
     async pendingReviews() {
       const target = await exerciseStore()

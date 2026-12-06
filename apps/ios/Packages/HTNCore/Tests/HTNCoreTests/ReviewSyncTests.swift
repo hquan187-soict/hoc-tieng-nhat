@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 @testable import HTNCore
 import Testing
 
@@ -35,6 +36,66 @@ private struct Fixture: Decodable {
         #expect(decoded.occurredAt == occurredAt)
         #expect(decoded.occurredAtMs == milliseconds)
     }
+}
+
+private enum RevokedReadCase: CaseIterable {
+    case pushDenied, emptyPull, emptySnapshot
+}
+
+@Test(arguments: RevokedReadCase.allCases)
+private func revokedSessionPreservesLocalReviewAndHistory(_ scenario: RevokedReadCase) async throws {
+    let fixture = try Fixture.load()
+    let directory = try fixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("sync.sqlite")
+    let store = try SQLiteSyncStore(url: file)
+    let session = try await store.activate(ownerId: accountA)
+    var expectedEvent = fixture.events[1]
+    expectedEvent.deviceSequence = try await store.read(session).nextSequence
+    let event = expectedEvent
+    if scenario != .emptyPull { try await store.apply(fixture.page, in: session) }
+    if scenario == .pushDenied { try await store.enqueue(event, in: session) }
+    let before = try await store.read(session)
+    let client = OwnerClient(origin: URL(string: "http://127.0.0.1:8787")!) { request in
+        let url = try #require(request.url)
+        if scenario == .pushDenied {
+            #expect(url.lastPathComponent == "push")
+            return (Data(#"{"code":"FORBIDDEN"}"#.utf8), 403)
+        }
+        if scenario == .emptySnapshot && url.lastPathComponent == "pull" {
+            #expect(url.query == before.cursor.map { "cursor=\($0)" })
+            return (Data(#"{"code":"CURSOR_EXPIRED"}"#.utf8), 410)
+        }
+        // Save the next review while the read request is in flight.
+        try await store.enqueue(event, in: session)
+        if scenario == .emptySnapshot {
+            #expect(url.lastPathComponent == "snapshot")
+            return (Data(#"{"schemaVersion":1,"changes":[],"cursor":null}"#.utf8), 200)
+        }
+        #expect(url.lastPathComponent == "pull")
+        #expect(url.query == "retained=true")
+        return (Data(#"{"schemaVersion":1,"changes":[],"fromCursor":null,"nextCursor":null,"hasMore":false}"#.utf8), 200)
+    }
+    let owner = OwnerSession(ownerId: try #require(UUID(uuidString: accountA)), accessToken: "test-session")
+    switch scenario {
+    case .pushDenied:
+        await #expect(throws: OwnerRequestError(status: 403, code: "FORBIDDEN")) {
+            try await client.synchronize(store: store, in: session, using: owner)
+        }
+    case .emptyPull:
+        try await client.synchronize(store: store, in: session, using: owner)
+    case .emptySnapshot:
+        await #expect(throws: SyncStoreError.invalidJournal) {
+            try await client.synchronize(store: store, in: session, using: owner)
+        }
+    }
+    let reopened = try SQLiteSyncStore(url: file)
+    let after = try await reopened.read(session)
+    #expect(after.pending.map(\.event) == [event])
+    #expect(after.cursor == before.cursor)
+    #expect(after.journal == before.journal)
+    #expect(after.deviceId == before.deviceId)
+    #expect(after.nextSequence == event.deviceSequence + 1)
 }
 
 @Test func oversizedSnapshotResumesRetainedPullWithoutChangingOutbox() async throws {
@@ -81,6 +142,96 @@ private func fixtureDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("htn-sync-\(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     return directory
+}
+
+@Test func invalidatedExerciseScoreInputSurvivesPullAndSQLiteReopen() async throws {
+    let directory = try fixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("sync.sqlite")
+    let store = try SQLiteSyncStore(url: url)
+    let session = try await store.activate(ownerId: accountA)
+    let fixture = try #require(JSONSerialization.jsonObject(with: Fixture.data("sync-v1.json")) as? [String: Any])
+    let snapshot = try #require(fixture["snapshot"] as? [String: Any])
+    var changes = try #require(snapshot["changes"] as? [[String: Any]])
+    let revisions = ["p06-2-bad", "p06-2-control"]
+    var ids: [String] = []
+    for index in changes.indices {
+        var change = try #require(changes[index]["change"] as? [String: Any])
+        var event = try #require(change["event"] as? [String: Any])
+        ids.append(try #require(event["eventId"] as? String))
+        event["questionRevisionId"] = revisions[index]
+        change["event"] = event
+        changes[index]["change"] = change
+    }
+    let tail = try #require(changes.last?["cursor"] as? String)
+    let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "cursor": tail, "changes": changes])
+    try await store.install(JSONDecoder().decode(SyncSnapshot.self, from: data), from: nil, in: session)
+    #expect(try await store.read(session).invalidatedExerciseRevisions.isEmpty)
+    let markers: [[String: Any]] = [
+        ["changeId": UUID().uuidString, "previousCursor": tail, "cursor": "correction",
+         "change": ["type": "review.invalidated", "targetEventId": ids[0], "reason": "content_error"]],
+        ["changeId": UUID().uuidString, "previousCursor": "correction", "cursor": "undo",
+         "change": ["type": "review.invalidated", "targetEventId": ids[1], "reason": "undo"]]
+    ]
+    let page = try JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 1, "fromCursor": tail, "nextCursor": "undo", "changes": markers, "hasMore": false
+    ])
+    try await store.apply(JSONDecoder().decode(SyncPullPage.self, from: page), in: session)
+    let reopened = try SQLiteSyncStore(url: url)
+    let saved = try await reopened.read(session)
+    #expect(saved.invalidatedExerciseRevisions == [revisions[0]])
+    #expect(revisions.filter { !saved.invalidatedExerciseRevisions.contains($0) } == [revisions[1]])
+    #expect(saved.journal.compactMap(\.change.event).map(\.eventId) == ids)
+}
+
+@Test func opensP02SQLiteAndPreservesStoredReviewsWhenVersionIsUnsupported() async throws {
+    let fixture = try Fixture.load()
+    let directory = try fixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("sync.sqlite")
+    let historical = try #require(JSONSerialization.jsonObject(with: Fixture.data("sync-v1.json")) as? [String: Any])
+    let page = try #require(historical["page"] as? [String: Any])
+    let events = try #require(historical["events"] as? [[String: Any]])
+    let device = "10000000-0000-4000-8000-000000000004"
+    let oldSession = SyncSession(ownerId: accountA, sessionId: UUID())
+    let values: [String: Any] = [
+        "account/" + accountA: ["deviceId": device, "nextSequence": 3, "pending": [["event": events[1]]],
+                              "cursor": try #require(page["nextCursor"]), "journal": try #require(page["changes"])],
+        "current-session": ["ownerId": oldSession.ownerId, "sessionId": oldSession.sessionId.uuidString]
+    ]
+    var handle: OpaquePointer?
+    try #require(sqlite3_open(url.path, &handle) == SQLITE_OK)
+    do {
+        defer { sqlite3_close(handle) }
+        try #require(sqlite3_exec(handle, "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value BLOB NOT NULL)",
+                                 nil, nil, nil) == SQLITE_OK)
+        for (key, value) in values {
+            let hex = try JSONSerialization.data(withJSONObject: value).map { String(format: "%02x", $0) }.joined()
+            try #require(sqlite3_exec(handle, "INSERT INTO sync_state VALUES ('\(key)', X'\(hex)')",
+                                     nil, nil, nil) == SQLITE_OK)
+        }
+    }
+
+    let store = try SQLiteSyncStore(url: url)
+    let session = try await store.resumeLocal()
+    #expect(session == oldSession)
+    let before = try await store.read(session)
+    #expect(before.pending.map(\.event) == [fixture.events[1]])
+    #expect(before.cursor == fixture.page.nextCursor)
+    #expect(before.journal.count == 1)
+    let future = try JSONDecoder().decode(SyncPullPage.self, from: JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 99, "fromCursor": try #require(before.cursor), "nextCursor": try #require(before.cursor),
+        "changes": [], "hasMore": false
+    ]))
+    await #expect(throws: SyncStoreError.invalidJournal) { try await store.apply(future, in: session) }
+    let reopened = try SQLiteSyncStore(url: url)
+    let after = try await reopened.read(session)
+    #expect(after.deviceId == device)
+    #expect(after.nextSequence == 3)
+    #expect(after.pending == before.pending)
+    #expect(after.cursor == before.cursor)
+    #expect(after.journal == before.journal)
+    #expect(try await reopened.batch(session)?.events == [fixture.events[1]])
 }
 
 @Test func sharedFixtureSurvivesSQLiteReopenAndLostAcknowledgement() async throws {

@@ -59,10 +59,10 @@ struct ExerciseLibrary: View {
                 }
                 NavigationLink("Bắt đầu luyện") {
                     let selection = kind.map { selected in questions.filter { $0.question.kind == selected } } ?? questions
-                    ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, record: recorder(), finished: model.finishStudy)
+                    ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, model: model, record: recorder())
                 }
                 NavigationLink("Làm đề luyện") {
-                    ExerciseSession(questions: questions, exam: true, record: recorder(), finished: model.finishStudy)
+                    ExerciseSession(questions: questions, exam: true, model: model, record: recorder())
                 }
             }
         }
@@ -162,8 +162,8 @@ private struct ExerciseResult {
 private struct ExerciseSession: View {
     let questions: [Exercise]
     let exam: Bool
+    @ObservedObject var model: OfflineModel
     let record: (SyncReviewEvent) async throws -> Void
-    let finished: () async -> Void
     @State private var results: [ExerciseResult] = []
     @Environment(\.dismiss) private var dismiss
 
@@ -176,17 +176,20 @@ private struct ExerciseSession: View {
                         .id(exercise.id)
                 }
             } else {
+                let invalid = (model.reviews?.invalidatedExerciseRevisions ?? [])
+                    .union(model.pack?.invalidQuestionRevisions ?? [])
+                let scored = results.filter { !invalid.contains($0.exercise.id) }
                 Section("Kết quả phiên") {
                     ForEach([SyncReviewEvent.Outcome.correctIndependent, .correctAssisted, .incorrect, .ungradable], id: \.self) { outcome in
-                        Text("\(outcome.title) \(results.filter { $0.outcome == outcome }.count)")
+                        Text("\(outcome.title) \(scored.filter { $0.outcome == outcome }.count)")
                     }
                     ForEach(results, id: \.exercise.id) { result in
-                        DisclosureGroup(result.exercise.prompt) {
+                        DisclosureGroup(result.exercise.prompt + (invalid.contains(result.exercise.id) ? " · Đã vô hiệu" : "")) {
                             ExerciseFeedback(exercise: result.exercise, outcome: result.outcome, answer: result.answer)
                         }
                     }
                     Button("Về Bài tập") { dismiss() }
-                }.task { await finished() }
+                }.task { await model.finishStudy() }
             }
         }
         .navigationTitle(exam ? "Làm đề luyện" : "Luyện tập")

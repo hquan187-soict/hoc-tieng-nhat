@@ -5,6 +5,63 @@ import { connectFixture, publishFixture, recordedReviews } from './local-fixture
 test.beforeAll(publishFixture)
 test.beforeEach(async ({ page }) => { await connectFixture(page) })
 
+test('E05 browser composition keeps Japanese input and rubric separates variants, hints and near answers', async ({ page, context }) => {
+  await page.goto('/hoc')
+  const answer = page.getByLabel('Câu trả lời tiếng Nhật')
+  const start = async (exam = false) => {
+    await page.getByRole('button', { name: exam ? 'Làm đề luyện' : 'Bắt đầu luyện', exact: true }).click()
+    await expect(answer).toBeVisible()
+  }
+  const nextAttempt = () => page.getByRole('link', { name: 'Tạm dừng' }).click()
+  const submit = () => page.getByRole('button', { name: 'Nộp', exact: true }).click()
+  await start()
+  await answer.focus()
+  await answer.evaluate((input) => {
+    input.addEventListener('compositionstart', () => { input.dataset.testComposing = 'yes' })
+    input.addEventListener('compositionend', () => { input.dataset.testComposing = 'no' })
+  })
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: '架空猫', selectionStart: 3, selectionEnd: 3 })
+  await expect(answer).toHaveAttribute('data-test-composing', 'yes')
+  await answer.press('Enter')
+  await expect(page.getByText('Đúng độc lập', { exact: true })).toHaveCount(0)
+  if (await answer.getAttribute('data-test-composing') === 'yes') {
+    await cdp.send('Input.insertText', { text: '架空猫' })
+  }
+  await expect(answer).toHaveValue('架空猫')
+  await submit()
+  await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
+  await nextAttempt()
+  await expect(page.getByText('1 lượt chờ đồng bộ')).toBeVisible()
+
+  await start()
+  await page.getByRole('button', { name: 'Mở gợi ý' }).click()
+  await page.getByLabel('Đổi romaji sang kana').check()
+  await answer.fill('kakuuneko')
+  await expect(page.locator('output')).toHaveText('かくうねこ')
+  await submit()
+  await expect(page.getByText('Có trợ giúp', { exact: true })).toBeVisible()
+  await nextAttempt()
+
+  await start()
+  await answer.fill('かくねこ')
+  await submit()
+  const near = page.getByRole('button', { name: 'Giữ biến thể, chưa chấm' })
+  await expect(near).toBeVisible()
+  await near.click()
+  await expect(page.getByText('Chưa chấm', { exact: true })).toBeVisible()
+  await nextAttempt()
+
+  await start(true)
+  await expect(page.getByRole('button', { name: 'Mở gợi ý' })).toHaveCount(0)
+  await answer.fill('かくねこ')
+  await submit()
+  await expect(page.getByText(/Câu 2 \/ /)).toBeVisible()
+  await expect(near).toHaveCount(0)
+  await nextAttempt()
+  await expect(page.getByText('4 lượt chờ đồng bộ')).toBeVisible()
+})
+
 test('guest resumes a draft, studies, reviews, signs in and synchronizes', async ({ page, context }, info) => {
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
   await page.goto('/')
@@ -92,7 +149,7 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
 test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile', async ({ page }, info) => {
   await page.goto('/')
   const panels = page.locator('.today-panels > section')
-  await page.getByRole('button', { name: 'Đưa Bài dang dở lên' }).click()
+  await page.getByRole('button', { name: 'Đưa Bài dang dở lên' }).press('Enter')
   await expect(panels.first()).toHaveAttribute('aria-labelledby', 'today-drafts')
   await panels.first().getByText('⠿').dragTo(panels.nth(1))
   await expect(panels.first()).toHaveAttribute('aria-labelledby', 'today-plan')
@@ -153,4 +210,64 @@ test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile
   await page.getByRole('button', { name: 'Chọn để ôn' }).click()
   await page.getByRole('link', { name: 'Ôn mục đã chọn', exact: true }).click()
   await expect(page.getByText(/Câu 1 \/ 10/)).toBeVisible()
+})
+
+test('E14 keyboard dialog, theme isolation, ruby and reduced motion in the web preview', async ({ page, browser, baseURL }, info) => {
+  await page.goto('/components')
+  const trigger = page.getByRole('button', { name: /Tìm trang hoặc kiến thức/ })
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: 'Tìm trang hoặc kiến thức' })
+  const query = dialog.getByRole('searchbox', { name: 'Từ khóa' })
+  await expect(query).toBeFocused()
+  await expect(query).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  const card = page.locator('.sample-card')
+  await expect(card.locator('span[lang="ja"] ruby rt').first()).toHaveText('きょう')
+  await expect(card).toHaveCSS('animation-name', 'reveal')
+  await page.getByLabel('Hiện furigana').uncheck()
+  await expect(card.locator('rt')).toHaveCount(0)
+  await expect(card).toContainText('学校で漢字')
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
+  await expect(card).toHaveCSS('animation-name', 'none')
+  await page.getByRole('button', { name: 'Xem nghĩa tiếng Việt' }).press('Enter')
+  await expect(card).toHaveText('Hôm nay tôi học tiếng Nhật. Tôi đọc chữ Hán ở trường.')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({ path: info.outputPath('e14-mobile-text-200.png') })
+
+  await page.goto('/ca-nhan')
+  const other = await browser.newContext({ baseURL, colorScheme: 'light' })
+  try {
+    const second = await other.newPage()
+    await second.goto('/ca-nhan')
+    const theme = page.getByLabel('Giao diện')
+    for (const value of ['light', 'dark'] as const) {
+      await theme.selectOption(value)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', value)
+      const contrast = await page.evaluate(() => {
+        const style = getComputedStyle(document.documentElement)
+        const luminance = (color: string) => {
+          const hex = color.trim().replace(/^#/, '')
+          const bytes = (hex.length === 3 ? [...hex].map((digit) => digit.repeat(2)) : hex.match(/../g)!)
+            .map((byte) => Number.parseInt(byte, 16) / 255)
+            .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+          return 0.2126 * bytes[0] + 0.7152 * bytes[1] + 0.0722 * bytes[2]
+        }
+        const levels = ['--action', '--on-action'].map((name) => luminance(style.getPropertyValue(name)))
+        return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05)
+      })
+      expect(contrast).toBeGreaterThanOrEqual(4.5)
+      console.log(`E14 primary contrast ${value}: ${contrast.toFixed(2)}:1`)
+    }
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(second.getByLabel('Giao diện')).toHaveValue('system')
+    await expect(second.locator('html')).toHaveCSS('color-scheme', 'light')
+  } finally {
+    await other.close()
+  }
 })

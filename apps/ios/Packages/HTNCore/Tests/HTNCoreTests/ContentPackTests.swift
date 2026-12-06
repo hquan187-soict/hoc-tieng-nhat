@@ -65,5 +65,11 @@ private func release(version: Int, generation: Int, altered: Bool = false, wrong
 
     let restored = try await reopened.install(release(version: 3, generation: 3))
     #expect(restored.entries.first?.senses.first?.meaning == "Mèo tưởng tượng")
+    let exported = try #require(await reopened.exportActive())
+    let imported = ContentPackStore(file: directory.appendingPathComponent("round-trip.json"))
+    let roundTrip = try await imported.install(exported)
+    #expect(roundTrip.version == restored.version)
+    #expect(roundTrip.entries.map(\.id) == restored.entries.map(\.id))
+    #expect(!String(decoding: exported, as: UTF8.self).contains(pending.eventId))
     #expect(try await reviews.read(owner).pending.map(\.event) == [pending])
 }

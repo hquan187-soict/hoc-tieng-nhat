@@ -19,6 +19,17 @@ public struct StoredReviews: Codable, Sendable {
     var nextSequence = 1
     public internal(set) var quickReview: QuickReview?
     public internal(set) var lastQuickCompletion: Date?
+
+    public var invalidatedExerciseRevisions: Set<String> {
+        let targets = Set(journal.compactMap { entry in
+            entry.change.type == "review.invalidated" && entry.change.reason == "content_error"
+                ? entry.change.targetEventId?.lowercased() : nil
+        })
+        return Set(journal.compactMap { entry in
+            guard let event = entry.change.event, targets.contains(event.eventId.lowercased()) else { return nil }
+            return event.questionRevisionId
+        })
+    }
 }
 
 public actor SQLiteSyncStore {
