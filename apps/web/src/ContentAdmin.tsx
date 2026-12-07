@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isObject } from '@htn/contracts'
-import { validateImport } from '@htn/content'
+import { ENTRY_LIMIT, PACK_BYTES, validateImport } from '@htn/content'
 import type { ContentEntry } from '@htn/content'
 import { accountRequest } from './auth'
 import type { OwnerSession } from './auth'
 
 type Draft = { id: string; approved: boolean; entries: ContentEntry[] }
 type Overview = { active: number | null; drafts: Draft[] }
+const previewFields = [['added', 'Thêm'], ['updated', 'Cập nhật'], ['unchanged', 'Giữ nguyên'], ['removed', 'Gỡ khỏi catalog']] as const
+type ImportPreview = {
+  entries: ContentEntry[]; privateSkipped: number
+  counts: Record<(typeof previewFields)[number][0], number>
+}
 
 function readOverview(value: unknown): Overview {
   if (!isObject(value) || (value.active !== null && typeof value.active !== 'number') || !Array.isArray(value.drafts)) {
@@ -26,6 +31,9 @@ export function ContentAdmin({ owner }: { owner: OwnerSession }) {
   const [busy, setBusy] = useState(false)
   const [revisionId, setRevisionId] = useState('')
   const [status, setStatus] = useState('Đang tải bản nháp…')
+  const [importStatus, setImportStatus] = useState('')
+  const [preview, setPreview] = useState<ImportPreview>()
+  const importInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let live = true
@@ -37,12 +45,81 @@ export function ContentAdmin({ owner }: { owner: OwnerSession }) {
     return () => { live = false }
   }, [owner])
 
+  function clearPreview() {
+    setPreview(undefined)
+    if (importInput.current) importInput.current.value = ''
+  }
+
+  async function previewFile(file: File) {
+    setBusy(true)
+    setPreview(undefined)
+    setImportStatus('Đang kiểm tra tệp…')
+    let checked = false
+    try {
+      if (file.size > PACK_BYTES) {
+        setImportStatus('Tệp vượt quá giới hạn 512 KiB.')
+        return
+      }
+      const text = await file.text()
+      let input: unknown
+      try { input = JSON.parse(text) } catch {
+        setImportStatus('Tệp không phải JSON hợp lệ. Kiểm tra cú pháp rồi chọn lại tệp.')
+        return
+      }
+      if (!Array.isArray(input)) {
+        setImportStatus('Tệp JSON cần chứa một danh sách mục học liệu.')
+        return
+      }
+      if (input.length > ENTRY_LIMIT) {
+        setImportStatus(`Tệp chứa quá ${ENTRY_LIMIT} mục học liệu.`)
+        return
+      }
+      const { entries, issues, privateSkipped } = validateImport(input)
+      if (issues.length) {
+        const issue = issues[0]
+        setImportStatus(`Dữ liệu học liệu không hợp lệ (${issue.code}${issue.row ? `, mục ${issue.row}` : ''}).`)
+        return
+      }
+      const result = await accountRequest('admin/content', owner, { action: 'preview', entries })
+      if (!isObject(result) || !previewFields.every(([key]) => Number.isSafeInteger(result[key]) && Number(result[key]) >= 0)) {
+        throw new Error('INVALID_PREVIEW')
+      }
+      setPreview({ entries, privateSkipped, counts: result as ImportPreview['counts'] })
+      checked = true
+      setImportStatus('Đã kiểm tra tệp. Xem kết quả trước khi tạo bản nháp.')
+    } catch {
+      setImportStatus('Chưa kiểm tra được tệp. Kiểm tra định dạng, số mục hoặc kết nối rồi thử lại.')
+    } finally {
+      if (!checked) clearPreview()
+      setBusy(false)
+    }
+  }
+
+  async function createDraft() {
+    if (!preview || busy) return
+    setBusy(true)
+    setImportStatus('Đang tạo bản nháp…')
+    try {
+      const result = await accountRequest('admin/content', owner, { action: 'import', entries: preview.entries })
+      setOverview(readOverview(await accountRequest('admin/content', owner, { action: 'inspect' })))
+      clearPreview()
+      setImportStatus(isObject(result) && typeof result.draftId === 'string'
+        ? 'Đã tạo bản nháp. Bản nháp đang chờ duyệt.' : 'Catalog đã có đúng nội dung này.')
+    } catch {
+      setImportStatus('Chưa xác nhận được kết quả nhập. Tải lại để kiểm tra bản nháp trước khi thử lại.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submit(action: 'approve' | 'publish', draftId: string) {
     setBusy(true)
     setStatus('')
     try {
       await accountRequest('admin/content', owner, { action, draftId })
       setOverview(readOverview(await accountRequest('admin/content', owner, { action: 'inspect' })))
+      clearPreview()
+      setImportStatus('')
       setStatus(action === 'approve' ? 'Đã duyệt bản nháp.' : 'Đã phát hành bản học liệu.')
     } catch {
       setStatus('Chưa hoàn tất. Tải lại để kiểm tra bản nháp và bản đang phát hành.')
@@ -68,6 +145,28 @@ export function ContentAdmin({ owner }: { owner: OwnerSession }) {
     <section className="panel knowledge-detail" aria-labelledby="review-content">
       <h2 id="review-content">Duyệt học liệu</h2>
       {overview && <p>{overview.active === null ? 'Chưa có bản phát hành.' : 'Bản đang phát hành: ' + overview.active}</p>}
+      {overview && <section className="fields" aria-labelledby="import-content">
+        <h3 id="import-content">Nhập học liệu JSON</h3>
+        <label className="field">Tệp học liệu JSON
+          <input ref={importInput} type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            if (file) void previewFile(file)
+          }} />
+        </label>
+        <div role="status">{importStatus}</div>
+        {preview && <>
+          <p>{preview.entries.length} mục hợp lệ
+            {preview.privateSkipped > 0 && ` · Bỏ qua ${preview.privateSkipped} mục riêng tư`}</p>
+          <ul aria-label="Thay đổi dự kiến">
+            {previewFields.map(([key, label]) => <li key={key}>{label} {preview.counts[key]}</li>)}
+          </ul>
+          {overview.drafts.length > 0 && <p>Tạo bản nháp mới sẽ thay thế bản nháp khác chưa phát hành.</p>}
+          <div className="actions">
+            <button type="button" className="primary" disabled={busy} onClick={() => void createDraft()}>Xác nhận tạo bản nháp</button>
+            <button type="button" disabled={busy} onClick={() => { clearPreview(); setImportStatus('Đã hủy nhập học liệu.') }}>Hủy nhập</button>
+          </div>
+        </>}
+      </section>}
       {overview?.drafts.map((draft) => (
         <section key={draft.id} aria-label="Bản nháp học liệu">
           <h3>{draft.approved ? 'Bản nháp đã duyệt' : 'Bản nháp cần duyệt'}</h3>

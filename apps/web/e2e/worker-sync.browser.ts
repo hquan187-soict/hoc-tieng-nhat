@@ -1098,3 +1098,69 @@ test('E04-04 uses a different recall question for practice now and later without
     archivedSource: revision(original), journalUnchanged: true, pendingUnchanged: true, scheduleUnchanged: true,
   }))
 })
+
+test('admin JSON import previews without writing and requires separate draft confirmation and review', async ({ page }, info) => {
+  const items: ContentEntry[] = JSON.parse(readFileSync(
+    new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const cat = items.find(({ id }) => id === 'p04-fixture-vocab')!
+  const question = cat.questions!.find(({ id }) => id === 'cat-from-vietnamese')!
+  const entries = [{ ...cat, relatedIds: [], senses: cat.senses.filter(({ unitId }) => unitId === question.unitId),
+    source: { ...cat.source, attribution: 'Dữ liệu TEST P09 trên staging · hoàn toàn giả' },
+    questions: [{ ...question, prompt: '[TEST P09] ' + question.prompt }] }]
+  const input = (text: string) => ({ name: 'p09-fixture.json', mimeType: 'application/json', buffer: Buffer.from(text) })
+  const contentState = () => sql(`SELECT jsonb_build_object(
+    'pointer', (SELECT to_jsonb(s) FROM htn_private.content_state s),
+    'releases', (SELECT count(*) FROM public.content_release),
+    'drafts', (SELECT count(*) FROM htn_private.content_draft));`)
+  const releaseState = () => sql(`SELECT jsonb_build_object(
+    'pointer', (SELECT to_jsonb(s) FROM htn_private.content_state s),
+    'releases', (SELECT count(*) FROM public.content_release));`)
+  const baseline = contentState()
+  const publication = releaseState()
+  const actions: string[] = []
+  page.on('request', (request) => {
+    if (request.url() === origin + '/api/v1/admin/content' && request.method() === 'POST') {
+      actions.push(request.postDataJSON().action)
+    }
+  })
+  await page.goto('/')
+  await signIn(page, undefined, 'p09-content-admin@fixture.example.invalid')
+  await page.getByRole('link', { name: 'Quản trị' }).click()
+  await page.getByRole('button', { name: 'Kiểm tra quyền truy cập' }).click()
+  const upload = page.getByLabel('Tệp học liệu JSON')
+  const confirm = page.getByRole('button', { name: 'Xác nhận tạo bản nháp' })
+
+  await upload.setInputFiles(input('{'))
+  await expect(page.getByRole('status').filter({ hasText: 'Tệp không phải JSON hợp lệ.' })).toBeVisible()
+  await upload.setInputFiles(input(JSON.stringify([{ ...entries[0], source: { ...entries[0].source, license: '' } }])))
+  await expect(page.getByRole('status').filter({ hasText: 'Dữ liệu học liệu không hợp lệ' })).toBeVisible()
+  await expect(confirm).toHaveCount(0)
+  expect(actions).toEqual(['inspect'])
+  expect(contentState()).toBe(baseline)
+
+  await upload.setInputFiles(input(JSON.stringify(entries)))
+  await expect(page.getByRole('list', { name: 'Thay đổi dự kiến' })).toBeVisible()
+  await expect(page.getByText('1 mục hợp lệ', { exact: true })).toBeVisible()
+  expect(contentState()).toBe(baseline)
+  await page.screenshot({ path: info.outputPath('p09-admin-import-preview.png'), fullPage: true })
+  await page.getByRole('button', { name: 'Hủy nhập' }).click()
+  await expect(confirm).toHaveCount(0)
+  expect(actions).toEqual(['inspect', 'preview'])
+  expect(contentState()).toBe(baseline)
+
+  await upload.setInputFiles(input(JSON.stringify(entries)))
+  await confirm.click()
+  const draft = page.getByRole('region', { name: 'Bản nháp học liệu' }).filter({ hasText: entries[0].source.attribution })
+  await expect(draft.getByRole('heading', { name: 'Bản nháp cần duyệt' })).toBeVisible()
+  await expect(draft.getByText(entries[0].questions[0].prompt)).toBeVisible()
+  expect(actions).toEqual(['inspect', 'preview', 'preview', 'import', 'inspect'])
+  expect(JSON.parse(sql(`SELECT jsonb_agg(jsonb_build_object('entries', entries, 'approved', approved_by IS NOT NULL))
+    FROM htn_private.content_draft WHERE published_version IS NULL;`))).toEqual([{ entries, approved: false }])
+  expect(releaseState()).toBe(publication)
+  await page.screenshot({ path: info.outputPath('p09-admin-import-draft.png'), fullPage: true })
+
+  await draft.getByRole('button', { name: 'Duyệt bản nháp' }).click()
+  await expect(draft.getByRole('button', { name: 'Phát hành bản đã duyệt' })).toBeVisible()
+  expect(actions).toEqual(['inspect', 'preview', 'preview', 'import', 'inspect', 'approve', 'inspect'])
+  expect(releaseState()).toBe(publication)
+})

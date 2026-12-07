@@ -68,6 +68,7 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
             body = json.loads(self.rfile.read(size))
             if web and self.path == "/auth/v1/token?grant_type=password":
                 owner = {"p09@fixture.example.invalid": OWNER, "p09-other@fixture.example.invalid": OTHER,
+                         "p09-content-admin@fixture.example.invalid": OUTSIDER,
                          "p09-retention@fixture.example.invalid": RETENTION_OWNER}.get(body.get("email"))
                 if not owner or body.get("password") != "fixture-only":
                     self.send_error(401)
@@ -110,8 +111,10 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
             if not session_active and rpc != "htn_sync_read":
                 self.send_error(401)
                 return
-            if web and rpc == "htn_account_access":
-                result = sql(container, claims("to_jsonb(public.htn_account_access())", owner, session))
+            if web and rpc in ("htn_account_access", "htn_admin_check"):
+                # The local upstream models a verified AAL2 session for the content admin fixture.
+                aal = "aal2" if owner == OUTSIDER else "aal1"
+                result = sql(container, claims(f"to_jsonb(public.{rpc}())", owner, session, aal=aal))
                 self.reply(result.encode())
                 return
             if web and rpc in ("htn_content_admin", "htn_memory_invalidate_question"):
@@ -120,9 +123,14 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                     return
                 if rpc == "htn_content_admin":
                     call = f"public.htn_content_admin({sql_json(body['p_request'])})"
+                    # Load the hosted write guard before assuming the ordinary fixture database roles.
+                    result = sql(container, "LOAD 'safeupdate'; SET safeupdate.enabled = on; "
+                                 "SET SESSION AUTHORIZATION postgres; " + claims(call, owner, session, aal="aal2"),
+                                 role="supabase_admin")
                 else:
                     call = f"public.htn_memory_invalidate_question({sql_json(body)}->>'p_revision')"
-                self.reply(sql(container, claims(call, owner, session, aal="aal2")).encode())
+                    result = sql(container, claims(call, owner, session, aal="aal2"))
+                self.reply(result.encode())
                 return
             if rpc not in ("htn_sync_read", "htn_sync_push") and not (
                 web and rpc in ("htn_memory_undo", "htn_memory_configure")

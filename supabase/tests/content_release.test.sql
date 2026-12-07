@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(22);
+SELECT plan(26);
 
 INSERT INTO auth.users (id) VALUES ('41000000-0000-4000-8000-000000000001');
 INSERT INTO auth.sessions (id, user_id) VALUES ('42000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000001');
@@ -43,6 +43,7 @@ SELECT set_config('htn.test.draft', public.htn_content_admin(
 SELECT is(public.htn_content_pack(), NULL::jsonb, 'Draft is invisible to the public reader');
 SELECT is(public.htn_content_admin(jsonb_build_object('action','publish','draftId',current_setting('htn.test.draft')))->>'code',
     'REVIEW_REQUIRED', 'An unapproved draft cannot be published');
+SELECT is(public.htn_content_pack(), NULL::jsonb, 'Rejected publication leaves the active pointer unchanged');
 SELECT is(public.htn_content_admin(jsonb_build_object('action','approve','draftId',current_setting('htn.test.draft')))->'approved',
     'true'::jsonb, 'AAL2 can approve the immutable draft');
 SELECT is(public.htn_content_admin(jsonb_build_object('action','publish','draftId',current_setting('htn.test.draft')))->'version',
@@ -85,6 +86,16 @@ SELECT set_config('htn.test.draft3', public.htn_content_admin(
 SELECT public.htn_content_admin(jsonb_build_object('action','approve','draftId',current_setting('htn.test.draft3')));
 SELECT is(public.htn_content_admin(jsonb_build_object('action','publish','draftId',current_setting('htn.test.draft3')))->>'code',
     'CONTENT_CONFLICT', 'Changing stable meaning identity fails before activation');
+
+RESET ROLE;
+SELECT is((SELECT jsonb_agg(to_jsonb(s)) FROM htn_private.content_state s),
+    '[{"singleton":true,"generation":3,"active":3,"previous":null,"previous_digest":null}]'::jsonb,
+    'Publish and rollback only advance the singleton pointer');
+SELECT is((SELECT count(*) FROM public.content_release), 4::bigint,
+    'Two publications add two releases even after retry and rollback');
+SELECT is((SELECT jsonb_agg(jsonb_build_array(generation, published_version, approved_by IS NOT NULL) ORDER BY generation)
+    FROM htn_private.content_draft), '[[0,3,true],[1,4,true],[3,null,true]]'::jsonb,
+    'Successful and rejected draft history survives publication and rollback');
 
 SELECT * FROM finish();
 ROLLBACK;
