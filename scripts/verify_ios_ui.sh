@@ -15,6 +15,7 @@ sys.exit("iPhone 17 Pro Simulator is required for iOS verification")
 mkdir -p build
 result_root=$(mktemp -d "$PWD/build/p08-ui-XXXXXX")
 selection=(-skip-testing:HTNUITests/OfflineUITests/testInvalidatedExamScoreAfterSync
+           -skip-testing:HTNUITests/OfflineUITests/testRevokedSessionKeepsPendingReviewsAfterRelaunch
            -skip-testing:HTNUITests/OfflineUITests/testJapaneseKeyboardComposition)
 if [[ -n "${HTN_IOS_TEST_ONLY:-}" ]]; then
     selection=(-only-testing:"$HTN_IOS_TEST_ONLY")

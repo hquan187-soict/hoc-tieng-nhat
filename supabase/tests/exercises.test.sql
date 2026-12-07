@@ -28,7 +28,7 @@ CREATE FUNCTION pg_temp.event(i integer, version integer, revision text, mode te
 $$;
 
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"71000000-0000-4000-8000-000000000001","session_id":"72000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"71000000-0000-4000-8000-000000000001","session_id":"72000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_content_admin(jsonb_build_object('action','import','entries',pg_temp.bank('休みます')))->>'code',
     'INVALID_ENTRIES', 'A conjugation template with the wrong answer cannot be imported');
 SELECT is(public.htn_content_admin(jsonb_build_object('action','import','entries',

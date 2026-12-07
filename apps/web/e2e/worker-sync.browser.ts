@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test'
 import type { ReviewEvent } from '@htn/contracts'
 import type { ContentEntry } from '@htn/content'
 import type { MemoryProjection } from '@htn/fsrs'
+import { fixtureIssuer } from './local-fixture'
 
 const origin = 'http://127.0.0.1:8787'
 const container = process.env.HTN_P09_WEB_DB ?? ''
@@ -37,7 +38,7 @@ function serverState(id = owner) {
 
 function appendConfigurations(count: number) {
   sql(`SET ROLE authenticated; SET request.jwt.claim.sub = '${owner}';
-    SET request.jwt.claims = '{"sub":"${owner}","session_id":"90000000-0000-4000-8000-000000000004"}';
+    SET request.jwt.claims = '{"iss":"${fixtureIssuer}","aud":"authenticated","sub":"${owner}","session_id":"90000000-0000-4000-8000-000000000004"}';
     SELECT public.htn_memory_configure(gen_random_uuid(), 0.92) FROM generate_series(1, ${count});`)
 }
 
@@ -154,6 +155,15 @@ test('web review, lost ACK retry, paginated Pull and expired cursor recovery thr
   await expect(page.getByText('Yêu cầu chưa hoàn tất.', { exact: false })).toBeVisible()
   expect(await browserState(page)).toEqual(beforeSnapshot)
   await page.unroute(snapshotUrl)
+  await page.route(snapshotUrl, (route) => route.fulfill({ json: { schemaVersion: 1, changes: [], cursor: null } }))
+  const emptySnapshot = page.waitForResponse((response) => response.url() === snapshotUrl && response.status() === 200)
+  await sync.click()
+  expect(await (await emptySnapshot).json()).toEqual({ schemaVersion: 1, changes: [], cursor: null })
+  await expect(page.getByText('Yêu cầu chưa hoàn tất.', { exact: false })).toBeVisible()
+  await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
+  expect(await browserState(page)).toEqual(beforeSnapshot)
+  await page.screenshot({ path: info.outputPath('p09-web-empty-snapshot.png') })
+  await page.unroute(snapshotUrl)
   const snapshot = page.waitForResponse((response) => response.url() === snapshotUrl && response.status() === 200)
   await sync.click()
   const recovered = await (await snapshot).json()
@@ -234,7 +244,7 @@ test('E12-04 two browser clients Push together and Pull the committed journal', 
   }
 })
 
-test('E12-05 one browser switches accounts with a pending review after session expiry', async ({ page }) => {
+test('E12-05 one browser switches accounts with a pending review after session expiry', async ({ page }, info) => {
   const before = serverState()
   const otherBefore = serverState(other)
   await page.goto('/')
@@ -250,17 +260,34 @@ test('E12-05 one browser switches accounts with a pending review after session e
   await memorySync(page).click()
   const expiredReply = await expired
   expect(expiredReply.status()).toBe(401)
-  await expect(page.getByText('Chưa đồng bộ xong. Dữ liệu trên máy vẫn được giữ.')).toBeVisible()
+  const reauthenticate = page.getByRole('status').filter({ hasText: 'đăng xuất rồi đăng nhập lại' })
+  await expect(reauthenticate).toContainText('Lượt ôn vẫn được giữ trên máy.')
+  await expect(reauthenticate.getByRole('link', { name: 'Vào Cá nhân' })).toHaveAttribute('href', '/ca-nhan')
+  await page.getByText('Xem bốn mức và lịch sử', { exact: true }).first().click()
+  await expect(page.getByText('Chờ đồng bộ', { exact: false })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('p09-web-revoked.png') })
   expect(await browserState(page)).toEqual(queued)
   expect(serverState()).toEqual(before)
 
-  await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
+  await reauthenticate.getByRole('link', { name: 'Vào Cá nhân' }).click()
   const logout = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/logout' && response.request().method() === 'POST')
   await page.getByRole('button', { name: 'Đăng xuất' }).click()
   expect((await logout).status()).toBe(204)
   await signIn(page, other)
   expect(await browserState(page, other)).toMatchObject({ pending: [], journal: [], cursor: null })
   await openMemory(page)
+  const pullPattern = origin + '/api/v1/sync/pull?*'
+  const emptyPage = { schemaVersion: 1, fromCursor: null, nextCursor: null, changes: [], hasMore: false }
+  await page.route(pullPattern, (route) => route.fulfill({ json: emptyPage }))
+  const emptyPull = page.waitForResponse((response) => response.url().startsWith(origin + '/api/v1/sync/pull?'))
+  await memorySync(page).click()
+  expect(await (await emptyPull).json()).toEqual(emptyPage)
+  await expect(memorySync(page)).toBeEnabled()
+  await expect(page.getByText('Chưa có lịch sử ôn.')).toBeVisible()
+  await expect(reauthenticate).toHaveCount(0)
+  expect((await browserState(page)).pending).toEqual([pending])
+  await page.screenshot({ path: info.outputPath('p09-web-empty-pull.png') })
+  await page.unroute(pullPattern)
   const otherPull = page.waitForResponse((response) => response.url().startsWith(origin + '/api/v1/sync/pull?') &&
     response.request().method() === 'GET')
   await memorySync(page).click()
@@ -272,13 +299,16 @@ test('E12-05 one browser switches accounts with a pending review after session e
   expect(serverState(other)).toEqual(otherBefore)
   expect(serverState()).toEqual(before)
 
-  await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
-  await page.getByRole('button', { name: 'Đăng xuất' }).click()
+  await page.reload()
+  expect((await browserState(page)).pending).toEqual([pending])
   await signIn(page)
+  await openMemory(page)
+  await page.getByText('Xem bốn mức và lịch sử', { exact: true }).first().click()
+  await expect(page.getByText('Chờ đồng bộ', { exact: false })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('p09-web-pending-after-reload.png') })
   const renewed = sql(`SELECT id FROM auth.sessions WHERE user_id = '${owner}';`)
   expect(renewed).toMatch(/^[a-f0-9-]{36}$/)
   expect(renewed).not.toBe(closedSession)
-  await openMemory(page)
   const retry = page.waitForResponse((response) => response.url() === pushUrl && response.request().method() === 'POST')
   await memorySync(page).click()
   const reply = await retry
@@ -292,6 +322,19 @@ test('E12-05 one browser switches accounts with a pending review after session e
   expect(canonical.events).toContainEqual(pending.event)
   await expect.poll(() => browserState(page)).toMatchObject({ pending: [], cursor: canonical.cursor, journal: canonical.journal })
   console.log('PASS E12-05 expired session returns 401, account B pulls only B, renewed A commits original event once')
+
+  const synced = await browserState(page)
+  expect(synced.pending).toEqual([])
+  expect(sql(`DELETE FROM auth.sessions WHERE user_id = '${owner}' RETURNING id;`)).toBe(renewed)
+  const rejectedRead = page.waitForResponse((response) => response.url().startsWith(origin + '/api/v1/sync/pull?'))
+  await memorySync(page).click()
+  const rejected = await rejectedRead
+  expect(rejected.request().method()).toBe('GET')
+  expect(rejected.status()).toBe(403)
+  await expect(reauthenticate.getByRole('link', { name: 'Vào Cá nhân' })).toHaveAttribute('href', '/ca-nhan')
+  expect(await browserState(page)).toEqual(synced)
+  expect(serverState()).toEqual(canonical)
+  await page.screenshot({ path: info.outputPath('p09-web-revoked-read.png') })
 })
 
 async function adminRequest(page: Page, path: string, body: object, status = 200) {

@@ -4,6 +4,9 @@
   "compatibility_date": "2026-11-25",
   "workers_dev": false,
   "preview_urls": false,
+  "ratelimits": [
+    { "name": "LOGIN_RATE_LIMIT", "namespace_id": "190901", "simple": { "limit": 10, "period": 60 } }
+  ],
   "vars": {
     "APP_ENV": "local",
     "SUPABASE_URL": "http://127.0.0.1:54321",
@@ -14,6 +17,9 @@
       "name": "hoc-tieng-nhat-sp-01",
       "workers_dev": true,
       "preview_urls": false,
+      "ratelimits": [
+        { "name": "LOGIN_RATE_LIMIT", "namespace_id": "190902", "simple": { "limit": 10, "period": 60 } }
+      ],
       "vars": {
         "APP_ENV": "staging",
         "SUPABASE_URL": "https://exampleprojectrefabc.supabase.co",

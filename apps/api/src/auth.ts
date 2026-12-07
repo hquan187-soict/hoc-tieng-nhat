@@ -3,14 +3,21 @@ import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { isObject, isUuid } from '@htn/contracts'
 
-type Env = { Bindings: { SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string } }
+export type LoginRateLimiter = { limit(options: { key: string }): Promise<{ success: boolean }> }
+type Env = { Bindings: {
+  APP_ENV: 'local' | 'staging'
+  LOGIN_RATE_LIMIT?: LoginRateLimiter
+  SUPABASE_URL: string
+  SUPABASE_PUBLISHABLE_KEY: string
+} }
 type AuthContext = Context<Env>
+type UpstreamContext = { env: Pick<Env['Bindings'], 'SUPABASE_URL' | 'SUPABASE_PUBLISHABLE_KEY'> }
 
 const auth = new Hono<Env>()
 const admin = new Hono<Env>()
 const accessLevels = ['owner', 'needs_mfa', 'admin']
 
-async function upstream(c: AuthContext, path: string, body?: object, bearer?: string) {
+async function upstream(c: UpstreamContext, path: string, body?: object, bearer?: string) {
   if (!c.env.SUPABASE_URL || !c.env.SUPABASE_PUBLISHABLE_KEY) {
     return { status: 503, data: null }
   }
@@ -40,7 +47,26 @@ function failure(c: AuthContext, status: number) {
   return c.json({ code: 'AUTH_UNAVAILABLE' }, 503)
 }
 
-function bearerOf(c: AuthContext) {
+function loginRateKey(c: AuthContext) {
+  if (c.env.APP_ENV === 'local') return 'local'
+  const request = c.req.raw
+  if (c.env.APP_ENV !== 'staging' || !('cf' in request) || !request.cf || request.headers.has('CF-Worker')) return
+  const ip = request.headers.get('CF-Connecting-IP')
+  if (!ip) return
+  try {
+    if (/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(ip)) {
+      const normalized = new URL('http://' + ip).hostname
+      if (normalized === ip) return normalized
+    }
+    if (ip.includes(':') && /^[0-9a-f:.]+$/i.test(ip)) {
+      return new URL('http://[' + ip + ']').hostname
+    }
+  } catch {
+    return
+  }
+}
+
+function bearerOf(c: Context) {
   const bearer = c.req.header('Authorization')
   return bearer && /^Bearer [^\s]+$/i.test(bearer) ? bearer : undefined
 }
@@ -64,6 +90,19 @@ async function session(c: AuthContext, result: Awaited<ReturnType<typeof upstrea
 
 auth.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
+  await next()
+})
+auth.use('/login', async (c, next) => {
+  if (c.req.method !== 'POST') return next()
+  // Read ingress metadata before body-limit middleware can reconstruct the Request.
+  const key = loginRateKey(c)
+  if (!key || !c.env.LOGIN_RATE_LIMIT) return failure(c, 503)
+  try {
+    const { success } = await c.env.LOGIN_RATE_LIMIT.limit({ key })
+    if (!success) return failure(c, 429)
+  } catch {
+    return failure(c, 503)
+  }
   await next()
 })
 auth.use('*', bodyLimit({ maxSize: 4096, onError: (c) => c.json({ code: 'INVALID_REQUEST' }, 413) }))

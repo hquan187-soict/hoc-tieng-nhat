@@ -73,6 +73,7 @@ paths:
               schema: {$ref: '#/components/schemas/PullPage'}
         '400': {description: Invalid cursor, including a cursor outside the caller's account}
         '401': {description: Authentication required}
+        '403': {description: The authenticated session is no longer active or its account is not allowed to sync}
         '410':
           description: The caller's cursor expired and a snapshot is required
           content:
@@ -103,6 +104,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ReviewJournalSnapshot'}
         '401': {description: Authentication required}
+        '403': {description: The authenticated session is no longer active or its account is not allowed to sync}
         '429': {description: Rate or quota limit; retain local data}
         '503':
           description: A complete consistent snapshot could not be supplied within the service limits
@@ -120,6 +122,7 @@ paths:
       responses:
         '200': {description: Journal cursor, current configuration, and replayed units}
         '401': {description: Authentication required}
+        '403': {description: The authenticated session is no longer active or its account is not allowed to sync}
         '503': {description: A complete journal could not be obtained}
   /api/v1/sync/memory/config:
     post:

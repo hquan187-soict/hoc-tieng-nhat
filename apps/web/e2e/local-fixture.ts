@@ -4,7 +4,8 @@ import type { Page } from '@playwright/test'
 
 const ownerId = '81000000-0000-4000-8000-000000000001'
 const sessionId = '82000000-0000-4000-8000-000000000001'
-const claims = { sub: ownerId, session_id: sessionId, role: 'authenticated', aal: 'aal2' }
+export const fixtureIssuer = 'http://127.0.0.1:54321/auth/v1'
+const claims = { iss: fixtureIssuer, aud: 'authenticated', sub: ownerId, session_id: sessionId, role: 'authenticated', aal: 'aal2' }
 const sessionFixture = `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`
 const sqlJSON = (data: unknown) => `convert_from(decode('${Buffer.from(JSON.stringify(data)).toString('base64')}','base64'),'UTF8')::jsonb`
 

@@ -22,7 +22,7 @@ SELECT ok(NOT has_function_privilege('anon', 'public.htn_memory_undo(uuid)', 'EX
 SELECT ok(NOT has_table_privilege('authenticated', 'public.review_invalidation', 'INSERT'), 'Invalidations only append through authorized RPCs');
 
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"61000000-0000-4000-8000-000000000001","session_id":"62000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000001","session_id":"62000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
 
 SELECT is(public.htn_memory_configure('64000000-0000-4000-8000-000000000001', .85)->'retention', '0.85'::jsonb,
     'Owner can configure next reviews');
@@ -49,7 +49,7 @@ SELECT is(public.htn_memory_undo('63000000-0000-4000-8000-000000000002')->>'even
 SELECT is((SELECT count(*) FROM public.review_event), 3::bigint, 'Undo preserves every original event');
 SELECT is((SELECT count(*) FROM public.review_invalidation), 1::bigint, 'Undo appends exactly one invalidation');
 
-SET LOCAL request.jwt.claims = '{"sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}';
 SELECT is((SELECT count(*) FROM public.scheduler_config), 0::bigint, 'Other learner cannot read owner config');
 SELECT is((SELECT count(*) FROM public.review_invalidation), 0::bigint, 'Other learner cannot read owner invalidation');
 SELECT is(public.htn_memory_undo('63000000-0000-4000-8000-000000000001')->>'code', 'NOT_LATEST_REVIEW',
@@ -63,12 +63,12 @@ SELECT is(public.htn_sync_push('65000000-0000-4000-8000-000000000002', gen_rando
     pg_temp.memory_event(4, 1, '2026-01-04T00:00:00Z', '00000000-0000-4000-8000-000000000006', '{"questionRevisionId":"bad-q-v1"}')
 ))->'accepted', '["63000000-0000-4000-8000-000000000004"]'::jsonb, 'Second learner can use its default scheduler');
 
-SET LOCAL request.jwt.claims = '{"sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_memory_invalidate_question('bad-q-v1')->'invalidated', '2'::jsonb,
     'AAL2 content invalidation marks the exact question revision in both owner journals');
 SELECT is(public.htn_memory_invalidate_question('bad-q-v1')->'invalidated', '0'::jsonb, 'Content invalidation retries are idempotent');
 
-SET LOCAL request.jwt.claims = '{"sub":"61000000-0000-4000-8000-000000000001","session_id":"62000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000001","session_id":"62000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
 SELECT is(public.htn_sync_push('65000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(
     pg_temp.memory_event(5, 4, '2999-01-01T00:00:00Z', '64000000-0000-4000-8000-000000000001', '{"questionRevisionId":"bad-q-v1"}')
 ))->'accepted', '["63000000-0000-4000-8000-000000000005"]'::jsonb, 'Late review of invalid question is still recorded');

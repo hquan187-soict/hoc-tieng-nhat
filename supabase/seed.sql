@@ -24,3 +24,13 @@ INSERT INTO memory_unit VALUES ('fixture-unit-v2', 'fixture-sense', 'production'
 INSERT INTO release_sense_version VALUES (2, 'fixture-sense', 'fixture-revision-v2', 'active');
 INSERT INTO release_memory_unit VALUES (2, 'fixture-unit', 'fixture-sense'), (2, 'fixture-unit-v2', 'fixture-sense');
 INSERT INTO revision_provenance VALUES ('fixture-revision-v2', 'wording', 'fixture-source');
+
+-- The legacy upgrade fixture also loads this seed before the Auth config exists.
+DO $$
+BEGIN
+    IF to_regclass('htn_private.auth_config') IS NOT NULL THEN
+        INSERT INTO htn_private.auth_config (issuer) VALUES ('http://127.0.0.1:54321/auth/v1')
+        ON CONFLICT (singleton) DO NOTHING;
+    END IF;
+END;
+$$;

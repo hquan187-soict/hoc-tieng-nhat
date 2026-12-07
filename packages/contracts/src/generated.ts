@@ -132,6 +132,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The authenticated session is no longer active or its account is not allowed to sync */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description The caller's cursor expired and a snapshot is required */
                 410: {
                     headers: {
@@ -194,6 +201,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The authenticated session is no longer active or its account is not allowed to sync */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Rate or quota limit; retain local data */
                 429: {
                     headers: {
@@ -249,6 +263,13 @@ export interface paths {
                 };
                 /** @description Authentication required */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The authenticated session is no longer active or its account is not allowed to sync */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };

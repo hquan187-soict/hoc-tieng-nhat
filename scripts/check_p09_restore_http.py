@@ -19,7 +19,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from drill_p09_backup import (
-    DEVICE, MIGRATIONS, NEW_SESSION, OTHER, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT,
+    DEVICE, FIXTURE_ISSUER, MIGRATIONS, NEW_SESSION, OTHER, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT,
     capture, claims, database, drill, encode, event, push, sql, user_rows,
 )
 
@@ -41,8 +41,10 @@ def sql_json(value):
 
 
 @contextmanager
-def upstream(container, web=False, invalidated_revision=None):
+def upstream(container, web=False, invalidated_revision=None, revoked_events=None):
     sessions = {FIXTURE_BEARER: (OWNER, NEW_SESSION)}
+    empty_snapshot_sent = False
+    revoked_read_session = False
     if web:
         sessions[fixture_bearer(OTHER, OTHER_SESSION)] = (OTHER, OTHER_SESSION)
         sessions[fixture_bearer(OUTSIDER, OUTSIDER_SESSION)] = (OUTSIDER, OUTSIDER_SESSION)
@@ -56,6 +58,7 @@ def upstream(container, web=False, invalidated_revision=None):
             self.wfile.write(result)
 
         def do_POST(self):
+            nonlocal empty_snapshot_sent, revoked_read_session
             if self.headers.get("apikey") != FIXTURE_PUBLISHABLE:
                 self.send_error(401)
                 return
@@ -94,7 +97,17 @@ def upstream(container, web=False, invalidated_revision=None):
                 self.send_response(204)
                 self.end_headers()
                 return
-            if web and sql(container, f"SELECT EXISTS(SELECT 1 FROM auth.sessions WHERE id = '{session}' AND user_id = '{owner}');") != "t":
+            if revoked_events == [] and rpc == "htn_sync_push" and owner == OWNER:
+                revoked_events.extend(body["p_events"])
+                sql(container, f"DELETE FROM auth.sessions WHERE id = '{session}' AND user_id = '{owner}';")
+                print(f"iOS fixture revoked current session before Push of {len(revoked_events)} queued reviews", flush=True)
+                self.send_error(403)
+                return
+            if revoked_events and empty_snapshot_sent and not revoked_read_session and rpc == "htn_sync_read" and owner == OWNER:
+                sql(container, f"DELETE FROM auth.sessions WHERE id = '{session}' AND user_id = '{owner}';")
+                revoked_read_session = True
+            session_active = not web or sql(container, f"SELECT EXISTS(SELECT 1 FROM auth.sessions WHERE id = '{session}' AND user_id = '{owner}');") == "t"
+            if not session_active and rpc != "htn_sync_read":
                 self.send_error(401)
                 return
             if web and rpc == "htn_account_access":
@@ -114,12 +127,34 @@ def upstream(container, web=False, invalidated_revision=None):
             if rpc not in ("htn_sync_read", "htn_sync_push"):
                 self.send_error(404)
                 return
+            if revoked_events and rpc == "htn_sync_read" and owner == OWNER and not empty_snapshot_sent:
+                if body.get("p_snapshot"):
+                    empty_snapshot_sent = True
+                    self.reply(encode({"schemaVersion": 1, "changes": [], "cursor": None}))
+                    print("iOS fixture returned HTTP 200 with an empty snapshot", flush=True)
+                    return
+                if body.get("p_cursor"):
+                    self.reply(encode({"code": "CURSOR_EXPIRED"}))
+                    return
             value = sql_json(body)
             if rpc == "htn_sync_read":
                 call = "public.htn_sync_read((p->>'p_cursor')::uuid, (p->>'p_snapshot')::boolean, coalesce((p->>'p_retained')::boolean,false))"
             else:
                 call = "public.htn_sync_push((p->>'p_device_id')::uuid, (p->>'p_batch_id')::uuid, p->'p_events')"
-            result = sql(container, claims(f"{call} FROM (SELECT {value} AS p) AS args", owner, session)).encode()
+            statement = claims(f"{call} FROM (SELECT {value} AS p) AS args", owner, session)
+            if not session_active:
+                response = subprocess.run(
+                    ["docker", "exec", "-i", container, "psql", "-qXAt", "-v", "ON_ERROR_STOP=1",
+                     "-v", "VERBOSITY=verbose", "-U", "postgres"],
+                    input=statement, capture_output=True, text=True, timeout=8,
+                )
+                assert response.returncode == 3 and "42501: Account inaccessible" in response.stderr, response.stderr
+                print("PASS revoked session read rejected by SQLSTATE 42501; fixture forwards HTTP 403", flush=True)
+                self.send_error(403)
+                return
+            result = sql(container, statement).encode()
+            if revoked_events == [] and rpc == "htn_sync_read" and not json.loads(result)["changes"]:
+                print("iOS fresh account received an empty Pull", flush=True)
             if invalidated_revision and rpc == "htn_sync_push" and any(
                 item.get("questionRevisionId") == invalidated_revision for item in body["p_events"]
             ):
@@ -146,6 +181,8 @@ def worker(work, upstream_url, generation, port=0):
     config.write_bytes(encode({
         "name": "htn-p09-restore-fixture", "main": str(ROOT / "apps/api/src/index.ts"),
         "compatibility_date": "2026-11-25", "workers_dev": False, "preview_urls": False,
+        "ratelimits": [{"name": "LOGIN_RATE_LIMIT", "namespace_id": "190903",
+                        "simple": {"limit": 60, "period": 60}}],
         "vars": {"APP_ENV": "local", "PILOT_DAU_LIMIT": 15, "SUPABASE_URL": upstream_url,
                  "SUPABASE_PUBLISHABLE_KEY": FIXTURE_PUBLISHABLE},
     }))
@@ -258,6 +295,7 @@ def check_legacy(work):
         for path in MIGRATIONS:
             if path >= recovery:
                 sql(container, f"BEGIN;\n{path.read_text()}\nCOMMIT;")
+        sql(container, f"INSERT INTO htn_private.auth_config (issuer) VALUES ('{FIXTURE_ISSUER}');")
         assert capture(container) == before
 
         with upstream(container) as upstream_url, worker(work, upstream_url, "legacy") as url:
@@ -285,7 +323,7 @@ def check_legacy(work):
             print("PASS E12-01 old outbox payload keeps event ID, contentVersion, owner and device across Push/retry")
 
 
-def check_web(work, ios=False):
+def check_web(work, ios=False, revoked=False):
     with database("web") as container:
         sql(container, "GRANT DELETE ON auth.sessions TO postgres;", role="supabase_admin")
         sql(container, user_rows(OWNER, NEW_SESSION) + user_rows(OTHER, OTHER_SESSION))
@@ -304,12 +342,21 @@ def check_web(work, ios=False):
                                                "hints": ["Goi y mot", "Goi y hai"]}]})
         version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
         sql(container, f"UPDATE htn_private.content_state SET active = {version}, generation = 1;")
-        revision = f"p06-{version}-p09-ios-bad" if ios else None
-        with upstream(container, web=True, invalidated_revision=revision) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787):
+        revision = f"p06-{version}-p09-ios-bad" if ios and not revoked else None
+        denied = [] if revoked else None
+        with upstream(container, web=True, invalidated_revision=revision, revoked_events=denied) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787):
             if ios:
-                env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/testInvalidatedExamScoreAfterSync"}
+                test_name = "testRevokedSessionKeepsPendingReviewsAfterRelaunch" if revoked else "testInvalidatedExamScoreAfterSync"
+                env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/" + test_name}
                 subprocess.run(["bash", "scripts/verify_ios_ui.sh"], cwd=ROOT, env=env, check=True, timeout=240)
                 state = capture(container)
+                if revoked:
+                    assert len(denied) == len(state["review_event"]) == 2
+                    assert {row["id"]: row["body"] for row in state["review_event"]} == {
+                        event["eventId"]: event for event in denied
+                    }
+                    print("PASS iOS reauthenticated and committed the exact two denied reviews once")
+                    return
                 events = {row["body"]["memoryUnitId"]: row["body"] for row in state["review_event"]}
                 assert len(state["review_event"]) == 2
                 assert events["p09-ios-bad"]["outcome"] == "incorrect"
@@ -330,12 +377,13 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--web", action="store_true", help="run the browser workflow")
     mode.add_argument("--ios", action="store_true", help="run the iPhone Simulator exam workflow")
+    mode.add_argument("--ios-revoked", action="store_true", help="run the iPhone Simulator session revocation workflow")
     mode.add_argument("--legacy", action="store_true", help="run the pre-migration sync workflow")
     args = parser.parse_args()
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="p09-restore-http-", dir=ROOT / "build") as path:
-        if args.web or args.ios:
-            check_web(Path(path), ios=args.ios)
+        if args.web or args.ios or args.ios_revoked:
+            check_web(Path(path), ios=args.ios or args.ios_revoked, revoked=args.ios_revoked)
         elif args.legacy:
             check_legacy(Path(path))
         else:

@@ -178,6 +178,81 @@ final class OfflineUITests: XCTestCase {
         add(history)
     }
 
+    func testRevokedSessionKeepsPendingReviewsAfterRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString, "--htn-uitest-loopback"]
+        let account = app.tabBars.buttons["Cá nhân"]
+        let reauthenticate = app.staticTexts["Đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến."]
+        let pending = app.staticTexts["2 lượt chờ đồng bộ"]
+        func login() {
+            let email = app.textFields["Email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 8))
+            email.tap()
+            email.typeText("p09@fixture.example.invalid")
+            let password = app.secureTextFields["Mật khẩu"]
+            password.tap()
+            password.typeText("fixture-only")
+            app.buttons["Đăng nhập"].tap()
+            XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+        }
+        func capture(_ name: String) {
+            let evidence = XCTAttachment(screenshot: app.screenshot())
+            evidence.name = name
+            evidence.lifetime = .keepAlways
+            add(evidence)
+        }
+
+        app.launch()
+        account.tap()
+        login()
+        XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].exists)
+        XCTAssertFalse(reauthenticate.exists)
+        capture("P09 iOS empty Pull for a fresh account")
+        app.tabBars.buttons["Học"].tap()
+        app.buttons["Tải bản học liệu mới nhất"].tap()
+        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 10))
+        let exam = app.buttons["Làm đề luyện"]
+        if !exam.isHittable { app.swipeUp() }
+        XCTAssertTrue(exam.waitForExistence(timeout: 5))
+        exam.tap()
+        for (prompt, answer) in [("Cau gia bad", "meo"), ("Cau gia control", "chim")] {
+            XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 5))
+            let field = app.textFields["Câu trả lời tiếng Việt"]
+            field.tap()
+            field.typeText(answer)
+            app.buttons["Nộp"].tap()
+        }
+        XCTAssertTrue(app.staticTexts["Kết quả phiên"].waitForExistence(timeout: 8))
+        account.tap()
+        XCTAssertTrue(reauthenticate.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."].exists)
+        XCTAssertTrue(pending.exists)
+        capture("P09 iOS revoked session with two pending reviews")
+
+        app.terminate()
+        app.launch()
+        account.tap()
+        XCTAssertTrue(reauthenticate.waitForExistence(timeout: 8))
+        XCTAssertTrue(pending.waitForExistence(timeout: 8))
+        capture("P09 iOS two pending reviews after relaunch")
+        login()
+        XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].waitForExistence(timeout: 8))
+        app.buttons["Đồng bộ ngay"].tap()
+        XCTAssertTrue(app.staticTexts["Chưa đồng bộ xong. Lượt học trên máy vẫn được giữ."].waitForExistence(timeout: 10))
+        XCTAssertFalse(reauthenticate.exists)
+        capture("P09 iOS rejected empty snapshot")
+        app.buttons["Đồng bộ ngay"].tap()
+        XCTAssertTrue(reauthenticate.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."].exists)
+        XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].exists)
+        capture("P09 iOS revoked read requests reauthentication")
+        app.tabBars.buttons["Học"].tap()
+        let former = app.staticTexts["Chưa đúng · Bản 3"]
+        if !former.isHittable { app.swipeUp() }
+        XCTAssertTrue(former.waitForExistence(timeout: 8))
+    }
+
     func testBedtimeNotificationOpensReviewAndKeepsPausedSession() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -24,12 +24,12 @@ SET LOCAL ROLE anon;
 SELECT is(public.htn_content_pack(), NULL::jsonb, 'Guest sees no content before publication');
 
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"41000000-0000-4000-8000-000000000001","session_id":"42000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"41000000-0000-4000-8000-000000000001","session_id":"42000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
 SELECT throws_ok(
     $$SELECT public.htn_content_admin('{"action":"inspect"}')$$,
     '42501', 'Admin inaccessible', 'An admin at AAL1 cannot inspect drafts');
 
-SET LOCAL request.jwt.claims = '{"sub":"41000000-0000-4000-8000-000000000001","session_id":"42000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"41000000-0000-4000-8000-000000000001","session_id":"42000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_content_admin(jsonb_build_object('action','import','entries',pg_temp.fixture('Riêng tư', 'private')))->>'code',
     'INVALID_ENTRIES', 'Direct RPC rejects private entries');
 SELECT is(public.htn_content_admin(jsonb_build_object('action','import','entries',pg_temp.fixture('Nghĩa') #- '{0,source,license}'))->>'code',

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { PRIMARY_RATINGS } from '@htn/fsrs'
 import { reviewTimeMs } from '@htn/contracts'
@@ -19,14 +20,18 @@ export function MemoryScreen({ account, online }: { account: Account; online: bo
   const [memory, setMemory] = useState<MemoryProjection>()
   const [retention, setRetention] = useState(90)
   const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<ReactNode>('')
   const requestedConfig = useRef<{ retention: number; id: string } | undefined>(undefined)
 
   function update(data: Awaited<ReturnType<Account['memory']>>) {
     if (data) {
       setMemory(data.memory)
       setRetention(Math.round(data.memory.config.retention * 100))
-      if (data.status !== 200) setStatus('Chưa đồng bộ xong. Dữ liệu trên máy vẫn được giữ.')
+      if (data.status === 401 || data.status === 403) {
+        setStatus(<>Lượt ôn vẫn được giữ trên máy. <Link to="/ca-nhan">Vào Cá nhân</Link> để đăng xuất rồi đăng nhập lại.</>)
+      } else if (data.status !== 200) {
+        setStatus('Chưa đồng bộ xong. Dữ liệu trên máy vẫn được giữ.')
+      }
     }
   }
 

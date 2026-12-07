@@ -1,7 +1,21 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(11);
+SELECT plan(24);
+
+CREATE FUNCTION pg_temp.access_with_claims(claim_overrides jsonb) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    previous_claims text := current_setting('request.jwt.claims');
+    access text;
+BEGIN
+    PERFORM set_config('request.jwt.claims',
+        (jsonb_strip_nulls(previous_claims::jsonb || claim_overrides))::text, true);
+    access := public.htn_account_access();
+    PERFORM set_config('request.jwt.claims', previous_claims, true);
+    RETURN access;
+END;
+$$;
 
 INSERT INTO auth.users (id) VALUES
     ('31000000-0000-4000-8000-000000000001'),
@@ -17,19 +31,39 @@ INSERT INTO auth.sessions (id, user_id) VALUES
     ('32000000-0000-4000-8000-000000000003', '31000000-0000-4000-8000-000000000003');
 
 SELECT ok(NOT has_schema_privilege('authenticated', 'htn_private', 'USAGE'), 'Allowlist and the underlying Push are private');
+SELECT ok(NOT has_table_privilege('authenticated', 'htn_private.auth_config', 'INSERT, UPDATE, DELETE'),
+    'Authenticated clients cannot change the configured issuer');
 SELECT ok(NOT has_function_privilege('anon', 'public.htn_account_access()', 'EXECUTE'), 'Anonymous access check is blocked');
 SELECT ok(NOT has_function_privilege('anon', 'public.htn_admin_check()', 'EXECUTE'), 'Anonymous admin check is blocked');
 
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
 SELECT is(public.htn_account_access(), 'needs_mfa', 'Allowlisted administrator needs second factor');
 SELECT is(public.htn_admin_check(), false, 'AAL1 cannot access admin');
-SET LOCAL request.jwt.claims = '{"sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_admin_check(), true, 'Allowlisted AAL2 can access admin');
-SET LOCAL request.jwt.claims = '{"sub":"31000000-0000-4000-8000-000000000002","session_id":"32000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2","user_metadata":{"is_admin":true}}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000002","session_id":"32000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2","user_metadata":{"is_admin":true}}';
 SELECT is(public.htn_account_access(), 'owner', 'User metadata cannot add admin membership');
 SELECT is(public.htn_admin_check(), false, 'Learner with MFA is still not admin');
-SET LOCAL request.jwt.claims = '{"sub":"31000000-0000-4000-8000-000000000003","session_id":"32000000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal2"}';
+SELECT is(pg_temp.access_with_claims('{"aud":["another-audience","authenticated"]}'), 'owner', 'Audience array may contain authenticated');
+SELECT is(pg_temp.access_with_claims('{"iss":null}'), NULL::text, 'Missing issuer');
+SELECT is(pg_temp.access_with_claims('{"iss":17}'), NULL::text, 'Non-string issuer');
+SELECT is(pg_temp.access_with_claims('{"iss":"http://127.0.0.1:54321/auth/v1/"}'), NULL::text, 'Issuer must match exactly');
+SELECT is(pg_temp.access_with_claims('{"aud":null}'), NULL::text, 'Missing audience');
+SELECT is(pg_temp.access_with_claims('{"aud":"other"}'), NULL::text, 'Wrong scalar audience');
+SELECT is(pg_temp.access_with_claims('{"aud":""}'), NULL::text, 'Empty scalar audience');
+SELECT is(pg_temp.access_with_claims('{"aud":[]}'), NULL::text, 'Empty audience array');
+SELECT is(pg_temp.access_with_claims('{"aud":["other"]}'), NULL::text, 'Wrong array audience');
+SELECT is(pg_temp.access_with_claims('{"aud":["authenticated",42]}'), NULL::text, 'Mixed-type audience array');
+SELECT is(pg_temp.access_with_claims('{"aud":{"authenticated":true}}'), NULL::text, 'Object audience');
+RESET ROLE;
+DELETE FROM htn_private.auth_config;
+SET LOCAL ROLE authenticated;
+SELECT is(public.htn_account_access(), NULL::text, 'No access before trusted issuer is configured');
+RESET ROLE;
+INSERT INTO htn_private.auth_config (issuer) VALUES ('http://127.0.0.1:54321/auth/v1');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000003","session_id":"32000000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_account_access(), NULL::text, 'Outside account has no product access');
 SELECT throws_ok(
     $$SELECT public.htn_sync_push(gen_random_uuid(), gen_random_uuid(), '[]'::jsonb)$$,
@@ -38,7 +72,7 @@ SELECT throws_ok(
 RESET ROLE;
 DELETE FROM auth.sessions WHERE id = '32000000-0000-4000-8000-000000000001';
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_admin_check(), false, 'An access token from a deleted session no longer grants admin');
 
 SELECT * FROM finish();

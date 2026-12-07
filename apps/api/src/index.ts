@@ -2,11 +2,13 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import sync from './sync'
 import { auth, admin } from './auth'
+import type { LoginRateLimiter } from './auth'
 import content from './content'
 
 type Bindings = {
   APP_ENV: 'local' | 'staging'
   PILOT_DAU_LIMIT: number
+  LOGIN_RATE_LIMIT?: LoginRateLimiter
   SUPABASE_URL: string
   SUPABASE_PUBLISHABLE_KEY: string
 }

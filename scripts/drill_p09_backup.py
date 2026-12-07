@@ -36,6 +36,7 @@ TABLES = {
     "review_invalidation": "target_event_id",
     "review_journal": "position",
 }
+FIXTURE_ISSUER = "http://127.0.0.1:54321/auth/v1"
 MIGRATIONS = sorted((ROOT / "supabase/migrations").glob("*.sql"))
 SEED = (ROOT / "supabase/seed.sql").read_bytes()
 SCHEMA = sha256(b"\n".join(path.read_bytes() for path in MIGRATIONS)).hexdigest()
@@ -77,7 +78,10 @@ $$;
 
 
 def claims(expression, owner=OWNER, session=SESSION, aal="aal1"):
-    claim = json.dumps({"sub": owner, "role": "authenticated", "session_id": session, "aal": aal})
+    claim = json.dumps({
+        "iss": FIXTURE_ISSUER, "aud": "authenticated", "sub": owner,
+        "role": "authenticated", "session_id": session, "aal": aal,
+    })
     return (f"SET ROLE authenticated; SET request.jwt.claim.sub = '{owner}'; "
             f"SET request.jwt.claims = '{claim}'; SELECT {expression};")
 

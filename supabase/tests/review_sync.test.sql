@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(35);
+SELECT plan(42);
 
 INSERT INTO auth.users (id) VALUES
     ('10000000-0000-4000-8000-000000000001'),
@@ -26,7 +26,14 @@ SELECT ok(NOT has_function_privilege('anon', 'public.htn_sync_read(uuid,boolean)
 SELECT ok(NOT has_table_privilege('authenticated', 'public.review_event', 'INSERT, UPDATE, DELETE'), 'No direct event writes');
 
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is(public.htn_sync_read(NULL, false),
+    '{"schemaVersion":1,"fromCursor":null,"nextCursor":null,"changes":[],"hasMore":false}'::jsonb,
+    'An active account with no history receives an empty Pull');
+SELECT is(public.htn_sync_read(NULL, true),
+    '{"schemaVersion":1,"cursor":null,"changes":[]}'::jsonb,
+    'An active account with no history receives an empty snapshot');
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT is(
     public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(pg_temp.fixture_event(1, 1)))->'accepted',
     '["20000000-0000-4000-8000-000000000001"]'::jsonb, 'First event is accepted');
@@ -73,7 +80,7 @@ SELECT is(public.htn_sync_read(NULL, false)->'changes'->1->>'previousCursor',
 RESET ROLE;
 SELECT set_config('htn.test.first_cursor', (SELECT cursor::text FROM public.review_journal WHERE position = 1), true);
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.review_event), 0::bigint, 'RLS hides another user’s events');
 SELECT is((SELECT count(*) FROM public.sync_device), 0::bigint, 'RLS hides another user’s devices');
 SELECT is((SELECT count(*) FROM public.review_journal), 0::bigint, 'RLS hides another user’s journal');
@@ -85,7 +92,7 @@ SELECT throws_ok(
 RESET ROLE;
 UPDATE public.review_journal SET recorded_at = now() - interval '31 days' WHERE position = 1;
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT is(public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false)->>'code', 'CURSOR_EXPIRED', 'An expired cursor requires snapshot');
 SELECT is(
     public.htn_sync_read((public.htn_sync_read(NULL, true)->>'cursor')::uuid, false)->'changes',
@@ -105,7 +112,7 @@ FROM (SELECT owner_id, change FROM public.review_journal
       WHERE owner_id = '10000000-0000-4000-8000-000000000001' AND position = 1) a
 CROSS JOIN generate_series(4, 2001) g(position);
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT is(public.htn_sync_read(NULL, true)->>'code', 'SNAPSHOT_UNAVAILABLE', 'Large journals remain bounded on the snapshot path');
 CREATE TEMP TABLE recovered_pages ON COMMIT DROP AS
 WITH RECURSIVE pages(page) AS (
@@ -120,7 +127,7 @@ SELECT is((SELECT page->>'nextCursor' FROM recovered_pages WHERE NOT (page->>'ha
     (SELECT cursor::text FROM public.review_journal ORDER BY position DESC LIMIT 1), 'Retained pages reach the owner tail');
 SELECT ok(NOT has_function_privilege('anon', 'public.htn_sync_read(uuid,boolean,boolean)', 'EXECUTE'),
     'Anonymous retained Pull is blocked');
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000002","session_id":"11000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is(public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false, true)->>'code',
     'INVALID_CURSOR', 'Retained Pull remains owner-scoped');
 
@@ -129,12 +136,22 @@ DELETE FROM auth.sessions WHERE id = '11000000-0000-4000-8000-000000000001';
 INSERT INTO auth.sessions(id, user_id) VALUES
     ('11000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001');
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT throws_ok(
     $$SELECT public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(pg_temp.fixture_event(1, 1)))$$,
     '42501', 'Account inaccessible', 'A closed session cannot send its queued review');
 SELECT is((SELECT count(*) FROM public.review_event), 0::bigint, 'A closed session cannot read its old event rows');
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.htn_sync_read(NULL, false)$$,
+    '42501', 'Account inaccessible', 'A closed session cannot request Pull from the beginning');
+SELECT throws_ok($$SELECT public.htn_sync_read(NULL, false, true)$$,
+    '42501', 'Account inaccessible', 'A closed session cannot request retained Pull');
+SELECT throws_ok($$SELECT public.htn_sync_read(NULL, true)$$,
+    '42501', 'Account inaccessible', 'A closed session cannot request a snapshot');
+SELECT throws_ok($$SELECT public.htn_sync_read(current_setting('htn.test.first_cursor')::uuid, false)$$,
+    '42501', 'Account inaccessible', 'A closed session is denied before cursor lookup');
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"10000000-0000-4000-8000-000000000001","session_id":"11000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT ok(jsonb_array_length(public.htn_sync_read(NULL, false)->'changes') > 0,
+    'A different active session for the same owner can still Pull history');
 SELECT is(
     public.htn_sync_push('30000000-0000-4000-8000-000000000001', gen_random_uuid(), jsonb_build_array(pg_temp.fixture_event(1, 1)))->'duplicates',
     '["20000000-0000-4000-8000-000000000001"]'::jsonb, 'A new session for A acknowledges the original review as duplicate');

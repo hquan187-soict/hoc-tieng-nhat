@@ -21,7 +21,8 @@ push() {
     "${psql[@]}" -v owner="$owner" -v session="$session" -v device="$device" -v event_id="$event_id" <<'SQL'
 BEGIN;
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claims', jsonb_build_object('sub', :'owner', 'role', 'authenticated', 'session_id', :'session')::text, true);
+SELECT set_config('request.jwt.claims', jsonb_build_object('iss', 'http://127.0.0.1:54321/auth/v1', 'aud', 'authenticated',
+    'sub', :'owner', 'role', 'authenticated', 'session_id', :'session')::text, true);
 SELECT public.htn_sync_push(:'device'::uuid, gen_random_uuid(), jsonb_build_array(jsonb_build_object(
     'schemaVersion', 1, 'eventId', :'event_id', 'type', 'review.completed', 'memoryUnitId', 'fixture-unit',
     'deviceSequence', 1, 'occurredAt', '2026-01-01T00:00:00Z',
