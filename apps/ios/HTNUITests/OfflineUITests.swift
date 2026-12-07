@@ -1,6 +1,372 @@
 import XCTest
 
 final class OfflineUITests: XCTestCase {
+    private func api(_ path: String, body: [String: Any]? = nil, token: String? = nil,
+                     expectedStatus: Int = 200) async throws -> [String: Any] {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:8787/api/v1/" + path)))
+        request.timeoutInterval = 10
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, expectedStatus, path)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @MainActor
+    func testOrderedUndoAfterRelaunch() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString, "--htn-uitest-loopback", "-AppleLocale", "vi_VN"]
+        app.launch()
+        let credentials = ["email": "p09@fixture.example.invalid", "password": "fixture-only"]
+        let session = try await api("auth/login", body: credentials)
+        let token = try XCTUnwrap(session["accessToken"] as? String)
+        let target = "fixture-unit"
+        let control = "fixture-unit-v2"
+        let a = UUID().uuidString.lowercased()
+        let b = UUID().uuidString.lowercased()
+        let c = UUID().uuidString.lowercased()
+
+        func review(_ id: String, unit: String, sequence: Int, at: String) -> [String: Any] {
+            ["schemaVersion": 1, "type": "review.completed", "eventId": id, "memoryUnitId": unit,
+             "deviceSequence": sequence, "occurredAt": at, "contentVersion": 2,
+             "schedulerConfigId": "00000000-0000-4000-8000-000000000006",
+             "mode": "recall", "outcome": "correct_independent", "rating": 3]
+        }
+
+        func push(_ events: [[String: Any]]) async throws {
+            let reply = try await api("sync/push", body: [
+                "deviceId": "90000000-0000-4000-8000-000000000006", "batchId": UUID().uuidString.lowercased(), "events": events,
+            ], token: token)
+            XCTAssertEqual(reply["accepted"] as? [String], events.compactMap { $0["eventId"] as? String })
+        }
+
+        func memory() async throws -> [String: [String: Any]] {
+            let result = try await api("sync/memory", token: token)
+            let units = try XCTUnwrap(result["units"] as? [[String: Any]])
+            return try Dictionary(uniqueKeysWithValues: units.map { unit in
+                (try XCTUnwrap(unit["memoryUnitId"] as? String), unit)
+            })
+        }
+
+        func login() {
+            app.tabBars.buttons["Cá nhân"].tap()
+            let email = app.textFields["Email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 8))
+            email.tap()
+            email.typeText(credentials["email"]!)
+            let password = app.secureTextFields["Mật khẩu"]
+            password.tap()
+            password.typeText(credentials["password"]!)
+            app.buttons["Đăng nhập"].tap()
+            XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+            app.tabBars.buttons["Ôn tập"].tap()
+        }
+
+        func row(_ unit: String, due: Int64) -> XCUIElement {
+            let date = Date(timeIntervalSince1970: Double(due) / 1000)
+                .formatted(.dateTime.year().month(.abbreviated).day().hour().minute().locale(Locale(identifier: "vi_VN")))
+            return app.buttons[unit + ", Đến hạn " + date]
+        }
+
+        try await push([
+            review(a, unit: target, sequence: 1, at: "2026-01-01T12:00:00Z"),
+            review(c, unit: control, sequence: 2, at: "2026-01-01T13:00:00Z"),
+        ])
+        let baseline = try await memory()
+        let cardA = try XCTUnwrap(baseline[target]?["card"] as? NSDictionary)
+        let dueA = try XCTUnwrap(cardA["dueMs"] as? Int64)
+        let controlCard = try XCTUnwrap(baseline[control]?["card"] as? NSDictionary)
+        let controlDue = try XCTUnwrap(controlCard["dueMs"] as? Int64)
+        try await push([review(b, unit: target, sequence: 3, at: "2026-01-02T12:00:00Z")])
+        let before = try await memory()
+        let dueB = try XCTUnwrap((before[target]?["card"] as? NSDictionary)?["dueMs"] as? Int64)
+        XCTAssertNotEqual(dueB, dueA)
+        let original = try await api("sync/snapshot", token: token)
+        let refused = try await api("sync/memory/undo", body: ["eventId": a], token: token, expectedStatus: 409)
+        XCTAssertEqual(refused["code"] as? String, "NOT_LATEST_REVIEW")
+        let afterRefusal = try await api("sync/snapshot", token: token)
+        XCTAssertEqual(afterRefusal as NSDictionary, original as NSDictionary)
+
+        login()
+        XCTAssertTrue(row(target, due: dueB).waitForExistence(timeout: 8))
+        XCTAssertTrue(row(control, due: controlDue).exists)
+        let undo = app.buttons["Hoàn tác lượt ôn mới nhất"]
+        XCTAssertTrue(undo.isHittable)
+        undo.tap()
+        XCTAssertTrue(row(target, due: dueA).waitForExistence(timeout: 10))
+        XCTAssertFalse(row(target, due: dueB).exists)
+        XCTAssertTrue(row(control, due: controlDue).exists)
+
+        let after = try await memory()
+        XCTAssertEqual(after[target]?["card"] as? NSDictionary, cardA)
+        XCTAssertEqual(after[target]?["evidence"] as? NSDictionary, baseline[target]?["evidence"] as? NSDictionary)
+        XCTAssertEqual(after[control] as NSDictionary?, baseline[control] as NSDictionary?)
+        let history = try XCTUnwrap(after[target]?["history"] as? [[String: Any]])
+        XCTAssertEqual(history.map { $0["eventId"] as? String }, [a, b])
+        XCTAssertEqual(history.map { $0["applied"] as? Bool }, [true, false])
+        XCTAssertEqual(history.last?["invalidated"] as? String, "undo")
+        let changed = try await api("sync/snapshot", token: token)
+        let entries = try XCTUnwrap(changed["changes"] as? [NSDictionary])
+        XCTAssertEqual(Array(entries.dropLast()), original["changes"] as? [NSDictionary])
+        let marker = try XCTUnwrap(entries.last?["change"] as? [String: String])
+        XCTAssertEqual(marker, ["type": "review.invalidated", "reason": "undo", "targetEventId": b])
+        let retry = try await api("sync/memory/undo", body: ["eventId": b], token: token)
+        XCTAssertEqual(retry["eventId"] as? String, b)
+        let afterRetry = try await api("sync/snapshot", token: token)
+        XCTAssertEqual(afterRetry as NSDictionary, changed as NSDictionary)
+
+        app.terminate()
+        app.launch()
+        login()
+        XCTAssertTrue(row(target, due: dueA).waitForExistence(timeout: 8))
+        XCTAssertTrue(row(control, due: controlDue).exists)
+        row(target, due: dueA).tap()
+        XCTAssertTrue(app.staticTexts["Đã tính lịch"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Đã vô hiệu"].exists)
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "E04-03 iOS history after Undo and relaunch"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        print("E04-03 iOS a=\(a) b=\(b) c=\(c) dueBefore=\(dueB) dueAfter=\(dueA) controlDue=\(controlDue) marker=\(marker)")
+    }
+
+    @MainActor
+    func testAssistedAndPassiveRecall() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString, "--htn-uitest-loopback"]
+        app.launch()
+        app.tabBars.buttons["Cá nhân"].tap()
+        let email = app.textFields["Email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        email.tap()
+        email.typeText("p09@fixture.example.invalid")
+        let password = app.secureTextFields["Mật khẩu"]
+        password.tap()
+        password.typeText("fixture-only")
+        app.buttons["Đăng nhập"].tap()
+        XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+        let login = try await api("auth/login", body: ["email": "p09@fixture.example.invalid", "password": "fixture-only"])
+        let token = try XCTUnwrap(login["accessToken"] as? String)
+
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<4 where !element.isHittable { app.swipeUp() }
+            XCTAssertTrue(element.isHittable, "Expected \(element)\n\(app.debugDescription)")
+        }
+
+        func choose(_ kind: String) {
+            let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Dạng câu luyện")).firstMatch
+            reveal(picker)
+            picker.tap()
+            let choice = app.buttons[kind]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+        }
+
+        func start() {
+            let start = app.buttons["Bắt đầu luyện"]
+            reveal(start)
+            start.tap()
+        }
+
+        func submit(_ expected: String) {
+            let field = app.textFields["Câu trả lời tiếng Việt"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText("meo")
+            app.buttons["Nộp"].tap()
+            XCTAssertTrue(app.staticTexts[expected].waitForExistence(timeout: 6))
+            app.buttons["Tiếp tục"].tap()
+            XCTAssertTrue(app.staticTexts[expected + " 1"].waitForExistence(timeout: 6))
+            app.buttons["Về Bài tập"].tap()
+        }
+
+        func synchronize() {
+            app.tabBars.buttons["Cá nhân"].tap()
+            app.buttons["Đồng bộ ngay"].tap()
+            XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+            XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].exists)
+        }
+
+        func memory() async throws -> [String: Any] {
+            let result = try await api("sync/memory", token: token)
+            let units = try XCTUnwrap(result["units"] as? [[String: Any]])
+            XCTAssertEqual(units.count, 1)
+            XCTAssertEqual(units.first?["memoryUnitId"] as? String, "p09-ios-recall")
+            return try XCTUnwrap(units.first)
+        }
+
+        app.tabBars.buttons["Học"].tap()
+        app.buttons["Tải bản học liệu mới nhất"].tap()
+        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 12))
+        choose("Nhật → Việt")
+        start()
+        submit("Đúng độc lập")
+        synchronize()
+        let independent = try await memory()
+        let card = try XCTUnwrap(independent["card"] as? NSDictionary)
+        XCTAssertEqual(card["reps"] as? Int, 1)
+        let firstHistory = try XCTUnwrap(independent["history"] as? [[String: Any]])
+        XCTAssertEqual(firstHistory.count, 1)
+        XCTAssertEqual(firstHistory.first?["applied"] as? Bool, true)
+
+        app.tabBars.buttons["Học"].tap()
+        start()
+        app.buttons["Mở gợi ý"].tap()
+        app.buttons["Xem gợi ý tiếp"].tap()
+        XCTAssertTrue(app.staticTexts["Đáp án là meo."].exists)
+        submit("Có trợ giúp")
+        synchronize()
+        let assisted = try await memory()
+        XCTAssertEqual(assisted["card"] as? NSDictionary, card)
+        let history = try XCTUnwrap(assisted["history"] as? [[String: Any]])
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(history.last?["outcome"] as? String, "correct_assisted")
+        XCTAssertEqual(history.last?["applied"] as? Bool, false)
+        let evidence = try XCTUnwrap(assisted["evidence"] as? [String: Any])
+        XCTAssertEqual(evidence["opportunities"] as? Int, 2)
+        XCTAssertEqual(evidence["assisted"] as? Int, 1)
+        let beforeListening = try await api("sync/snapshot", token: token)
+
+        app.tabBars.buttons["Học"].tap()
+        choose("Nghe và chọn")
+        start()
+        XCTAssertTrue(app.staticTexts["Nghe từ giả."].waitForExistence(timeout: 5))
+        app.buttons["Nghe tiếng Nhật"].tap()
+        let voiceMissing = app.staticTexts["Thiết bị chưa có giọng tiếng Nhật."].exists
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        synchronize()
+        let afterListening = try await api("sync/snapshot", token: token)
+        XCTAssertEqual(afterListening as NSDictionary, beforeListening as NSDictionary)
+        let after = try await memory()
+        XCTAssertEqual(after as NSDictionary, assisted as NSDictionary)
+
+        app.tabBars.buttons["Ôn tập"].tap()
+        let unit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "p09-ios-recall, Đến hạn")).firstMatch
+        reveal(unit)
+        unit.tap()
+        reveal(app.staticTexts["0 sai · 1 có gợi ý · 2 lượt gọi nhớ"])
+        reveal(app.staticTexts["Đã tính lịch"])
+        reveal(app.staticTexts["Ngoài lịch gọi nhớ"])
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "E04-02 iOS recall and assisted history"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        print("E04-02 iOS dueMs=\(card["dueMs"] ?? 0), reps=1, opportunities=2, history=2, missingVoice=\(voiceMissing)")
+    }
+
+    @MainActor
+    func testRetentionPreviewMatchesWebAfterRelaunch() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString, "--htn-uitest-loopback",
+                               "--htn-uitest-preview-ms", "1768046400000", "-AppleLocale", "vi_VN"]
+        app.launch()
+
+        func login() {
+            app.tabBars.buttons["Cá nhân"].tap()
+            let email = app.textFields["Email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 8))
+            email.tap()
+            email.typeText("p09@fixture.example.invalid")
+            let password = app.secureTextFields["Mật khẩu"]
+            password.tap()
+            password.typeText("fixture-only")
+            app.buttons["Đăng nhập"].tap()
+            XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+            app.tabBars.buttons["Ôn tập"].tap()
+        }
+
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<5 where !element.isHittable { app.swipeUp() }
+            XCTAssertTrue(element.isHittable, "Expected \(element)\n\(app.debugDescription)")
+        }
+
+        func goal(_ percent: Int) -> XCUIElement {
+            app.steppers["Mục tiêu ghi nhớ \(percent)%"]
+        }
+
+        func date(_ milliseconds: Int64) -> String {
+            Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+                .formatted(.dateTime.year().month(.abbreviated).day().hour().minute().locale(Locale(identifier: "vi_VN")))
+        }
+
+        func checkPreview(due: Int64, preview: [Int64], reviews: Int) {
+            let summary = app.buttons["fixture-unit, Đến hạn " + date(due)]
+            reveal(summary)
+            summary.tap()
+            let disclosure = app.buttons["Xem bốn mức"]
+            XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Tốt · " + date(preview[2])].exists)
+            disclosure.tap()
+            for (rating, time) in zip(["Học lại", "Khó", "Tốt", "Dễ"], preview) {
+                reveal(app.staticTexts[rating + " · " + date(time)].firstMatch)
+            }
+            reveal(app.staticTexts["0 sai · 0 có gợi ý · \(reviews) lượt gọi nhớ"])
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+
+        let oldDue: Int64 = 1769342400000
+        let defaultPreview: [Int64] = [1768047000000, 1770724800000, 1771416000000, 1772798400000]
+        let savedPreview: [Int64] = [1768047000000, 1768651200000, 1768824000000, 1769083200000]
+        login()
+        let stepper = app.steppers.firstMatch
+        reveal(goal(90))
+        checkPreview(due: oldDue, preview: defaultPreview, reviews: 3)
+        for _ in 0..<4 where !stepper.isHittable { app.swipeDown() }
+        let increment = stepper.buttons["Increment"]
+        reveal(increment)
+        for _ in 90..<97 { increment.tap() }
+        XCTAssertTrue(goal(97).exists)
+        let save = app.buttons["Lưu mục tiêu"]
+        reveal(save)
+        save.tap()
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+        await fulfillment(of: [enabled], timeout: 12)
+        checkPreview(due: oldDue, preview: savedPreview, reviews: 3)
+
+        app.terminate()
+        app.launch()
+        login()
+        reveal(goal(97))
+        checkPreview(due: oldDue, preview: savedPreview, reviews: 3)
+        let session = try await api("auth/login", body: ["email": "p09@fixture.example.invalid", "password": "fixture-only"])
+        let token = try XCTUnwrap(session["accessToken"] as? String)
+        let memory = try await api("sync/memory", token: token)
+        let config = try XCTUnwrap(memory["config"] as? [String: Any])
+        XCTAssertEqual(config["retention"] as? Double, 0.97)
+        let configId = try XCTUnwrap(config["id"] as? String)
+        let eventId = UUID().uuidString.lowercased()
+        let pushed = try await api("sync/push", body: [
+            "deviceId": "90000000-0000-4000-8000-000000000006",
+            "batchId": UUID().uuidString.lowercased(),
+            "events": [["schemaVersion": 1, "type": "review.completed", "eventId": eventId,
+                        "deviceSequence": 4, "memoryUnitId": "fixture-unit", "contentVersion": 2,
+                        "occurredAt": "2026-01-10T12:00:00Z", "schedulerConfigId": configId,
+                        "mode": "recall", "outcome": "correct_independent", "rating": 3, "responseTimeMs": 250]],
+        ], token: token)
+        XCTAssertEqual(pushed["accepted"] as? [String], [eventId])
+        app.tabBars.buttons["Cá nhân"].tap()
+        let sync = app.buttons["Đồng bộ ngay"]
+        reveal(sync)
+        sync.tap()
+        XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
+        app.tabBars.buttons["Ôn tập"].tap()
+        let summary = app.buttons["fixture-unit, Đến hạn " + date(savedPreview[2])]
+        reveal(summary)
+        summary.tap()
+        reveal(app.staticTexts["0 sai · 0 có gợi ý · 4 lượt gọi nhớ"])
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "E04-02 iOS retention and fourth review"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
     func testJapanesePreviewTogglesReadingAndMeaningAtLargeTextSize() {
         continueAfterFailure = false
         let app = XCUIApplication()

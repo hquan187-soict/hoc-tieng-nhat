@@ -3,9 +3,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { DEFAULT_SCHEDULER_ID, readSnapshot } from '@htn/contracts'
 import type { ReviewEvent } from '@htn/contracts'
 import type { ContentEntry } from '@htn/content'
 import type { MemoryProjection } from '@htn/fsrs'
+import { replayMemory } from '@htn/fsrs'
 import { fixtureIssuer } from './local-fixture'
 
 const origin = 'http://127.0.0.1:8787'
@@ -55,9 +57,10 @@ function browserState(page: Page, accountId = owner) {
   }), accountId)
 }
 
-async function signIn(page: Page, accountId = owner) {
+async function signIn(page: Page, accountId = owner, email = accountId === other
+  ? 'p09-other@fixture.example.invalid' : 'p09@fixture.example.invalid') {
   await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
-  await page.getByLabel('Email').fill(accountId === other ? 'p09-other@fixture.example.invalid' : 'p09@fixture.example.invalid')
+  await page.getByLabel('Email').fill(email)
   await page.getByLabel('Mật khẩu').fill('fixture-only')
   const login = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/login' && response.request().method() === 'POST')
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
@@ -558,4 +561,329 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
     event: { questionRevisionId: `p06-${fixedVersion}-p09-assessment-bad`, outcome: 'correct_independent', rating: 3 },
   }])
   console.log('PASS E05-03 the same answer is marked correct by the new revision')
+})
+
+test('E04-03 Undo rejects the older review and restores the previous schedule through the local Worker', async ({ page }) => {
+  await page.goto('/')
+  const login = await signIn(page)
+  const { accessToken } = await login.json() as { accessToken: string }
+  const headers = { Authorization: 'Bearer ' + accessToken }
+  const api = origin + '/api/v1/sync/'
+  const deviceId = randomUUID()
+  const start = Date.now() + 10_000
+  const review = (unit: string, sequence: number): ReviewEvent => ({
+    schemaVersion: 1, type: 'review.completed', eventId: randomUUID(), memoryUnitId: unit,
+    deviceSequence: sequence, occurredAt: new Date(start + sequence * 1000).toISOString(),
+    schedulerConfigId: DEFAULT_SCHEDULER_ID,
+    contentVersion: 2, outcome: 'correct_independent', rating: 3,
+  })
+  const a = review('fixture-unit', 1)
+  const control = review('fixture-unit-v2', 2)
+  const b = review(a.memoryUnitId, 3)
+  const push = async (...events: ReviewEvent[]) => {
+    const response = await page.request.post(pushUrl, { headers, data: { batchId: randomUUID(), deviceId, events } })
+    expect(response.status()).toBe(200)
+    expect(await response.json()).toEqual({ accepted: events.map(({ eventId }) => eventId), duplicates: [], rejected: [] })
+  }
+  const memory = async () => {
+    const response = await page.request.get(api + 'memory', { headers })
+    expect(response.status()).toBe(200)
+    const { units } = await response.json() as MemoryProjection
+    return { target: units.find((unit) => unit.memoryUnitId === a.memoryUnitId)!,
+      control: units.find((unit) => unit.memoryUnitId === control.memoryUnitId)! }
+  }
+  const undo = (eventId: string) => page.request.post(api + 'memory/undo', { headers, data: { eventId } })
+
+  await push(a, control)
+  const baseline = await memory()
+  await push(b)
+  await openMemory(page)
+  await memorySync(page).click()
+  const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: a.memoryUnitId, exact: true }) })
+  await expect(article.getByText(/2 lượt đã tính/)).toBeVisible()
+  const before = await memory()
+  expect(before.target.card?.dueMs).not.toBe(baseline.target.card?.dueMs)
+  const committed = serverState()
+  const denied = await undo(a.eventId)
+  expect(denied.status()).toBe(409)
+  expect(await denied.json()).toEqual({ code: 'NOT_LATEST_REVIEW' })
+  expect(serverState()).toEqual(committed)
+  const state = ({ card, history, evidence }: MemoryProjection['units'][number]) => ({ card, history, evidence })
+  const deniedState = await memory()
+  expect(state(deniedState.target)).toEqual(state(before.target))
+  expect(state(deniedState.control)).toEqual(state(before.control))
+  console.log('PASS E04-03 Undo A returns 409 while B is valid, preserving schedule and journal')
+
+  const response = page.waitForResponse((reply) => reply.url() === api + 'memory/undo')
+  await page.getByRole('button', { name: 'Hoàn tác lượt ôn mới nhất' }).click()
+  const undone = await response
+  expect(undone.status()).toBe(200)
+  expect(undone.request().postDataJSON()).toEqual({ eventId: b.eventId })
+  await expect(article.getByText(/1 lượt đã tính/)).toBeVisible()
+  const after = await memory()
+  expect(after.target.card).toEqual(baseline.target.card)
+  expect(after.target.evidence).toEqual(baseline.target.evidence)
+  expect(state(after.control)).toEqual(state(baseline.control))
+  expect(after.target.history).toHaveLength(2)
+  expect(after.target.history).toEqual(expect.arrayContaining([
+    expect.objectContaining({ eventId: a.eventId, applied: true }),
+    expect.objectContaining({ eventId: b.eventId, applied: false, invalidated: 'undo' }),
+  ]))
+  const invalidated = serverState()
+  expect(invalidated.events).toEqual(committed.events)
+  expect(invalidated.rows).toBe(committed.rows + 1)
+  expect(invalidated.journal.at(-1)).toMatchObject({
+    change: { type: 'review.invalidated', targetEventId: b.eventId, reason: 'undo' },
+  })
+  expect((await undo(b.eventId)).status()).toBe(200)
+  expect(serverState()).toEqual(invalidated)
+  await page.reload()
+  await signIn(page)
+  await openMemory(page)
+  await article.getByText('Xem bốn mức và lịch sử').click()
+  await expect(article.getByText(/Đã vô hiệu/)).toBeVisible()
+  await expect(article.getByText(/1 lượt đã tính/)).toBeVisible()
+  const reopened = await memory()
+  expect(state(reopened.target)).toEqual(state(after.target))
+  expect(state(reopened.control)).toEqual(state(after.control))
+  console.log('PASS E04-03 Undo B restores A schedule, preserves B history and control; retry/reopen preserve state')
+  console.log('E04-03 fixture', JSON.stringify({
+    a: a.eventId, b: b.eventId, control: control.eventId, marker: invalidated.journal.at(-1),
+    dueA: baseline.target.card?.dueMs, dueB: before.target.card?.dueMs,
+    dueAfterUndo: after.target.card?.dueMs, controlDue: after.control.card?.dueMs,
+  }))
+})
+
+test('E04-02 recall, reveal, lookup and passive listening keep one target history consistent', async ({ page }) => {
+  const [entry]: ContentEntry[] = JSON.parse(readFileSync(
+    new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const unitId = 'p09-recall-modes'
+  const questions = entry.questions!.filter(({ kind }) => kind === 'vn-jp' || kind === 'listening')
+    .map((question) => ({ ...question, id: unitId + '-' + question.kind, unitId }))
+  const admin = (body: object) => adminRequest(page, 'admin/content', body)
+  const { draftId } = await admin({ action: 'import', entries: [{ ...entry, id: unitId, relatedIds: [],
+    senses: [{ ...entry.senses[0], id: unitId + '-sense', unitId }], questions }] })
+  await admin({ action: 'approve', draftId })
+  const { version } = await admin({ action: 'publish', draftId })
+
+  await page.addInitScript(() => {
+    const spoken: { text: string; lang: string }[] = []
+    const speaker = window.speechSynthesis
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      value: class { constructor(readonly text: string) {} },
+    })
+    Object.defineProperties(speaker, {
+      getVoices: { value: () => [{ lang: 'ja-JP', localService: true }] },
+      cancel: { value: () => {} },
+      speak: { value: ({ text, lang }: SpeechSynthesisUtterance) => { spoken.push({ text, lang }) } },
+    })
+    Object.defineProperty(window, 'p09Spoken', { value: spoken })
+  })
+  await page.goto('/')
+  const login = await signIn(page)
+  const { accessToken } = await login.json() as { accessToken: string }
+  const memory = async () => {
+    const response = await page.request.get(origin + '/api/v1/sync/memory', { headers: { Authorization: 'Bearer ' + accessToken } })
+    expect(response.status()).toBe(200)
+    const { units, config } = await response.json() as MemoryProjection
+    return { unit: units.find((item) => item.memoryUnitId === unitId), config }
+  }
+  const practice = async (kind: 'vn-jp' | 'listening') => {
+    await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+    await expect(page.getByText('Bản ' + version + ' · 2 câu', { exact: true })).toBeVisible()
+    await page.getByLabel('Dạng câu luyện').selectOption(kind)
+    await page.getByRole('button', { name: 'Bắt đầu luyện' }).click()
+    await expect(page.getByText(questions.find((question) => question.kind === kind)!.prompt, { exact: true })).toBeVisible()
+  }
+  const finishRecall = async (feedback: 'Đúng độc lập' | 'Có trợ giúp') => {
+    await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
+    await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+    await expect(page.getByText(feedback, { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click()
+    await page.getByRole('button', { name: 'Về Bài tập' }).click()
+    await openMemory(page)
+    await memorySync(page).click()
+    await expect(memorySync(page)).toBeEnabled()
+    const stored = serverState()
+    await expect.poll(() => browserState(page)).toMatchObject({ pending: [], cursor: stored.cursor })
+    return stored.events.filter((event) => event.memoryUnitId === unitId)
+  }
+  const original = await memory()
+  expect(original.unit).toBeUndefined()
+  await practice('vn-jp')
+  const independentEvents = await finishRecall('Đúng độc lập')
+  const independent = (await memory()).unit!
+  expect(independentEvents).toHaveLength(1)
+  expect(independentEvents[0]).toMatchObject({ mode: 'recall', rating: 3, outcome: 'correct_independent' })
+  expect(independent.card).toMatchObject({ reps: 1, dueMs: expect.any(Number) })
+  expect(independent.history).toMatchObject([{ applied: true, eventId: independentEvents[0].eventId }])
+  console.log('E04-02 fixture', JSON.stringify({ step: 'independent', events: 1, card: independent.card }))
+
+  for (const step of ['reveal', 'lookup'] as const) {
+    await practice('vn-jp')
+    await page.getByRole('button', { name: 'Công cụ học', exact: true }).click()
+    const beforeSearch = await browserState(page)
+    if (step === 'lookup') {
+      await page.getByLabel('Tìm học liệu').fill(entry.text)
+      await expect(page.getByRole('button', { name: 'Lật thẻ của câu này' })).toBeVisible()
+      await expect(page.getByText(/Lượt đúng sẽ được ghi có trợ giúp/)).toHaveCount(0)
+      expect(await browserState(page)).toEqual(beforeSearch)
+    }
+    await page.getByRole('button', { name: 'Lật thẻ của câu này' }).click()
+    await expect(page.getByText(/Lượt đúng sẽ được ghi có trợ giúp/)).toBeVisible()
+    expect(await browserState(page)).toEqual(beforeSearch)
+    const events = await finishRecall('Có trợ giúp')
+    const { unit, config } = await memory()
+    const assisted = step === 'reveal' ? 1 : 2
+    expect(events).toHaveLength(1 + assisted)
+    expect(events.filter((event) => event.outcome === 'correct_assisted')).toEqual(
+      Array.from({ length: assisted }, () => expect.objectContaining({ rating: null, mode: 'recall', hintLevel: 3 })))
+    expect(unit?.card).toEqual(independent.card)
+    expect(unit?.history.filter(({ applied }) => applied)).toEqual(independent.history)
+    expect(unit?.history.filter(({ outcome }) => outcome === 'correct_assisted')).toHaveLength(assisted)
+    expect(unit?.evidence).toMatchObject({ assisted, opportunities: 1 + assisted })
+    expect(config).toEqual(original.config)
+    console.log('E04-02 fixture', JSON.stringify({ step, events: events.length, card: unit?.card, assisted }))
+  }
+
+  const beforeListen = await memory()
+  const stored = serverState()
+  await practice('listening')
+  const local = await browserState(page)
+  await page.getByRole('button', { name: 'Nghe tiếng Nhật' }).click()
+  const spoken = await page.evaluate(() => Reflect.get(window, 'p09Spoken'))
+  expect(spoken).toEqual([{ text: questions.find(({ kind }) => kind === 'listening')!.audio, lang: 'ja-JP' }])
+  await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  expect(await browserState(page)).toEqual(local)
+  expect(serverState()).toEqual(stored)
+  const afterListen = await memory()
+  expect(afterListen.unit?.card).toEqual(beforeListen.unit?.card)
+  expect(afterListen.unit?.history).toEqual(beforeListen.unit?.history)
+  expect(afterListen.unit?.evidence).toEqual(beforeListen.unit?.evidence)
+  expect(afterListen.config).toEqual(beforeListen.config)
+  console.log('E04-02 fixture', JSON.stringify({ step: 'passive', events: afterListen.unit?.history.length, card: afterListen.unit?.card }))
+
+  await openMemory(page)
+  const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: unitId, exact: true }) })
+  await expect(article.getByText(/1 lượt đã tính/)).toBeVisible()
+  const preview = article.getByRole('list').first()
+  await expect(preview.getByRole('listitem')).toHaveCount(2)
+  await expect(preview.getByText(/^Học lại ·/)).toBeVisible()
+  await expect(preview.getByText(/^Tốt ·/)).toBeVisible()
+  await article.getByText('Xem bốn mức và lịch sử').click()
+  await expect(article.locator('details ul').first().getByRole('listitem')).toHaveCount(4)
+  await expect(article.getByText(/Ngoài lịch gọi nhớ/)).toHaveCount(2)
+  console.log('PASS E04-02 independent=1 rated; reveal+lookup=2 assisted; passive playback adds no event; preview 2/4')
+})
+
+test('E04-02 saves retention and isolates response time from FSRS scheduling', async ({ page }) => {
+  const retentionOwner = process.env.HTN_P09_RETENTION_OWNER!
+  expect(retentionOwner).toMatch(/^[a-f0-9-]{36}$/)
+  const previewAt = new Date('2026-01-10T12:00:00Z')
+  await page.clock.setFixedTime(previewAt)
+  await page.goto('/')
+  const login = await signIn(page, retentionOwner, 'p09-retention@fixture.example.invalid')
+  const session = await login.json() as { accessToken: string; ownerId: string }
+  expect(session.ownerId).toBe(retentionOwner)
+  const { accessToken } = session
+  const headers = { Authorization: 'Bearer ' + accessToken }
+  const api = origin + '/api/v1/sync/'
+  const deviceId = randomUUID()
+  const event = (sequence: number, occurredAt: string, schedulerConfigId = DEFAULT_SCHEDULER_ID): ReviewEvent => ({
+    schemaVersion: 1, type: 'review.completed', eventId: randomUUID(), memoryUnitId: 'fixture-unit',
+    deviceSequence: sequence, occurredAt, schedulerConfigId, contentVersion: 2,
+    mode: 'recall', outcome: 'correct_independent', rating: 3, responseTimeMs: 250,
+  })
+  const push = async (events: ReviewEvent[]) => {
+    const response = await page.request.post(pushUrl, { headers, data: { batchId: randomUUID(), deviceId, events } })
+    expect(response.status()).toBe(200)
+    expect(await response.json()).toEqual({ accepted: events.map(({ eventId }) => eventId), duplicates: [], rejected: [] })
+  }
+  const snapshot = async () => {
+    const response = await page.request.get(api + 'snapshot', { headers })
+    expect(response.status()).toBe(200)
+    return readSnapshot(await response.json())
+  }
+  const project = async (changes: Awaited<ReturnType<typeof snapshot>>['changes']) =>
+    replayMemory(changes, [], previewAt.getTime())
+  const sync = async () => {
+    await memorySync(page).click()
+    const cursor = (await snapshot()).cursor
+    await expect.poll(async () => (await browserState(page, retentionOwner)).cursor).toBe(cursor)
+    await expect(memorySync(page)).toBeEnabled()
+  }
+  await openMemory(page)
+  const input = page.getByLabel('Mục tiêu ghi nhớ (%)')
+  expect((await snapshot()).changes).toEqual([])
+  await expect(input).toHaveValue('90')
+  await push([
+    event(1, '2026-01-01T12:00:00Z'), event(2, '2026-01-02T12:00:00Z'), event(3, '2026-01-05T12:00:00Z'),
+  ])
+  await sync()
+  const old = await snapshot()
+  const before = await project(old.changes)
+  expect(before.config).toMatchObject({ id: DEFAULT_SCHEDULER_ID, retention: 0.9 })
+  expect(before.units[0].card?.reps).toBe(3)
+  const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'fixture-unit', exact: true }) })
+  const preview = article.locator('details ul').first().getByRole('listitem')
+  const labels = ['Học lại', 'Khó', 'Tốt', 'Dễ']
+  const expectedPreview = (unit: MemoryProjection['units'][number]) =>
+    page.evaluate(({ dates, labels }) => {
+      const format = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+      return dates.map((date, i) => labels[i] + ' · ' + format.format(date))
+    }, { dates: unit.preview.map(({ dueMs }) => dueMs), labels })
+
+  await article.getByText('Xem bốn mức và lịch sử').click()
+  await expect(preview).toHaveText(await expectedPreview(before.units[0]))
+  await input.fill('97')
+  const savedResponse = page.waitForResponse((response) => response.url() === api + 'memory/config')
+  await page.getByRole('button', { name: 'Lưu mục tiêu' }).click()
+  const saved = await savedResponse
+  expect(saved.status()).toBe(200)
+  const { configId } = await saved.json() as { configId: string }
+  const changed = await snapshot()
+  const configured = await project(changed.changes)
+  expect(changed.changes.slice(0, -1)).toEqual(old.changes)
+  expect(changed.changes.at(-1)?.change).toEqual({ type: 'scheduler.configured', configId, retention: 0.97 })
+  expect(configured.config).toMatchObject({ id: configId, retention: 0.97 })
+  expect(configured.units[0].card).toEqual(before.units[0].card)
+  const goodBefore = before.units[0].preview[2].dueMs
+  const goodAfter = configured.units[0].preview[2].dueMs
+  expect(goodAfter).toBeLessThan(goodBefore)
+  await expect(preview).toHaveText(await expectedPreview(configured.units[0]))
+
+  const next = event(4, previewAt.toISOString(), configId)
+  await push([next])
+  await sync()
+  const final = await snapshot()
+  const withTime = (responseTimeMs: number, schedulerConfigId = configId) => final.changes.map((entry) => {
+    const change = entry.change
+    return change.type === 'review.completed' && change.event.eventId === next.eventId
+      ? { ...entry, change: { ...change, event: { ...change.event, responseTimeMs, schedulerConfigId } } }
+      : entry
+  })
+  const fast = await project(withTime(250))
+  const slow = await project(withTime(60_000))
+  expect(slow).toEqual(fast)
+  const defaultCounterfactual = await project(withTime(250, DEFAULT_SCHEDULER_ID))
+  expect(fast.units[0].card!.dueMs).toBe(goodAfter)
+  expect(defaultCounterfactual.units[0].card!.dueMs).toBe(goodBefore)
+  expect(fast.units[0].card?.reps).toBe(4)
+  const actual = await page.request.get(api + 'memory', { headers })
+  expect(actual.status()).toBe(200)
+  expect(await actual.json()).toMatchObject({ config: { id: configId, retention: 0.97 },
+    units: [{ memoryUnitId: 'fixture-unit', card: fast.units[0].card }] })
+  const displayedDue = await page.evaluate((due) =>
+    new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' }).format(due), goodAfter)
+  await page.reload()
+  await signIn(page, retentionOwner, 'p09-retention@fixture.example.invalid')
+  await openMemory(page)
+  await expect(input).toHaveValue('97')
+  await expect(article.getByText('Đến hạn ' + displayedDue + ' · 4 lượt đã tính', { exact: true })).toBeVisible()
+  console.log('PASS E04-02 retention fixture', JSON.stringify({
+    retentionDefault: 0.9, retentionSaved: 0.97, priorDue: before.units[0].card?.dueMs,
+    previewDefault: before.units[0].preview, previewSaved: configured.units[0].preview,
+    newDue: fast.units[0].card?.dueMs, defaultCounterfactualDue: defaultCounterfactual.units[0].card?.dueMs,
+    responseTimeMs: [250, 60_000], card: fast.units[0].card,
+  }))
 })

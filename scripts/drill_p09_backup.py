@@ -115,8 +115,8 @@ def encode(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
 
 
-def sign(data):
-    return hmac.digest(SIGNING_KEY, data, "sha256")
+def sign(data, key=SIGNING_KEY):
+    return hmac.digest(key, data, "sha256")
 
 
 def gpg(home, *args, data, passphrase=PASSPHRASE):
@@ -134,15 +134,16 @@ def gpg_home():
             run("gpgconf", "--homedir", home, "--kill", "gpg-agent")
 
 
-def verify(archive, manifest, signature, ledger, ledger_signature, home, passphrase=PASSPHRASE):
-    if not hmac.compare_digest(sign(manifest), signature):
+def verify(archive, manifest, signature, ledger, ledger_signature, home, passphrase=PASSPHRASE, *,
+           signing_key=SIGNING_KEY):
+    if not hmac.compare_digest(sign(manifest, signing_key), signature):
         raise ValueError("manifest authentication failed")
     meta = json.loads(manifest)
     if (meta["source"], meta["owner"], meta["schema"], meta["seed"], meta["size"], meta["sha256"]) != (
         "p09-local-fixture", OWNER, SCHEMA, sha256(SEED).hexdigest(), len(archive), sha256(archive).hexdigest()
     ):
         raise ValueError("snapshot scope, version or digest mismatch")
-    if ledger is None or not hmac.compare_digest(sign(ledger), ledger_signature):
+    if ledger is None or not hmac.compare_digest(sign(ledger, signing_key), ledger_signature):
         raise ValueError("ledger unavailable or unauthenticated")
     deletion = json.loads(ledger)
     if deletion["source"] != meta["source"] or deletion["watermark"] != 2:

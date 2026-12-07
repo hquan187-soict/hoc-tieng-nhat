@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto'
 import { openDB } from 'idb'
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
-import type { ReviewEvent } from '@htn/contracts'
-import { readSnapshot } from '@htn/contracts'
+import type { JournalEntry, ReviewEvent } from '@htn/contracts'
+import { DEFAULT_SCHEDULER_ID, readSnapshot } from '@htn/contracts'
 import { replayMemory } from '@htn/fsrs'
 import { SyncStore } from './sync-store'
 import { importGuest, syncOnce } from './sync'
@@ -74,6 +74,68 @@ test('replays split product journal pages after IndexedDB reopens', async () => 
   expect(result.units[0].history.filter(({ applied }) => applied).map(({ eventId }) => eventId))
     .toEqual(replay.expected['fixture-unit'].appliedIds)
   reopened.close()
+})
+
+test('E04-03 replay from a persisted B cursor matches full replay after Undo B', async () => {
+  const [a, c, b] = [
+    ['fixture-unit', '2026-01-01T12:00:00Z'],
+    ['fixture-unit-v2', '2026-01-01T13:00:00Z'],
+    ['fixture-unit', '2026-01-02T12:00:00Z'],
+  ].map(([memoryUnitId, occurredAt], index): ReviewEvent => ({
+    schemaVersion: 1, type: 'review.completed', eventId: crypto.randomUUID(),
+    memoryUnitId, occurredAt, deviceSequence: index + 1, schedulerConfigId: DEFAULT_SCHEDULER_ID,
+    contentVersion: 2, mode: 'recall', outcome: 'correct_independent', rating: 3,
+  }))
+  const deviceId = crypto.randomUUID()
+  const changes: JournalEntry['change'][] = [
+    ...[a, c, b].map((event) => ({ type: 'review.completed' as const, deviceId, event })),
+    { type: 'review.invalidated', targetEventId: b.eventId, reason: 'undo' },
+  ]
+  const snapshot = readSnapshot({
+    schemaVersion: 1, cursor: 'undo-b',
+    changes: changes.map((change, index) => ({
+      changeId: crypto.randomUUID(), cursor: ['a', 'c', 'b', 'undo-b'][index],
+      previousCursor: [null, 'a', 'c', 'b'][index], change,
+    })),
+  })
+  const prefix = snapshot.changes.slice(0, 3)
+  const name = crypto.randomUUID()
+  const store = await SyncStore.open(name)
+  const session = await store.activate(ownerA)
+  await store.applyPull(session, {
+    schemaVersion: 1, fromCursor: null, nextCursor: 'b', hasMore: true, changes: prefix,
+  })
+  store.close()
+
+  const reopened = await SyncStore.open(name)
+  try {
+    const checkpoint = await reopened.read(session)
+    expect(checkpoint).toMatchObject({ cursor: 'b', journal: prefix, pending: [] })
+    const previewAt = Date.parse('2026-01-10T12:00:00Z')
+    const [onlyA, control] = (await replayMemory(prefix.slice(0, 2), [], previewAt)).units
+    const [withB] = (await replayMemory(checkpoint.journal, [], previewAt)).units
+    expect(withB.card).toMatchObject({ reps: 2, dueMs: 1767960000000 })
+    await reopened.applyPull(session, {
+      schemaVersion: 1, fromCursor: checkpoint.cursor, nextCursor: snapshot.cursor, hasMore: false,
+      changes: snapshot.changes.slice(prefix.length),
+    })
+    const local = await reopened.read(session)
+    expect(local).toMatchObject({ cursor: snapshot.cursor, journal: snapshot.changes, pending: [] })
+    const resumed = await replayMemory(local.journal, [], previewAt)
+    const full = await replayMemory(snapshot.changes, [], previewAt)
+    expect(resumed).toEqual(full)
+    const [target, unchanged] = resumed.units
+    expect(target.card).toEqual(onlyA.card)
+    expect(target.card).toMatchObject({ reps: 1, dueMs: 1767269400000 })
+    expect(target.evidence).toEqual(onlyA.evidence)
+    expect(target.history).toMatchObject([
+      { eventId: a.eventId, applied: true, invalidated: null },
+      { eventId: b.eventId, applied: false, invalidated: 'undo' },
+    ])
+    expect(unchanged).toEqual(control)
+  } finally {
+    reopened.close()
+  }
 })
 
 test('reopens a durable queue, retries the exact event, and clears only an acknowledged ID', async () => {

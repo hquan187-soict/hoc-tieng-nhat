@@ -45,3 +45,6 @@ python3 -B scripts/check_p09_restore_http.py --web
 python3 -B scripts/check_p09_restore_http.py --legacy
 python3 -B scripts/check_p09_restore_http.py --ios
 python3 -B scripts/check_p09_restore_http.py --ios-revoked
+python3 -B scripts/check_p09_restore_http.py --ios-retention
+python3 -B scripts/check_p09_restore_http.py --ios-recall-modes
+python3 -B scripts/check_p09_restore_http.py --ios-undo

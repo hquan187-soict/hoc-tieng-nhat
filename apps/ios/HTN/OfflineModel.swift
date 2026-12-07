@@ -28,6 +28,9 @@ final class OfflineModel: ObservableObject {
     private let network = NWPathMonitor()
     private var started = false
     private var authenticatedSyncPending = false
+    #if DEBUG && targetEnvironment(simulator)
+    private var fixturePreviewAtMs: Int64?
+    #endif
 
     func open() async {
         guard !started else { return }
@@ -42,6 +45,9 @@ final class OfflineModel: ObservableObject {
                let id = UUID(uuidString: arguments[index + 1]) {
                 testID = id
                 online = arguments.contains("--htn-uitest-loopback")
+                if let clock = arguments.firstIndex(of: "--htn-uitest-preview-ms"), arguments.indices.contains(clock + 1) {
+                    fixturePreviewAtMs = Int64(arguments[clock + 1])
+                }
                 folder = folder.appendingPathComponent("HTN-P08-UITest", isDirectory: true)
                     .appendingPathComponent(id.uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -73,9 +79,15 @@ final class OfflineModel: ObservableObject {
         guard let store = reviewStore, let session else { return }
         do {
             let rows = try await store.read(session)
+            let currentMs = Int64(Date().timeIntervalSince1970 * 1000)
+            #if DEBUG && targetEnvironment(simulator)
+            let previewAtMs = fixturePreviewAtMs ?? currentMs
+            #else
+            let previewAtMs = currentMs
+            #endif
             let value = try MemoryEngine.replay(rows.journal,
                 pending: rows.pending.filter { $0.rejection == nil }.map(\.event),
-                previewAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+                previewAtMs: previewAtMs)
             let savedPack: KnowledgePack?
             if let version = rows.quickReview?.version, pack?.version != version {
                 savedPack = try await content?.archived(version: version)

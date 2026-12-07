@@ -184,6 +184,87 @@ private func fixtureDirectory() throws -> URL {
     #expect(saved.journal.compactMap(\.change.event).map(\.eventId) == ids)
 }
 
+@Test func undoReplayFromSavedSQLiteCursorMatchesFullReplay() async throws {
+    let directory = try fixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("sync.sqlite")
+    let deviceId = UUID().uuidString.lowercased()
+    let cursors = ["a", "c", "b", "undo-b"]
+    let reviews = [
+        ("fixture-unit", "2026-01-01T12:00:00Z"),
+        ("fixture-unit-v2", "2026-01-01T13:00:00Z"),
+        ("fixture-unit", "2026-01-02T12:00:00Z")
+    ].enumerated().map { index, fixture -> SyncReviewEvent in
+        var event = SyncReviewEvent(eventId: UUID().uuidString.lowercased(), memoryUnitId: fixture.0,
+            occurredAt: fixture.1, schedulerConfigId: MemoryEngine.defaultConfigId,
+            contentVersion: 2, outcome: .correctIndependent, rating: 3, mode: .recall)
+        event.deviceSequence = index + 1
+        return event
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    var changes: [[String: Any]] = try reviews.map { event in
+        ["type": "review.completed", "deviceId": deviceId,
+         "event": try JSONSerialization.jsonObject(with: encoder.encode(event))]
+    }
+    changes.append(["type": "review.invalidated", "targetEventId": reviews[2].eventId, "reason": "undo"])
+    let entries: [[String: Any]] = changes.enumerated().map { index, change in
+        ["changeId": UUID().uuidString.lowercased(), "cursor": cursors[index],
+         "previousCursor": index == 0 ? NSNull() : cursors[index - 1] as Any, "change": change]
+    }
+    let decoder = JSONDecoder()
+    let snapshot = try decoder.decode(SyncSnapshot.self, from: JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 1, "cursor": cursors[3], "changes": entries
+    ]))
+    let beforeUndo = SyncPullPage(schemaVersion: 1, fromCursor: nil, nextCursor: cursors[2],
+                                  changes: Array(snapshot.changes.prefix(3)), hasMore: true)
+    let undo = SyncPullPage(schemaVersion: 1, fromCursor: cursors[2], nextCursor: cursors[3],
+                            changes: Array(snapshot.changes.suffix(1)), hasMore: false)
+    let session: SyncSession
+    weak var writer: SQLiteSyncStore?
+    do {
+        let store = try SQLiteSyncStore(url: url)
+        writer = store
+        session = try await store.activate(ownerId: accountA)
+        try await store.apply(beforeUndo, in: session)
+    }
+    #expect(writer == nil)
+
+    let reopened = try SQLiteSyncStore(url: url)
+    #expect(try await reopened.resumeLocal() == session)
+    let checkpoint = try await reopened.read(session)
+    #expect(checkpoint.cursor == cursors[2])
+    #expect(checkpoint.journal == beforeUndo.changes)
+    #expect(checkpoint.pending.isEmpty)
+    let previewAtMs: Int64 = 1768046400000
+    let baseline = try MemoryEngine.replay(Array(checkpoint.journal.prefix(2)), previewAtMs: previewAtMs)
+    let withB = try MemoryEngine.replay(checkpoint.journal, previewAtMs: previewAtMs)
+    #expect(withB.units.first?.card?.dueMs == 1767960000000)
+    #expect(withB.units.first?.card?.reps == 2)
+
+    try await reopened.apply(undo, in: session)
+    let saved = try await reopened.read(session)
+    #expect(saved.cursor == snapshot.cursor)
+    #expect(saved.journal == snapshot.changes)
+    #expect(saved.pending.isEmpty)
+    let resumed = try MemoryEngine.replay(saved.journal, previewAtMs: previewAtMs)
+    let full = try MemoryEngine.replay(snapshot.changes, previewAtMs: previewAtMs)
+    #expect(try encoder.encode(resumed) == encoder.encode(full))
+    let target = try #require(resumed.units.first)
+    let onlyA = try #require(baseline.units.first)
+    #expect(target.card == onlyA.card)
+    #expect(target.card?.dueMs == 1767269400000)
+    #expect(target.card?.reps == 1)
+    #expect(try encoder.encode(target.preview) == encoder.encode(onlyA.preview))
+    #expect(try encoder.encode(target.evidence) == encoder.encode(onlyA.evidence))
+    #expect(target.history.map(\.eventId) == [reviews[0].eventId, reviews[2].eventId])
+    #expect(target.history.map(\.applied) == [true, false])
+    #expect(target.history.map(\.invalidated) == [nil, "undo"])
+    #expect(resumed.units.count == 2)
+    #expect(resumed.units.last?.memoryUnitId == "fixture-unit-v2")
+    #expect(try encoder.encode(resumed.units.last) == encoder.encode(baseline.units.last))
+}
+
 @Test func opensP02SQLiteAndPreservesStoredReviewsWhenVersionIsUnsupported() async throws {
     let fixture = try Fixture.load()
     let directory = try fixtureDirectory()

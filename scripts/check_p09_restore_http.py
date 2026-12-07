@@ -23,6 +23,9 @@ from drill_p09_backup import (
     capture, claims, database, drill, encode, event, push, sql, user_rows,
 )
 
+RETENTION_OWNER = "90000000-0000-4000-8000-000000000012"
+RETENTION_SESSION = "90000000-0000-4000-8000-000000000013"
+
 
 def fixture_bearer(owner, session):
     payload = urlsafe_b64encode(encode({"sub": owner, "session_id": session})).decode().rstrip("=")
@@ -68,7 +71,8 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 return
             body = json.loads(self.rfile.read(size))
             if web and self.path == "/auth/v1/token?grant_type=password":
-                owner = {"p09@fixture.example.invalid": OWNER, "p09-other@fixture.example.invalid": OTHER}.get(body.get("email"))
+                owner = {"p09@fixture.example.invalid": OWNER, "p09-other@fixture.example.invalid": OTHER,
+                         "p09-retention@fixture.example.invalid": RETENTION_OWNER}.get(body.get("email"))
                 if not owner or body.get("password") != "fixture-only":
                     self.send_error(401)
                     return
@@ -124,7 +128,9 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                     call = f"public.htn_memory_invalidate_question({sql_json(body)}->>'p_revision')"
                 self.reply(sql(container, claims(call, owner, session, aal="aal2")).encode())
                 return
-            if rpc not in ("htn_sync_read", "htn_sync_push"):
+            if rpc not in ("htn_sync_read", "htn_sync_push") and not (
+                web and rpc in ("htn_memory_undo", "htn_memory_configure")
+            ):
                 self.send_error(404)
                 return
             if revoked_events and rpc == "htn_sync_read" and owner == OWNER and not empty_snapshot_sent:
@@ -139,6 +145,10 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
             value = sql_json(body)
             if rpc == "htn_sync_read":
                 call = "public.htn_sync_read((p->>'p_cursor')::uuid, (p->>'p_snapshot')::boolean, coalesce((p->>'p_retained')::boolean,false))"
+            elif rpc == "htn_memory_undo":
+                call = "public.htn_memory_undo((p->>'p_event_id')::uuid)"
+            elif rpc == "htn_memory_configure":
+                call = "public.htn_memory_configure((p->>'p_id')::uuid, (p->>'p_retention')::numeric)"
             else:
                 call = "public.htn_sync_push((p->>'p_device_id')::uuid, (p->>'p_batch_id')::uuid, p->'p_events')"
             statement = claims(f"{call} FROM (SELECT {value} AS p) AS args", owner, session)
@@ -323,14 +333,29 @@ def check_legacy(work):
             print("PASS E12-01 old outbox payload keeps event ID, contentVersion, owner and device across Push/retry")
 
 
-def check_web(work, ios=False, revoked=False):
+def check_web(work, ios=False, revoked=False, retention=False, recall_modes=False, undo=False):
     with database("web") as container:
         sql(container, "GRANT DELETE ON auth.sessions TO postgres;", role="supabase_admin")
         sql(container, user_rows(OWNER, NEW_SESSION) + user_rows(OTHER, OTHER_SESSION))
+        if not ios:
+            sql(container, user_rows(RETENTION_OWNER, RETENTION_SESSION))
         sql(container, user_rows(OUTSIDER, OUTSIDER_SESSION) +
             f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
         entries = json.loads((ROOT / "packages/content/fixtures/p06-exercises.json").read_text())
-        if ios:
+        if recall_modes:
+            example = entries[0]
+            entries = [{**example, "id": "p09-ios-recall", "relatedIds": [],
+                        "senses": [{**example["senses"][0], "id": "p09-ios-recall-sense", "unitId": "p09-ios-recall"}],
+                        "questions": [
+                            {"id": "ios-recall-review", "unitId": "p09-ios-recall", "kind": "jp-vn",
+                             "prompt": "架空猫 nghĩa là gì?", "answers": ["meo"], "explanation": "Dữ liệu giả.",
+                             "hints": ["Nghĩ về một con vật.", "Đáp án là meo."]},
+                            {"id": "ios-recall-listen", "unitId": "p09-ios-recall", "kind": "listening",
+                             "prompt": "Nghe từ giả.", "answers": ["meo"], "explanation": "Dữ liệu giả.",
+                             "hints": ["Nghe thử.", "Đáp án là meo."], "audio": "かくうねこ",
+                             "choices": ["meo", "chim"]},
+                        ]}]
+        elif ios and not (retention or undo):
             example = entries[0]
             entries = []
             for name, text, answer in (("bad", "架空猫", "sai rubric"), ("control", "架空鳥", "chim")):
@@ -342,10 +367,31 @@ def check_web(work, ios=False, revoked=False):
                                                "hints": ["Goi y mot", "Goi y hai"]}]})
         version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
         sql(container, f"UPDATE htn_private.content_state SET active = {version}, generation = 1;")
-        revision = f"p06-{version}-p09-ios-bad" if ios and not revoked else None
+        revision = f"p06-{version}-p09-ios-bad" if ios and not (revoked or retention or recall_modes or undo) else None
         denied = [] if revoked else None
-        with upstream(container, web=True, invalidated_revision=revision, revoked_events=denied) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787):
+        with upstream(container, web=True, invalidated_revision=revision, revoked_events=denied) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787) as url:
             if ios:
+                if recall_modes or undo:
+                    test_name = "testOrderedUndoAfterRelaunch" if undo else "testAssistedAndPassiveRecall"
+                    env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/" + test_name}
+                    subprocess.run(["bash", "scripts/verify_ios_ui.sh"], cwd=ROOT, env=env, check=True, timeout=240)
+                    return
+                if retention:
+                    for index, day in enumerate((1, 2, 5), start=1):
+                        item = {**event(index), "occurredAt": f"2026-01-{day:02d}T12:00:00Z",
+                                "schedulerConfigId": "00000000-0000-4000-8000-000000000006",
+                                "contentVersion": 2, "mode": "recall", "responseTimeMs": 250}
+                        assert request(url, SYNC + "push", {"batchId": str(uuid4()), "deviceId": DEVICE,
+                                                           "events": [item]})["accepted"] == [item["eventId"]]
+                    test_name = "testRetentionPreviewMatchesWebAfterRelaunch"
+                    env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/" + test_name}
+                    subprocess.run(["bash", "scripts/verify_ios_ui.sh"], cwd=ROOT, env=env, check=True, timeout=240)
+                    memory = request(url, SYNC + "memory")
+                    assert memory["config"]["retention"] == 0.97
+                    assert memory["units"][0]["card"]["dueMs"] == 1768824000000
+                    assert memory["units"][0]["card"]["reps"] == 4
+                    print("PASS Worker final retention=0.97, dueMs=1768824000000, reps=4")
+                    return
                 test_name = "testRevokedSessionKeepsPendingReviewsAfterRelaunch" if revoked else "testInvalidatedExamScoreAfterSync"
                 env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/" + test_name}
                 subprocess.run(["bash", "scripts/verify_ios_ui.sh"], cwd=ROOT, env=env, check=True, timeout=240)
@@ -368,6 +414,7 @@ def check_web(work, ios=False, revoked=False):
                 return
             env = {**os.environ, "HTN_P09_WEB_DB": container, "HTN_P09_WEB_OWNER": OWNER,
                    "HTN_P09_WEB_OTHER": OTHER, "HTN_P09_WEB_TOKEN": FIXTURE_BEARER.removeprefix("Bearer "),
+                   "HTN_P09_RETENTION_OWNER": RETENTION_OWNER,
                    "HTN_P09_CONTENT_ADMIN": fixture_bearer(OUTSIDER, OUTSIDER_SESSION)}
             subprocess.run(["pnpm", "--filter", "@htn/web", "test:e2e"], cwd=ROOT, env=env, check=True, timeout=150)
 
@@ -378,12 +425,16 @@ if __name__ == "__main__":
     mode.add_argument("--web", action="store_true", help="run the browser workflow")
     mode.add_argument("--ios", action="store_true", help="run the iPhone Simulator exam workflow")
     mode.add_argument("--ios-revoked", action="store_true", help="run the iPhone Simulator session revocation workflow")
+    mode.add_argument("--ios-retention", action="store_true", help="run the iPhone Simulator retention workflow")
+    mode.add_argument("--ios-recall-modes", action="store_true", help="run the iPhone Simulator assisted and passive recall workflow")
+    mode.add_argument("--ios-undo", action="store_true", help="run the iPhone Simulator ordered Undo workflow")
     mode.add_argument("--legacy", action="store_true", help="run the pre-migration sync workflow")
     args = parser.parse_args()
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="p09-restore-http-", dir=ROOT / "build") as path:
-        if args.web or args.ios or args.ios_revoked:
-            check_web(Path(path), ios=args.ios or args.ios_revoked, revoked=args.ios_revoked)
+        if args.web or args.ios or args.ios_revoked or args.ios_retention or args.ios_recall_modes or args.ios_undo:
+            check_web(Path(path), ios=not args.web, revoked=args.ios_revoked,
+                      retention=args.ios_retention, recall_modes=args.ios_recall_modes, undo=args.ios_undo)
         elif args.legacy:
             check_legacy(Path(path))
         else:
