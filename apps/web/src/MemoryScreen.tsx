@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
+import { exerciseMode, exercises } from '@htn/content'
 import { PRIMARY_RATINGS } from '@htn/fsrs'
 import { reviewTimeMs } from '@htn/contracts'
 import type { MemoryProjection } from '@htn/fsrs'
 import { accountRequest } from './auth'
+import { loadPack } from './content'
 import type { useAccount } from './use-account'
+import { newStudyDraft, updateDraft } from './workspace'
+import type { Workspace } from './workspace'
 
 type Account = ReturnType<typeof useAccount>
 const ratingLabels = ['','Học lại','Khó','Tốt','Dễ']
@@ -16,12 +20,15 @@ const rehab = {
   recall_practice: 'Ôn lại bằng một câu khác.',
 }
 
-export function MemoryScreen({ account, online }: { account: Account; online: boolean }) {
+export function MemoryScreen({ account, workspace, online }: { account: Account; workspace: Workspace; online: boolean }) {
+  const navigate = useNavigate()
   const [memory, setMemory] = useState<MemoryProjection>()
   const [retention, setRetention] = useState(90)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<ReactNode>('')
   const requestedConfig = useRef<{ retention: number; id: string } | undefined>(undefined)
+  const practiceRequest = useRef<AbortController | undefined>(undefined)
+  const [practiceNotice, setPracticeNotice] = useState<{ unitId: string; message: ReactNode }>()
 
   function update(data: Awaited<ReturnType<Account['memory']>>) {
     if (data) {
@@ -42,7 +49,7 @@ export function MemoryScreen({ account, online }: { account: Account; online: bo
     }, () => {
       if (active) setStatus('Chưa đọc được lịch sử cục bộ.')
     })
-    return () => { active = false }
+    return () => { active = false; practiceRequest.current?.abort(); practiceRequest.current = undefined }
   }, [account.owner?.ownerId])
 
   async function run(action: () => Promise<unknown>) {
@@ -56,6 +63,52 @@ export function MemoryScreen({ account, online }: { account: Account; online: bo
       setStatus('Yêu cầu chưa hoàn tất. Thử đồng bộ để kiểm tra lịch sử.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function practice(unit: MemoryProjection['units'][number], later: boolean) {
+    if (!online || !workspace.ready || practiceRequest.current) return
+    const request = new AbortController()
+    practiceRequest.current = request
+    const unitId = unit.memoryUnitId
+    const notice = (message: ReactNode) => setPracticeNotice({ unitId, message })
+    notice('Đang tìm câu luyện thay thế…')
+    try {
+      const [pack, history] = await Promise.all([loadPack(), account.exerciseHistory()])
+      if (request.signal.aborted) return
+      const events = new Map(history.map(({ event }) => [event.eventId.toLowerCase(), event]))
+      const originals = unit.history.filter((row) => !row.invalidated && row.atMs !== null && row.mode === 'recall'
+        && (row.outcome === 'incorrect' || row.outcome === 'correct_assisted')).map(({ eventId }) => {
+        const event = events.get(eventId.toLowerCase())
+        const prefix = `p06-${event?.contentVersion}-`
+        return event?.questionRevisionId?.startsWith(prefix) ? event.questionRevisionId.slice(prefix.length) : undefined
+      })
+      // Without an original question ID, the same question could return in a newer release.
+      const question = pack && originals.length && originals.every(Boolean)
+        ? exercises(pack).find((item) => item.unitId === unitId && exerciseMode(item) === 'recall'
+          && !originals.includes(item.id))
+        : undefined
+      if (!question) {
+        notice('Chưa có câu luyện thay thế cho mục này.')
+        return
+      }
+
+      const draft = { ...newStudyDraft([question], false, 'Luyện lại'), reviewPractice: true as const }
+      let draftId = draft.id
+      await workspace.update((prior) => {
+        const existing = Object.values(prior.drafts).find((item) => item.reviewPractice
+          && item.questionIds[0] === question.revisionId && !item.results.length)
+        draftId = existing?.id ?? draft.id
+        return existing ? prior : updateDraft(prior, draft)
+      })
+      if (request.signal.aborted) return
+      const link = '/hoc?nhap=' + encodeURIComponent(draftId)
+      if (later) notice(<>Đã lưu bài luyện. <Link to={link}>Mở bài đã lưu</Link></>)
+      else navigate(link)
+    } catch {
+      if (!request.signal.aborted) notice('Chưa chuẩn bị được bài luyện. Hãy thử lại.')
+    } finally {
+      if (practiceRequest.current === request) practiceRequest.current = undefined
     }
   }
 
@@ -99,7 +152,14 @@ export function MemoryScreen({ account, online }: { account: Account; online: bo
               Nhầm với {pair.memoryUnitId} · {pair.count} lần · lần cuối {dates.format(pair.lastAtMs)}
             </p>
           ))}
-          {unit.evidence.rehabilitation && <p>{rehab[unit.evidence.rehabilitation]}</p>}
+          {unit.evidence.rehabilitation && <>
+            <p>{rehab[unit.evidence.rehabilitation]}</p>
+            <div className="actions">
+              <button type="button" disabled={!online || !workspace.ready} onClick={() => void practice(unit, false)}>Luyện ngay</button>
+              <button type="button" disabled={!online || !workspace.ready} onClick={() => void practice(unit, true)}>Luyện sau</button>
+            </div>
+            {practiceNotice?.unitId === unit.memoryUnitId && <p role="status">{practiceNotice.message}</p>}
+          </>}
           <ul>
             {unit.preview.filter(({ rating }) => PRIMARY_RATINGS.some((value) => rating === value)).map(({ rating, dueMs }) => (
               <li key={rating}>{ratingLabels[rating]} · {dates.format(dueMs)}</li>

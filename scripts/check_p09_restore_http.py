@@ -2,7 +2,7 @@
 """Run the product Worker over loopback against restored PostgreSQL fixtures."""
 
 from argparse import ArgumentParser
-from base64 import b64encode, urlsafe_b64encode
+from base64 import urlsafe_b64encode
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,13 +14,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from drill_p09_backup import (
     DEVICE, FIXTURE_ISSUER, MIGRATIONS, NEW_SESSION, OTHER, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT,
-    capture, claims, database, drill, encode, event, push, sql, user_rows,
+    capture, claims, database, drill, encode, event, push, sql, sql_json, user_rows,
 )
 
 RETENTION_OWNER = "90000000-0000-4000-8000-000000000012"
@@ -36,11 +37,6 @@ FIXTURE_BEARER = fixture_bearer(OWNER, NEW_SESSION)
 FIXTURE_PUBLISHABLE = "public-p09-loopback-fixture"
 SYNC = "/api/v1/sync/"
 HTTP = build_opener(ProxyHandler({}))
-
-
-def sql_json(value):
-    payload = b64encode(encode(value)).decode("ascii")
-    return f"convert_from(decode('{payload}','base64'),'UTF8')::jsonb"
 
 
 @contextmanager
@@ -241,7 +237,7 @@ def request(url, path, body=None):
         return json.load(response)
 
 
-def check_restored(work, container, metadata, data):
+def check_restored(work, container, metadata, data, later_cursor):
     generation = metadata["generation"]
     journal = data["review_journal"]
     tail = metadata["cursor"]
@@ -257,6 +253,16 @@ def check_restored(work, container, metadata, data):
             "schemaVersion": 1, "fromCursor": first_cursor, "changes": changes[1:], "nextCursor": tail, "hasMore": False,
         }
         print(f"HTTP PASS generation={generation} resume from saved cursor", flush=True)
+        try:
+            request(url, SYNC + "pull?" + urlencode({"cursor": later_cursor}))
+        except HTTPError as response:
+            with response:
+                assert response.code == 400 and json.load(response) == {"code": "INVALID_CURSOR"}
+                assert response.headers["Cache-Control"] == "no-store"
+        else:
+            raise AssertionError("restored database accepted a cursor newer than the recovered generation")
+        assert capture(container) == data
+        print(f"HTTP PASS generation={generation} rejects later cursor without changing restored rows", flush=True)
         reviews = data["review_event"]
         payload = {"deviceId": DEVICE, "batchId": str(uuid4()), "events": [row["body"] for row in reviews]}
         assert request(url, SYNC + "push", payload) == {

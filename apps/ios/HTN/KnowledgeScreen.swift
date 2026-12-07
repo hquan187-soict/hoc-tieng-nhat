@@ -32,6 +32,7 @@ struct KnowledgeScreen: View {
                     if model.pack != nil {
                         Button("Khôi phục bản trước") { Task { await model.rollback() } }.disabled(model.downloading)
                         Button("Xuất gói ra Tệp") { Task {
+                            exportStatus = ""
                             do {
                                 guard let data = try await model.content?.exportActive() else { return }
                                 exported = PackDocument(data: data)
@@ -81,10 +82,20 @@ struct KnowledgeScreen: View {
                 Button("Tải và xác minh") { download() }
             } message: { Text("Nếu tải hoặc kiểm tra lỗi, bạn vẫn dùng được bản hiện tại.") }
             .fileExporter(isPresented: $showExport, document: exported, contentType: .json,
-                          defaultFilename: "htn-hoc-lieu") { result in
-                if case .failure = result { exportStatus = "Chưa xuất được gói." }
+                          defaultFilename: exportFilename) { result in
+                switch result {
+                case .success: exportStatus = "Đã lưu gói học liệu vào Tệp."
+                case .failure: exportStatus = "Chưa lưu được gói học liệu vào Tệp. Thử lại."
+                }
             }
         }
+    }
+
+    private var exportFilename: String {
+        #if DEBUG
+        if let filename = ProcessInfo.processInfo.environment["HTN_UI_TEST_EXPORT"] { return filename }
+        #endif
+        return "htn-hoc-lieu"
     }
 
     private func download() {
@@ -100,7 +111,14 @@ private struct PackDocument: FileDocument {
         guard let contents = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
         data = contents
     }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HTN_UI_TEST_FAIL_EXPORT"] == "1" {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        #endif
+        return FileWrapper(regularFileWithContents: data)
+    }
 }
 
 private struct KnowledgeDetail: View {

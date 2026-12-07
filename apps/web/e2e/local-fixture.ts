@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
+import type { ContentEntry } from '@htn/content'
 
-const ownerId = '81000000-0000-4000-8000-000000000001'
+export const ownerId = '81000000-0000-4000-8000-000000000001'
 const sessionId = '82000000-0000-4000-8000-000000000001'
 export const fixtureIssuer = 'http://127.0.0.1:54321/auth/v1'
 const claims = { iss: fixtureIssuer, aud: 'authenticated', sub: ownerId, session_id: sessionId, role: 'authenticated', aal: 'aal2' }
@@ -27,7 +28,15 @@ function invoke(expression: string, authenticated = true) {
 }
 
 export function publishFixture() {
-  const entries = JSON.parse(readFileSync(new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const entries: ContentEntry[] = JSON.parse(readFileSync(new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const longQuestion = entries[0].questions!.find(({ kind }) => kind === 'jp-vn')!
+  longQuestion.prompt += ' Đây là bài luyện giả về một nhân vật vẽ một con vật cho cuốn truyện của mình. ' +
+    'Trong bản phác thảo, con vật có chiếc đuôi dài và đôi tai nhọn. Khi bạn của nhân vật hỏi đã gặp nó ở đâu, ' +
+    'người vẽ giải thích rằng nó chỉ xuất hiện trong câu chuyện. Cả hai đọc tên nhân vật trong bản phác thảo, ' +
+    'rồi quyết định giữ nguyên tên đó khi viết đoạn mở đầu. Hãy trả lời bằng cụm từ tiếng Việt tương ứng.'
+  longQuestion.hints[0] += ' Đọc tên ở đầu câu và chú ý rằng con vật trong truyện chỉ do người vẽ nghĩ ra. ' +
+    'Tên cần giải thích có hai phần. Một phần chỉ loài vật, còn phần kia cho biết nó xuất phát từ trí tưởng tượng. ' +
+    'Đọc lại tình huống trong câu hỏi, viết phần nháp để kiểm tra bạn đã giữ đúng cả hai ý, rồi tiếp tục khi đã sẵn sàng.'
   const grammar = structuredClone(entries[2])
   Object.assign(grammar, {
     id: 'p07-fixture-grammar-compare', text: '起きます', readings: ['おきます'], romaji: ['okimasu'],
@@ -35,6 +44,16 @@ export function publishFixture() {
     senses: [{ id: 'p07-fixture-awake', unitId: 'p07-fixture-awake-unit', meaningKey: 'get-up-fixture', meaning: 'Thức dậy' }],
   })
   entries.push(grammar)
+  const kanji = entries[1]
+  for (const [name, text, reading, romaji, meaning] of [
+    ['bird', '鳥', 'とり', 'tori', 'Ký tự mẫu cho thẻ chim'],
+    ['dog', '犬', 'いぬ', 'inu', 'Ký tự mẫu cho thẻ chó'],
+  ]) {
+    const id = 'p09-fixture-kanji-' + name
+    entries.push({ ...kanji, id, text, readings: [reading], romaji: [romaji],
+      senses: [{ id: id + '-sense', unitId: id + '-unit', meaningKey: name + '-fixture', meaning }],
+    })
+  }
   sql(`INSERT INTO auth.users(id) VALUES ('${ownerId}') ON CONFLICT DO NOTHING;
     INSERT INTO auth.sessions(id,user_id) VALUES ('${sessionId}','${ownerId}') ON CONFLICT DO NOTHING;
     INSERT INTO htn_private.account_access(user_id,is_admin) VALUES ('${ownerId}',true) ON CONFLICT DO NOTHING;`)

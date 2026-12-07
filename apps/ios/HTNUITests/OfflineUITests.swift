@@ -1,6 +1,16 @@
 import XCTest
 
 final class OfflineUITests: XCTestCase {
+    private func enterFixtureEmail(_ field: XCUIElement) {
+        let address = "p09@fixture.example.invalid"
+        field.tap()
+        let firstCharacter = String(address.prefix(1))
+        field.typeText(firstCharacter)
+        XCTAssertEqual(field.value as? String, firstCharacter)
+        field.typeText(String(address.dropFirst()))
+        XCTAssertEqual(field.value as? String, address)
+    }
+
     private func api(_ path: String, body: [String: Any]? = nil, token: String? = nil,
                      expectedStatus: Int = 200) async throws -> [String: Any] {
         var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:8787/api/v1/" + path)))
@@ -57,8 +67,7 @@ final class OfflineUITests: XCTestCase {
             app.tabBars.buttons["Cá nhân"].tap()
             let email = app.textFields["Email"]
             XCTAssertTrue(email.waitForExistence(timeout: 8))
-            email.tap()
-            email.typeText(credentials["email"]!)
+            enterFixtureEmail(email)
             let password = app.secureTextFields["Mật khẩu"]
             password.tap()
             password.typeText(credentials["password"]!)
@@ -144,8 +153,7 @@ final class OfflineUITests: XCTestCase {
         app.tabBars.buttons["Cá nhân"].tap()
         let email = app.textFields["Email"]
         XCTAssertTrue(email.waitForExistence(timeout: 8))
-        email.tap()
-        email.typeText("p09@fixture.example.invalid")
+        enterFixtureEmail(email)
         let password = app.secureTextFields["Mật khẩu"]
         password.tap()
         password.typeText("fixture-only")
@@ -272,8 +280,7 @@ final class OfflineUITests: XCTestCase {
             app.tabBars.buttons["Cá nhân"].tap()
             let email = app.textFields["Email"]
             XCTAssertTrue(email.waitForExistence(timeout: 8))
-            email.tap()
-            email.typeText("p09@fixture.example.invalid")
+            enterFixtureEmail(email)
             let password = app.secureTextFields["Mật khẩu"]
             password.tap()
             password.typeText("fixture-only")
@@ -496,8 +503,7 @@ final class OfflineUITests: XCTestCase {
             app.tabBars.buttons["Cá nhân"].tap()
             let email = app.textFields["Email"]
             XCTAssertTrue(email.waitForExistence(timeout: 8))
-            email.tap()
-            email.typeText("p09@fixture.example.invalid")
+            enterFixtureEmail(email)
             let password = app.secureTextFields["Mật khẩu"]
             password.tap()
             password.typeText("fixture-only")
@@ -554,8 +560,7 @@ final class OfflineUITests: XCTestCase {
         func login() {
             let email = app.textFields["Email"]
             XCTAssertTrue(email.waitForExistence(timeout: 8))
-            email.tap()
-            email.typeText("p09@fixture.example.invalid")
+            enterFixtureEmail(email)
             let password = app.secureTextFields["Mật khẩu"]
             password.tap()
             password.typeText("fixture-only")
@@ -617,6 +622,57 @@ final class OfflineUITests: XCTestCase {
         let former = app.staticTexts["Chưa đúng · Bản 3"]
         if !former.isHittable { app.swipeUp() }
         XCTAssertTrue(former.waitForExistence(timeout: 8))
+    }
+
+    func testExportWriteFailureKeepsPackAndCanRetry() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let id = UUID().uuidString
+        app.launchArguments = ["--htn-uitest", id]
+        app.launchEnvironment = ["HTN_UI_TEST_EXPORT": "htn-e09-fixture-" + id, "HTN_UI_TEST_FAIL_EXPORT": "1"]
+        app.launch()
+        app.tabBars.buttons["Học"].tap()
+        app.buttons["Cài gói thử P08"].tap()
+        let pack = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Bản ")).firstMatch
+        XCTAssertTrue(pack.waitForExistence(timeout: 8))
+        let packLabel = pack.label
+        let export = app.buttons["Xuất gói ra Tệp"]
+        let error = app.staticTexts["Chưa lưu được gói học liệu vào Tệp. Thử lại."]
+        let saved = app.staticTexts["Đã lưu gói học liệu vào Tệp."]
+        func saveLocally() {
+            let local = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["On My iPhone", "Trên iPhone"])).firstMatch
+            let localRoot = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@",
+                "DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage,")).firstMatch
+            XCTAssertTrue(localRoot.waitForExistence(timeout: 8))
+            if local.isHittable { local.tap() }
+            let save = app.buttons.matching(NSPredicate(format: "label IN %@ AND identifier != %@",
+                ["Save", "Lưu", "Add", "Thêm", "Move", "Di chuyển", "Copy", "Sao chép"], "OverflowBarButtonItem")).firstMatch
+            XCTAssertTrue(save.waitForExistence(timeout: 8))
+            save.tap()
+        }
+
+        export.tap()
+        if !error.waitForExistence(timeout: 2) { saveLocally() }
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertFalse(saved.exists)
+        XCTAssertEqual(pack.label, packLabel)
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "E09-03 synthetic file write failure"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "HTN_UI_TEST_FAIL_EXPORT")
+        app.launch()
+        app.tabBars.buttons["Học"].tap()
+        XCTAssertTrue(pack.waitForExistence(timeout: 8))
+        XCTAssertEqual(pack.label, packLabel)
+        export.tap()
+        saveLocally()
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        XCTAssertFalse(error.exists)
+        XCTAssertEqual(pack.label, packLabel)
+        print("PASS E09-03 fixture export htn-e09-fixture-\(id)")
     }
 
     func testBedtimeNotificationOpensReviewAndKeepsPausedSession() {

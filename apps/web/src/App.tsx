@@ -80,13 +80,14 @@ function SearchPalette({ online, trigger, onClose }: { online: boolean; trigger:
           }} />
       </label>
     </form>
+    <div role="status">{!online ? <p>Mất kết nối. Bạn vẫn có thể tìm trang. Kết nối lại để tìm học liệu.</p>
+      : failed ? <p>Chưa tải được kết quả học liệu.</p> : null}</div>
     <ul>
       {pages.map((page) => <li key={page.path}><Link to={page.path} onClick={onClose}>{page.label}</Link></li>)}
       {matches.map((entry) => <li key={entry.id}><Link to={'/kham-pha/' + entry.id} onClick={onClose}>
         <bdi lang="ja">{entry.text}</bdi> · {entry.senses[0].meaning}</Link></li>)}
     </ul>
-    {failed && online && <p role="status">Chưa tải được kết quả học liệu.</p>}
-    {!pages.length && !matches.length && <p>Không có kết quả.</p>}
+    {online && !pages.length && !matches.length && <p>Không có kết quả.</p>}
   </dialog>
 }
 
@@ -162,7 +163,7 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
           <Route path="/admin" element={<AdminScreen account={account} />} />
           <Route path="/components" element={<ComponentDemo />} />
           <Route path="/kham-pha/*" element={<Explorer workspace={workspace} online={online} />} />
-          <Route path="/on-tap" element={<MemoryScreen account={account} online={online} />} />
+          <Route path="/on-tap" element={<MemoryScreen account={account} workspace={workspace} online={online} />} />
           <Route path="/hoc" element={<ExerciseScreen account={account} workspace={workspace} online={online} />} />
           <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />
         </Routes>

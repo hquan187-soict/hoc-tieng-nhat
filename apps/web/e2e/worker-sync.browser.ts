@@ -446,6 +446,26 @@ test('E02 and CS-06 retain published provenance and exercise history after rollb
 })
 
 test('E04 and E05 measure the schedule and exam results after correcting a bad rubric', async ({ page }) => {
+  const noticeKey = 'p09-content-invalidation-notices'
+  await page.addInitScript((key) => {
+    const record = (channel: string) => {
+      const calls: string[] = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+      sessionStorage.setItem(key, JSON.stringify([...calls, channel]))
+    }
+    window.Notification = new Proxy(window.Notification, {
+      get: (target, property, receiver) => {
+        if (property === 'permission') return 'granted'
+        if (property === 'requestPermission') return async () => 'granted'
+        return Reflect.get(target, property, receiver)
+      },
+      construct: () => {
+        record('Notification')
+        return new EventTarget()
+      },
+    })
+    ServiceWorkerRegistration.prototype.showNotification = async () => record('showNotification')
+  }, noticeKey)
+  const readNotices = () => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? '[]'), noticeKey)
   const [example]: ContentEntry[] = JSON.parse(readFileSync(
     new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
   const entries: ContentEntry[] = ['bad', 'control'].map((name) => {
@@ -466,6 +486,12 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
   }
   const badVersion = await publish(entries)
   await page.goto('/')
+  await page.evaluate(async () => {
+    new Notification('P09 synthetic probe')
+    await ServiceWorkerRegistration.prototype.showNotification('P09 synthetic probe')
+  })
+  expect(await readNotices()).toEqual(['Notification', 'showNotification'])
+  await page.evaluate((key) => sessionStorage.removeItem(key), noticeKey)
   const login = await signIn(page)
   const { accessToken } = await login.json() as { accessToken: string }
   const readMemory = async () => {
@@ -550,6 +576,8 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
   await page.getByRole('link', { name: 'Tiếp tục Làm đề luyện', exact: true }).click()
   await expect.poll(readScore).toBe(expectedScore)
   await expect(page.getByText('Câu giả P09 bad · Đã vô hiệu', { exact: true })).toBeVisible()
+  expect(await readNotices()).toEqual([])
+  console.log(`PASS E04-03 web notice ledger: 2/2 probes recorded; 0 native page notice calls through reload; ${badRevision}; bad ${badReview.eventId}; control ${control.eventId}`)
 
   await page.getByRole('link', { name: 'Tạm dừng' }).click()
   await expect(page.getByText(`Bản ${fixedVersion} · 2 câu`, { exact: true })).toBeVisible()
@@ -885,5 +913,188 @@ test('E04-02 saves retention and isolates response time from FSRS scheduling', a
     previewDefault: before.units[0].preview, previewSaved: configured.units[0].preview,
     newDue: fast.units[0].card?.dueMs, defaultCounterfactualDue: defaultCounterfactual.units[0].card?.dueMs,
     responseTimeMs: [250, 60_000], card: fast.units[0].card,
+  }))
+})
+
+test('E04-04 uses a different recall question for practice now and later without changing config', async ({ page }, info) => {
+  const [example]: ContentEntry[] = JSON.parse(readFileSync(
+    new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const weak = 'p09-weak-a'
+  const otherUnit = 'p09-weak-c'
+  const original = 'p09-weak-original'
+  const alternative = 'p09-weak-alternative'
+  const entries = [weak, otherUnit].map((unitId) => ({
+    ...example, id: unitId, text: unitId === weak ? '架空猫' : '架空鳥', relatedIds: [],
+    senses: [{ ...example.senses[0], id: unitId + '-sense', unitId }],
+    questions: (unitId === weak ? [original, alternative] : ['p09-weak-control']).map((id) => ({
+      id, unitId, kind: 'vn-jp', prompt: 'Câu giả ' + id, answers: [unitId === weak ? '架空猫' : '架空鳥'],
+      explanation: 'Dữ liệu giả.', hints: ['Gợi ý giả', 'Giải thích giả'],
+    })),
+  }))
+  const admin = (body: object) => adminRequest(page, 'admin/content', body)
+  const publish = async (content: typeof entries) => {
+    const { draftId } = await admin({ action: 'import', entries: content })
+    await admin({ action: 'approve', draftId })
+    return (await admin({ action: 'publish', draftId })).version as number
+  }
+  const version = await publish(entries)
+  const revision = (id: string) => `p06-${version}-${id}`
+  await page.goto('/')
+  const login = await signIn(page)
+  const { accessToken } = await login.json() as { accessToken: string }
+  const headers = { Authorization: 'Bearer ' + accessToken }
+  const api = origin + '/api/v1/sync/'
+  const projection = async () => {
+    const response = await page.request.get(api + 'memory', { headers })
+    expect(response.status()).toBe(200)
+    return await response.json() as MemoryProjection
+  }
+  const event = (unit: string, sequence: number, incorrect = false): ReviewEvent => ({
+    schemaVersion: 1, type: 'review.completed', eventId: randomUUID(), memoryUnitId: unit,
+    occurredAt: new Date(Date.UTC(2026, 0, sequence, 12)).toISOString(), deviceSequence: sequence,
+    schedulerConfigId: DEFAULT_SCHEDULER_ID, contentVersion: version, mode: 'recall',
+    outcome: incorrect ? 'incorrect' : 'correct_independent', rating: incorrect ? 1 : 3,
+    questionRevisionId: revision(unit === weak ? original : 'p09-weak-control'),
+    ...(incorrect ? { confusedWithUnitId: otherUnit } : {}),
+  })
+  const events = [event(weak, 1, true), event(weak, 2), event(weak, 3, true), event(otherUnit, 4)]
+  const initial = await projection()
+  const pushed = await page.request.post(pushUrl, { headers, data: { batchId: randomUUID(), deviceId: randomUUID(), events } })
+  expect(pushed.status()).toBe(200)
+  expect(await pushed.json()).toEqual({ accepted: events.map(({ eventId }) => eventId), duplicates: [], rejected: [] })
+
+  await openMemory(page)
+  await memorySync(page).click()
+  const article = (unit: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name: unit, exact: true }) })
+  const target = article(weak)
+  const control = article(otherUnit)
+  await expect(target.getByText('2 sai · 0 có gợi ý · 3 lượt gọi nhớ')).toBeVisible()
+  await expect(target.getByText(/Nhầm với p09-weak-c · 2 lần · lần cuối/)).toBeVisible()
+  await expect(target.getByText('So sánh hai mục đã nhầm.')).toBeVisible()
+  await expect(control.getByText('0 sai · 0 có gợi ý · 1 lượt gọi nhớ')).toBeVisible()
+  await expect(control.getByText(/Nhầm với p09-weak-a/)).toHaveCount(0)
+  const after = await projection()
+  expect(after.units.find(({ memoryUnitId }) => memoryUnitId === weak)?.evidence).toMatchObject({
+    opportunities: 3, incorrect: 2, rehabilitation: 'compare',
+    confusions: [{ memoryUnitId: otherUnit, count: 2, lastAtMs: Date.parse(events[2].occurredAt) }],
+  })
+  expect(after.units.find(({ memoryUnitId }) => memoryUnitId === otherUnit)?.evidence).toMatchObject({
+    opportunities: 1, incorrect: 0, confusions: [], rehabilitation: null,
+  })
+  const submitAlternate = async () => {
+    await expect(page.getByText('Câu giả ' + alternative, { exact: true })).toBeVisible()
+    await expect(page.getByText('Câu giả ' + original, { exact: true })).toHaveCount(0)
+    await page.getByLabel('Câu trả lời tiếng Nhật').fill('架空猫')
+    await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+    await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
+    const pending = (await browserState(page)).pending.map(({ event }) => event)
+      .filter((event) => event.memoryUnitId === weak)
+    expect(pending.at(-1)?.questionRevisionId).toBe(revision(alternative))
+    await page.getByRole('button', { name: 'Tiếp tục' }).click()
+    await page.getByRole('button', { name: 'Về Bài tập' }).click()
+    return pending.at(-1)!.eventId
+  }
+  await target.getByRole('button', { name: 'Luyện ngay', exact: true }).click()
+  const nowEvent = await submitAlternate()
+  await openMemory(page)
+  await target.getByRole('button', { name: 'Luyện sau', exact: true }).click()
+  await expect(target.getByText('Đã lưu bài luyện.')).toBeVisible()
+  await expect(page).toHaveURL(/\/on-tap$/)
+  await page.reload()
+  await signIn(page)
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await page.getByRole('link', { name: 'Tiếp tục Luyện lại' }).click()
+  const laterEvent = await submitAlternate()
+  expect(laterEvent).not.toBe(nowEvent)
+  await openMemory(page)
+  await memorySync(page).click()
+  await expect.poll(() => serverState().events.filter(({ eventId }) => [nowEvent, laterEvent].includes(eventId))
+    .map(({ questionRevisionId }) => questionRevisionId)).toEqual([revision(alternative), revision(alternative)])
+
+  await target.getByRole('button', { name: 'Luyện sau', exact: true }).click()
+  await expect(target.getByText('Đã lưu bài luyện.')).toBeVisible()
+  const savedLink = await target.getByRole('link', { name: 'Mở bài đã lưu' }).getAttribute('href')
+  expect(savedLink).toMatch(/^\/hoc\?nhap=/)
+  const beforeUpdate = serverState()
+  const queuedBeforeUpdate = await browserState(page)
+  const onlyOriginal = entries.map((entry) => ({
+    ...entry, questions: entry.questions.filter(({ id }) => id !== alternative),
+  }))
+  const newVersion = await publish(onlyOriginal)
+  expect(newVersion).toBeGreaterThan(version)
+  const archived = await page.request.get(origin + '/api/v1/content/' + version)
+  expect(archived.status()).toBe(200)
+  expect(await archived.json()).toMatchObject({ version, payload: expect.stringContaining(alternative), invalidQuestionRevisions: [] })
+
+  await page.reload()
+  await signIn(page)
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  const savedDraft = page.getByRole('link', { name: 'Tiếp tục Luyện lại' })
+  await expect(savedDraft).toHaveAttribute('href', savedLink!)
+  await savedDraft.click()
+  await expect(page.getByRole('status').filter({ hasText: 'Câu luyện lại không còn trong bộ bài hiện tại.' })).toBeVisible()
+  await expect(page.getByText('Câu giả ' + alternative, { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Câu giả ' + original, { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('Câu trả lời tiếng Nhật')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Nộp', exact: true })).toHaveCount(0)
+  expect(serverState()).toEqual(beforeUpdate)
+  expect(await browserState(page)).toEqual(queuedBeforeUpdate)
+  await page.screenshot({ path: info.outputPath('p09-e04-saved-practice-withdrawn.png'), fullPage: true })
+  await page.getByRole('link', { name: 'Về Ôn tập', exact: true }).click()
+  await target.getByRole('button', { name: 'Luyện ngay', exact: true }).click()
+  await expect(target.getByText('Chưa có câu luyện thay thế cho mục này.')).toBeVisible()
+  await expect(page).toHaveURL(/\/on-tap$/)
+  await target.getByRole('button', { name: 'Luyện sau', exact: true }).click()
+  await expect(target.getByText('Chưa có câu luyện thay thế cho mục này.')).toBeVisible()
+  await expect(target.getByRole('link', { name: 'Mở bài đã lưu' })).toHaveCount(0)
+
+  const configHash = (config: MemoryProjection['config']) => createHash('sha256').update(JSON.stringify(config)).digest('hex')
+  const final = await projection()
+  expect(after.config).toEqual(initial.config)
+  expect(final.config).toEqual(initial.config)
+  await page.screenshot({ path: info.outputPath('p09-e04-no-alternative.png'), fullPage: true })
+  console.log('E04-04 fixture', JSON.stringify({
+    confusion: [weak, otherUnit], count: 2, denominator: 3,
+    sourceRevision: revision(original), nowRevision: revision(alternative), laterRevision: revision(alternative),
+    onlyOriginalRevision: `p06-${newVersion}-${original}`,
+    savedDraftAfterPublish: 'blocked; journal and pending unchanged',
+    configBefore: configHash(initial.config), configAfter: configHash(final.config),
+  }))
+
+  // Keep the question in the active pack and invalidate its revision through the admin route.
+  const markedVersion = await publish(entries)
+  const markedRevision = `p06-${markedVersion}-${alternative}`
+  const currentPack = () => page.request.get(origin + '/api/v1/content')
+  await expect(await (await currentPack()).json()).toMatchObject({
+    version: markedVersion, payload: expect.stringContaining(alternative), invalidQuestionRevisions: [],
+  })
+  await target.getByRole('button', { name: 'Luyện sau', exact: true }).click()
+  const markedLink = await target.getByRole('link', { name: 'Mở bài đã lưu' }).getAttribute('href')
+  expect(markedLink).toMatch(/^\/hoc\?nhap=/)
+  const journalBeforeMarker = serverState()
+  const queueBeforeMarker = await browserState(page)
+  const scheduleBeforeMarker = await projection()
+  expect(await adminRequest(page, 'sync/memory/invalidate-question', { revisionId: markedRevision })).toEqual({ invalidated: 0 })
+  await expect(await (await currentPack()).json()).toMatchObject({
+    version: markedVersion, payload: expect.stringContaining(alternative), invalidQuestionRevisions: [markedRevision],
+  })
+  expect(serverState()).toEqual(journalBeforeMarker)
+
+  await page.reload()
+  await signIn(page)
+  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await page.getByRole('link', { name: 'Tiếp tục Luyện lại', exact: true }).and(page.locator(`[href="${markedLink}"]`)).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Câu luyện lại đã vô hiệu.' })).toBeVisible()
+  await expect(page.getByText('Câu giả ' + alternative, { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Câu giả ' + original, { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('Câu trả lời tiếng Nhật')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Nộp', exact: true })).toHaveCount(0)
+  expect(serverState()).toEqual(journalBeforeMarker)
+  expect(await browserState(page)).toEqual(queueBeforeMarker)
+  expect(await projection()).toEqual(scheduleBeforeMarker)
+  await page.screenshot({ path: info.outputPath('p09-e04-saved-practice-invalidated.png'), fullPage: true })
+  console.log('PASS E04-04 admin invalidation', JSON.stringify({
+    activeVersion: markedVersion, invalidatedRevision: markedRevision,
+    archivedSource: revision(original), journalUnchanged: true, pendingUnchanged: true, scheduleUnchanged: true,
   }))
 })

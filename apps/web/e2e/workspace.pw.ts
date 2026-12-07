@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { connectFixture, publishFixture, recordedReviews } from './local-fixture'
+import type { ContentEntry } from '@htn/content'
+import type { WorkspaceState } from '../src/workspace'
+import { connectFixture, ownerId, publishFixture, recordedReviews } from './local-fixture'
 
 test.beforeAll(publishFixture)
 test.beforeEach(async ({ page }) => { await connectFixture(page) })
@@ -62,6 +64,39 @@ test('E05 browser composition keeps Japanese input and rubric separates variants
   await expect(page.getByText('4 lượt chờ đồng bộ')).toBeVisible()
 })
 
+test('E05-01 every fixture exercise kind saves and reopens the matching revision', async ({ page }) => {
+  const entries: ContentEntry[] = JSON.parse(await readFile(
+    new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
+  const questions = entries.flatMap((entry) => entry.questions ?? [])
+  await page.goto('/hoc')
+  for (const [index, question] of questions.entries()) {
+    await page.getByLabel('Dạng câu luyện').selectOption(question.kind)
+    await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
+    await expect(page.getByText(question.prompt, { exact: false })).toBeVisible()
+    const answer = question.answers[0]
+    if (question.kind === 'listening' || question.kind === 'dictation') {
+      await expect(page.getByRole('button', { name: 'Nghe tiếng Nhật' })).toBeVisible()
+    }
+    if (question.choices) await page.getByRole('radio', { name: answer, exact: true }).check()
+    else if (question.tokens) {
+      for (const word of answer.split(' ')) await page.getByRole('button', { name: word, exact: true }).click()
+    } else {
+      await page.getByLabel(question.kind === 'jp-vn' ? 'Câu trả lời tiếng Việt' : 'Câu trả lời tiếng Nhật').fill(answer)
+    }
+    await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+    await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
+    await expect(page.getByText(question.explanation, { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Tạm dừng' }).click()
+    await expect(page.getByText(`${index + 1} lượt chờ đồng bộ`, { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /^Đúng độc lập · Bản \d+/ }).first().click()
+    const history = page.locator('article.exercise-feedback')
+    await expect(history.getByText(new RegExp(`^Bản \\d+ · p06-\\d+-${question.id}$`))).toBeVisible()
+    await expect(history.getByText(question.explanation, { exact: true })).toBeVisible()
+    console.log(`PASS E05-01 ${question.kind}: ${question.id}, correct and one queued review`)
+  }
+  expect(questions).toHaveLength(11)
+})
+
 test('guest resumes a draft, studies, reviews, signs in and synchronizes', async ({ page, context }, info) => {
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
   await page.goto('/')
@@ -98,6 +133,49 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Tiếp tục' }).click()
   await expect(page.getByText(/Câu 2 \/ 5/)).toBeVisible()
+  const secondAnswer = page.getByLabel('Câu trả lời tiếng Việt')
+  await secondAnswer.fill('Mèo tưởng tượng')
+  await expect(page.getByText('Đã lưu nháp trên thiết bị.')).toBeVisible()
+  const draftUrl = page.url()
+  await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  const pending = page.getByText('1 lượt chờ đồng bộ', { exact: true })
+  await expect(pending).toBeVisible()
+  const beforeOffline = recordedReviews()
+  const palette = page.getByRole('dialog', { name: 'Tìm trang hoặc kiến thức' })
+  const lookup = palette.getByRole('searchbox', { name: 'Từ khóa' })
+  const match = palette.getByRole('link', { name: /起きます/ })
+  const trigger = page.getByRole('button', { name: /Tìm trang hoặc kiến thức/ })
+  await trigger.click()
+  await lookup.fill('thuc dai')
+  await expect(match).toBeVisible()
+  await context.setOffline(true)
+  await expect(palette.getByRole('status')).toHaveText('Mất kết nối. Bạn vẫn có thể tìm trang. Kết nối lại để tìm học liệu.')
+  await expect(lookup).toHaveValue('thuc dai')
+  await expect(match).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('e09-offline-palette.png') })
+  await lookup.fill('Hôm nay')
+  await expect(palette.getByRole('link', { name: 'Hôm nay', exact: true })).toBeVisible()
+  await palette.getByRole('button', { name: 'Đóng' }).click()
+  await expect(palette).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(pending).toBeVisible()
+  await page.getByRole('link', { name: 'Tiếp tục Kế hoạch hôm nay', exact: true }).click()
+  await expect(page).toHaveURL(draftUrl)
+  await expect(page.getByRole('status').filter({ hasText: 'Bản nháp đã lưu vẫn còn trên thiết bị.' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Nộp', exact: true })).toHaveCount(0)
+  expect(recordedReviews()).toBe(beforeOffline)
+  await context.setOffline(false)
+  await expect(secondAnswer).toHaveValue('Mèo tưởng tượng')
+  await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  await expect(pending).toBeVisible()
+  await trigger.click()
+  await lookup.fill('thuc dai')
+  await expect(match).toBeVisible()
+  await palette.getByRole('button', { name: 'Đóng' }).click()
+  await page.getByRole('link', { name: 'Tiếp tục Kế hoạch hôm nay', exact: true }).click()
+  await expect(secondAnswer).toHaveValue('Mèo tưởng tượng')
+  console.log('PASS E09-02 guest draft and one pending review survive offline with open palette and reconnect')
+
   await page.getByRole('button', { name: 'Công cụ học' }).click()
   await page.getByRole('button', { name: 'Lật thẻ của câu này' }).click()
   await expect(page.getByText('Đã xem đáp án hoặc tra cứu.', { exact: false })).toBeVisible()
@@ -145,6 +223,79 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await nav.getByRole('link', { name: 'Hôm nay' }).click()
   await expect(page.locator('.draft-list').getByRole('link', { name: 'Kế hoạch hôm nay' })).toBeVisible()
 })
+
+for (const { profile, width, height } of [
+  { profile: 'guest', width: 1280, height: 720 },
+  { profile: 'guest', width: 390, height: 844 },
+  { profile: 'owner', width: 1280, height: 720 },
+]) {
+  const size = `${width}x${height}`
+  test(`E09-01 ${profile} draft restores its question, answer and scroll at ${size}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height })
+    await page.addInitScript(() => { history.scrollRestoration = 'manual' })
+    const signIn = async () => {
+      await page.getByLabel('Email').fill('learner@fixture.example.invalid')
+      await page.getByLabel('Mật khẩu').fill('fixture-only')
+      await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+    }
+    if (profile === 'owner') {
+      await page.goto('/ca-nhan')
+      await signIn()
+      await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
+      await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+    } else {
+      await page.goto('/hoc')
+    }
+    await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
+    await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
+    await page.getByRole('button', { name: 'Nộp', exact: true }).click()
+    await page.getByRole('button', { name: 'Tiếp tục' }).click()
+    const question = page.getByText(/^架空猫 nghĩa là gì\?/)
+    const position = page.getByText(/^Câu 2 \/ \d+ · Bản \d+$/)
+    const answer = page.getByLabel('Câu trả lời tiếng Việt')
+    const draftAnswer = 'Mèo tưởng tượng – nháp thử cuộn'
+    await expect(question).toBeVisible()
+    const prompt = await question.innerText()
+    await expect(position).toBeVisible()
+    const progress = await position.innerText()
+    await page.getByRole('button', { name: 'Mở gợi ý' }).click()
+    await answer.fill(draftAnswer)
+    await expect(page.getByText('Đã lưu nháp trên thiết bị.')).toBeVisible()
+
+    const url = page.url()
+    const draftId = new URL(url).searchParams.get('nhap')!
+    const max = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    expect(max).toBeGreaterThanOrEqual(64)
+    const checkpoint = Math.round(max * 0.6)
+    await page.evaluate((y) => { (document.activeElement as HTMLElement)?.blur(); window.scrollTo(0, y) }, checkpoint)
+    await expect.poll(() => page.evaluate(async ({ id, scope }) => {
+      const workspaceModule = '/src/workspace.ts'
+      const { readWorkspace } = await import(workspaceModule) as { readWorkspace(scope: string): Promise<WorkspaceState> }
+      const draft = (await readWorkspace(scope)).drafts[id]
+      return { answer: draft?.answer.answer, scrollY: draft?.scrollY }
+    }, { id: draftId, scope: profile === 'owner' ? ownerId : 'guest' })).toEqual({ answer: draftAnswer, scrollY: checkpoint })
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(checkpoint)
+    await page.screenshot({ path: info.outputPath('before-reload.png') })
+
+    await page.reload()
+    if (profile === 'owner') {
+      const reopen = page.getByRole('link', { name: 'Đăng nhập để mở bản nháp của tài khoản' })
+      await expect(reopen).toBeVisible()
+      await expect(answer).toHaveCount(0)
+      await expect(question).toHaveCount(0)
+      await reopen.click()
+      await signIn()
+    }
+    await expect(page).toHaveURL(url)
+    await expect(question).toHaveText(prompt)
+    await expect(position).toHaveText(progress)
+    await expect(answer).toHaveValue(draftAnswer)
+    await expect.poll(() => page.evaluate((y) => Math.abs(window.scrollY - y), checkpoint)).toBeLessThanOrEqual(2)
+    const restored = await page.evaluate(() => ({ y: window.scrollY, max: document.documentElement.scrollHeight - innerHeight }))
+    await page.screenshot({ path: info.outputPath('after-reload.png') })
+    console.log(`PASS E09-01 ${profile} ${size}: ${progress}; scroll ${checkpoint}/${max} -> ${restored.y}/${restored.max} CSS px (tolerance 2)`)
+  })
+}
 
 test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile', async ({ page }, info) => {
   await page.goto('/')
@@ -198,12 +349,73 @@ test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile
   expect(exported.items.every((item: { source: { license: string } }) => item.source.license === 'FIXTURE')).toBe(true)
   await page.reload()
   await expect(filter).toHaveValue('grammar')
-  await filter.selectOption('vocabulary')
+
+  await filter.selectOption('kanji')
+  await expect(comparison).toHaveCount(0)
+  const compare = page.getByRole('button', { name: 'So sánh', exact: true })
+  const kanji = page.getByRole('region', { name: 'So sánh Kanji' })
+  const cards = kanji.getByRole('article')
+  const card = (text: string) => cards.filter({ has: page.getByRole('heading', { name: text, exact: true }) })
+  const expectKanji = async (text: string, reading: string, romaji: string, meaning: string) => {
+    const panel = card(text)
+    await expect(panel.getByRole('heading')).toHaveAttribute('lang', 'ja')
+    await expect(panel.locator('p[lang="ja"]')).toHaveText(reading)
+    await expect(panel.getByText(romaji, { exact: true })).toBeVisible()
+    await expect(panel.getByRole('listitem')).toHaveText([meaning])
+  }
+  for (const { width, height, layout } of [
+    { width: 1280, height: 720, layout: 'desktop' },
+    { width: 390, height: 844, layout: 'mobile' },
+  ]) {
+    await page.setViewportSize({ width, height })
+    await filter.selectOption('kanji')
+    await expect(page.getByText('3 kết quả', { exact: false })).toBeVisible()
+    const checkKanjiLayout = async (pair: string) => {
+      const first = (await cards.first().boundingBox())!
+      const second = (await cards.last().boundingBox())!
+      if (layout === 'mobile') {
+        expect(first.y + first.height).toBeLessThan(second.y)
+        expect(first.x).toBe(second.x)
+        const overflow = await kanji.evaluate((region) => {
+          const overflowX = (element: Element) => element.scrollWidth - element.clientWidth
+          return [document.documentElement, region, ...region.querySelectorAll('article')].map(overflowX)
+        })
+        expect(overflow).toEqual([0, 0, 0, 0])
+        console.log(`E09-02 mobile ${pair}: ${width}x${height}, horizontal overflow page/region/cards ${overflow.join('/')}, CSS px`)
+      } else {
+        expect(first.x + first.width).toBeLessThan(second.x)
+        expect(first.y).toBe(second.y)
+      }
+    }
+    await page.getByRole('checkbox', { name: 'Chọn 猫', exact: true }).check()
+    await page.getByRole('checkbox', { name: 'Chọn 鳥', exact: true }).check()
+    await compare.click()
+    await expect(cards).toHaveCount(2)
+    await expectKanji('猫', 'ねこ', 'neko', 'Ký tự mẫu cho thẻ mèo')
+    await expectKanji('鳥', 'とり', 'tori', 'Ký tự mẫu cho thẻ chim')
+    await checkKanjiLayout('猫 + 鳥')
+    await kanji.screenshot({ path: info.outputPath(`e09-compare-kanji-${layout}-first.png`) })
+
+    await page.getByRole('checkbox', { name: 'Chọn 鳥', exact: true }).uncheck()
+    await page.getByRole('checkbox', { name: 'Chọn 犬', exact: true }).check()
+    await compare.click()
+    await expect(cards).toHaveCount(2)
+    await expectKanji('猫', 'ねこ', 'neko', 'Ký tự mẫu cho thẻ mèo')
+    await expectKanji('犬', 'いぬ', 'inu', 'Ký tự mẫu cho thẻ chó')
+    await expect(card('鳥')).toHaveCount(0)
+    await expect(kanji.getByText(/とり|tori|Ký tự mẫu cho thẻ chim/)).toHaveCount(0)
+    await checkKanjiLayout('猫 + 犬')
+    await kanji.screenshot({ path: info.outputPath(`e09-compare-kanji-${layout}-replaced.png`) })
+    console.log(`PASS E09-02 Kanji at ${width}x${height}: 猫 + 鳥 -> 猫 + 犬, readings and meanings scoped to each card`)
+
+    await filter.selectOption('vocabulary')
+    await expect(kanji).toHaveCount(0)
+  }
+
   await expect(page.getByText('Đã biết', { exact: true })).toHaveCount(0)
   const vocabulary = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Xuất bộ từ đã lọc' }).click()
   expect(JSON.parse(await readFile((await (await vocabulary).path())!, 'utf8')).items).toHaveLength(1)
-  await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   await page.screenshot({ path: info.outputPath('mobile-explorer.png') })
   await page.getByLabel('Chọn tất cả kết quả lọc').check()

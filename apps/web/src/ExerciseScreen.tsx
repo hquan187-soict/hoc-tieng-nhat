@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { exerciseLabels, exerciseMode, exercises, grade, isNearAnswer, kanaFromRomaji, outcomeLabels, reviewRating, findContent } from '@htn/content'
 import type { ContentPack, Exercise, Outcome } from '@htn/content'
 import type { ReviewEvent } from '@htn/contracts'
 import { loadPack } from './content'
-import { localDay, newAnswer, omitDraft, updateDraft, useDraftScroll, useStudyTime } from './workspace'
+import { localDay, newAnswer, newStudyDraft, omitDraft, updateDraft, useDraftScroll, useStudyTime } from './workspace'
 import type { AnswerDraft, StudyResult, Workspace } from './workspace'
 import type { useAccount } from './use-account'
 
@@ -30,10 +30,13 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   const { state } = workspace
   const draftId = params.get('nhap') ?? ''
   const activeDraft = state.drafts[draftId]
+  const { key: locationKey } = useLocation()
+  const practiceKey = activeDraft?.reviewPractice ? locationKey : undefined
   const [archive, setArchive] = useState<ContentPack>()
   const [archiveError, setArchiveError] = useState(false)
   const starting = useRef(false)
   const [pack, setPack] = useState<ContentPack>()
+  const [checkedPracticeKey, setCheckedPracticeKey] = useState<string>()
   const [status, setStatus] = useState('Đang tải bài tập…')
   const [history, setHistory] = useState<History>([])
   const [reviewed, setReviewed] = useState<{ event: ReviewEvent; question?: Exercise; invalidated: boolean }>()
@@ -42,14 +45,16 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   const [count, setCount] = useState(0)
   useEffect(() => {
     let current = true
+    setCheckedPracticeKey(undefined)
     setStatus('Đang tải bài tập…')
     if (online) loadPack().then((value) => {
       if (!current) return
       setPack(value)
+      setCheckedPracticeKey(practiceKey)
       setStatus(value && exercises(value).length ? '' : 'Chưa có câu hỏi được phát hành.')
     }, () => { if (current) setStatus('Chưa tải được bài tập. Thử lại khi có kết nối.') })
     return () => { current = false }
-  }, [account.owner?.ownerId, refresh, online])
+  }, [account.owner?.ownerId, refresh, online, practiceKey])
   useEffect(() => {
     if (activeDraft && activeDraft.results.length < activeDraft.questionIds.length) return
     let current = true
@@ -79,14 +84,23 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   }
   const scoredResults = activeDraft?.results.filter((_, index) => !invalidRevisions.has(activeDraft.questionIds[index]))
   const active = activeDraft && ordered[activeDraft.results.length]
-  useStudyTime(Boolean(active && online && workspace.ready), workspace.apply)
-  useDraftScroll(activeDraft, Boolean(active && online), workspace.apply)
+  const waitingForCatalog = practiceKey !== undefined && checkedPracticeKey !== practiceKey
+  const practiceBlock = activeDraft?.reviewPractice && active && (
+    invalidRevisions.has(active.revisionId) || pack?.invalidQuestionRevisions?.includes(active.revisionId)
+      ? 'Câu luyện lại đã vô hiệu.'
+      : !bank.some((question) => question.id === active.id && question.unitId === active.unitId)
+        ? 'Câu luyện lại không còn trong bộ bài hiện tại.'
+        : ''
+  )
+  const canStudy = Boolean(active && !waitingForCatalog && !practiceBlock && online)
+  useStudyTime(canStudy && workspace.ready, workspace.apply)
+  useDraftScroll(activeDraft, canStudy, workspace.apply)
 
   async function start(questions: Exercise[], exam: boolean, title: string) {
-    if (starting.current || !online || !workspace.ready || !questions.length) return
+    const [first, ...rest] = questions
+    if (starting.current || !online || !workspace.ready || !first) return
     starting.current = true
-    const next = { id: crypto.randomUUID(), title, version: questions[0].version, exam,
-      questionIds: questions.map((question) => question.revisionId), results: [], answer: newAnswer(), touchedAt: Date.now() }
+    const next = newStudyDraft([first, ...rest], exam, title)
     try {
       await workspace.update((prior) => updateDraft(prior, next))
       setParams({ nhap: next.id }, { replace: params.has('ke-hoach') || params.has('da-chon') })
@@ -159,6 +173,9 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
         <Link to="/hoc">Tạm dừng</Link>
       </header>
       {!online ? <p role="status">Cần kết nối để tiếp tục. Bản nháp đã lưu vẫn còn trên thiết bị.</p>
+        : waitingForCatalog ? <p role="status">{status || 'Đang kiểm tra bộ bài hiện tại…'}</p>
+        : practiceBlock ? <><p role="status">{practiceBlock} Hãy chọn đề xuất mới trong Ôn tập.</p>
+          <Link to="/on-tap">Về Ôn tập</Link></>
         : active ? <>
           <p>Câu {activeDraft.results.length + 1} / {ordered.length} · Bản {active.version}</p>
           <QuestionScreen key={activeDraft.answer.id} question={active} exam={activeDraft.exam}

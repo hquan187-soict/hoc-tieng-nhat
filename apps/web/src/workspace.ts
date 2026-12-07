@@ -2,6 +2,7 @@ import { openDB } from 'idb'
 import type { DBSchema } from 'idb'
 import { useEffect, useState } from 'react'
 import type { Outcome } from '@htn/content'
+import type { Exercise } from '@htn/content'
 import type { ReviewEvent } from '@htn/contracts'
 
 type ReviewDraft = Omit<ReviewEvent, 'deviceSequence' | 'schedulerConfigId'>
@@ -14,6 +15,7 @@ export type AnswerDraft = {
 export type StudyDraft = {
   id: string; title: string; version: number; questionIds: string[]
   exam: boolean; results: StudyResult[]; answer: AnswerDraft; touchedAt: number; scrollY?: number
+  reviewPractice?: true
 }
 export type EntryMark = { known?: boolean; tags?: string[]; deck?: string }
 export const dashboardPanels = ['plan', 'drafts', 'progress'] as const
@@ -92,6 +94,11 @@ export type Workspace = ReturnType<typeof useWorkspace>
 
 export function newAnswer(): AnswerDraft {
   return { id: crypto.randomUUID(), answer: '', hint: 0, romaji: false, order: [] }
+}
+
+export function newStudyDraft(questions: [Exercise, ...Exercise[]], exam: boolean, title: string): StudyDraft {
+  return { id: crypto.randomUUID(), title, version: questions[0].version, exam,
+    questionIds: questions.map((question) => question.revisionId), results: [], answer: newAnswer(), touchedAt: Date.now() }
 }
 
 export function updateDraft(state: WorkspaceState, draft: StudyDraft): WorkspaceState {

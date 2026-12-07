@@ -37,6 +37,7 @@ TABLES = {
     "review_journal": "position",
 }
 FIXTURE_ISSUER = "http://127.0.0.1:54321/auth/v1"
+EXERCISE_ENTRIES = ROOT / "packages/content/fixtures/p06-exercises.json"
 MIGRATIONS = sorted((ROOT / "supabase/migrations").glob("*.sql"))
 SEED = (ROOT / "supabase/seed.sql").read_bytes()
 SCHEMA = sha256(b"\n".join(path.read_bytes() for path in MIGRATIONS)).hexdigest()
@@ -115,6 +116,17 @@ def encode(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
 
 
+def sql_json(value):
+    payload = b64encode(encode(value)).decode("ascii")
+    return f"convert_from(decode('{payload}','base64'),'UTF8')::jsonb"
+
+
+def install_exercise_release(container, entries):
+    version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
+    pack = json.loads(sql(container, f"SELECT public.htn_content_pack({version});"))
+    return version, pack["sha256"]
+
+
 def sign(data, key=SIGNING_KEY):
     return hmac.digest(key, data, "sha256")
 
@@ -179,16 +191,25 @@ def rejected(label, action):
 
 
 def drill(work, check_restored=None):
+    entries = json.loads(EXERCISE_ENTRIES.read_text())
+    question = entries[0]["questions"][0]
     with database("source") as source, gpg_home() as home:
-        sql(source, user_rows(OWNER, SESSION) + user_rows(OTHER, OTHER_SESSION))
+        sql(source, user_rows(OWNER, SESSION) + user_rows(OTHER, OTHER_SESSION) + user_rows(OUTSIDER, OUTSIDER_SESSION) +
+            f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
+        version, pack_sha256 = install_exercise_release(source, entries)
+        revision = f"p06-{version}-{question['id']}"
+        exercise = {**event(1), "contentVersion": version, "questionRevisionId": revision,
+                    "memoryUnitId": question["unitId"], "mode": "recall"}
         other_event = event(1, OTHER)
         assert json.loads(sql(source, claims(push(other_event, OTHER_DEVICE), OTHER, OTHER_SESSION)))["accepted"]
         sql(source, claims(f"public.htn_memory_configure('{CONFIG}', 0.92)"))
         for generation in (1, 2):
-            item = event(generation)
+            item = exercise if generation == 1 else event(generation)
             assert json.loads(sql(source, claims(push(item))))["accepted"] == [item["eventId"]]
             if generation == 2:
                 assert json.loads(sql(source, claims(f"public.htn_memory_undo('{item['eventId']}')")))["eventId"] == item["eventId"]
+                assert json.loads(sql(source, claims(f"public.htn_memory_invalidate_question('{revision}')",
+                                                     OUTSIDER, OUTSIDER_SESSION, aal="aal2")))["invalidated"] == 1
             data = capture(source)
             assert len(data["review_event"]) == generation and len(data["scheduler_config"]) == 1
             archive = gpg(home, "--cipher-algo", "AES256", "--symmetric", data=encode(data))
@@ -197,11 +218,15 @@ def drill(work, check_restored=None):
                                     f"WHERE owner_id = '{OWNER}' AND cursor = '{tail['cursor']}';")
             meta = encode({"source": "p09-local-fixture", "owner": OWNER, "schema": SCHEMA,
                            "seed": sha256(SEED).hexdigest(), "generation": generation, "cursor": tail["cursor"],
+                           "catalog_version": version, "catalog_sha256": pack_sha256,
+                           "invalid_revisions": [revision] if generation == 2 else [],
                            "commit_at": commit_at, "size": len(archive), "sha256": sha256(archive).hexdigest()})
             for extension, value in (("gpg", archive), ("json", meta), ("mac", sign(meta))):
                 (work / f"owner-{generation}.{extension}").write_bytes(value)
         assert json.loads(sql(source, claims(push(event(3)))))["accepted"]
-        assert len(capture(source)["review_event"]) == 3
+        latest = capture(source)
+        assert len(latest["review_event"]) == 3
+        later_cursor = latest["review_journal"][-1]["cursor"]
         incident = float(sql(source, "SELECT extract(epoch FROM clock_timestamp());"))
     print("Source removed before restore; both generations read from ciphertext on disk.", flush=True)
 
@@ -224,26 +249,41 @@ def drill(work, check_restored=None):
         with database(f"restore-{generation}") as target, gpg_home() as home:
             assert sql(target, "SELECT count(*) FROM auth.users;") == "0"
             metadata, data = verify(archive, meta, signature, ledger, sign(ledger), home)
+            if generation == 1:
+                try:
+                    import_owner(target, data)
+                except subprocess.CalledProcessError:
+                    assert sql(target, "SELECT count(*) FROM auth.users;") == "0"
+                    assert all(not rows for rows in capture(target).values())
+                    print("PASS missing original release rolls back the owner import", flush=True)
+                else:
+                    raise AssertionError("exercise restore accepted without the original release")
+            assert install_exercise_release(target, entries) == (metadata["catalog_version"], metadata["catalog_sha256"])
             import_owner(target, data)
             assert capture(target) == data
             assert sql(target, f"SELECT count(*) FROM auth.users WHERE id = '{OTHER}';") == "0"
             assert sql(target, claims("count(*) FROM public.review_event")) == "0"
             assert sql(target, claims("public.htn_account_access() IS NULL", OTHER, OTHER_SESSION)) == "t"
             sql(target, user_rows(OUTSIDER, OUTSIDER_SESSION))
+            for invalid in metadata["invalid_revisions"]:
+                sql(target, f"INSERT INTO htn_private.invalid_question_revision(revision_id, actor) "
+                            f"VALUES ('{invalid}', '{OUTSIDER}');")
+            pack = json.loads(sql(target, f"SELECT public.htn_content_pack({metadata['catalog_version']});"))
+            assert pack["invalidQuestionRevisions"] == metadata["invalid_revisions"]
             assert sql(target, claims("public.htn_account_access()", OUTSIDER, OUTSIDER_SESSION)) == "owner"
             assert sql(target, claims("count(*) FROM public.review_event", OUTSIDER, OUTSIDER_SESSION)) == "0"
             assert sql(target, claims("count(*) FROM public.review_event", session=NEW_SESSION)) == str(generation)
             snapshot = json.loads(sql(target, claims("public.htn_sync_read(NULL,true)", session=NEW_SESSION)))
             assert snapshot["cursor"] == metadata["cursor"], snapshot
-            retry = json.loads(sql(target, claims(push(event(1)), session=NEW_SESSION)))
-            assert retry["duplicates"] == [event(1)["eventId"]] and capture(target) == data
+            retry = json.loads(sql(target, claims(push(exercise), session=NEW_SESSION)))
+            assert retry["duplicates"] == [exercise["eventId"]] and capture(target) == data
             recovered_at = datetime.fromisoformat(metadata["commit_at"]).timestamp()
             assert 0 <= incident - recovered_at and metadata["generation"] == generation
             print(f"PASS generation={generation} reviews={generation} cursor={metadata['cursor']} "
                   f"ciphertext_bytes={len(archive)} local_rpo_s={incident - recovered_at:.3f} "
                   f"local_rto_s={time.monotonic() - began:.3f}", flush=True)
             if check_restored is not None:
-                check_restored(work, target, metadata, data)
+                check_restored(work, target, metadata, data, later_cursor)
 
 
 if __name__ == "__main__":
