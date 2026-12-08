@@ -54,6 +54,11 @@ struct KnowledgeScreen: View {
                     #endif
                 }
                 Section("Nghe") {
+                    NavigationLink("Luyện nghe và chính tả") {
+                        ListeningPracticeView(level: level, source: Bundle.main.resourceURL?.appendingPathComponent("OfflineFixture/P11")) {
+                            if !player.title.isEmpty { player.stop() }
+                        }
+                    }
                     NavigationLink("Playlist ngoại tuyến") { OfflineAudioScreen(model: model, player: player, cellular: cellular) }
                 }
                 if let pack = model.pack {

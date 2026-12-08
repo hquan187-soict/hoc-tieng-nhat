@@ -1,0 +1,32 @@
+{
+  "tracks": [
+    {
+      "id": "p11-library-question",
+      "level": "N5",
+      "japanese": "明日は図書館へ行きますか。",
+      "vietnamese": "Ngày mai bạn có đến thư viện không?",
+      "answers": ["明日は図書館へ行きますか", "あしたはとしょかんへいきますか"]
+    },
+    {
+      "id": "p11-library-answer",
+      "level": "N5",
+      "japanese": "はい、午後に行きます。",
+      "vietnamese": "Có, tôi sẽ đi vào buổi chiều.",
+      "answers": ["はい、午後に行きます", "はい、ごごにいきます"]
+    },
+    {
+      "id": "p11-library-weather",
+      "level": "N4",
+      "japanese": "雨が降ったら、バスで図書館へ行きます。",
+      "vietnamese": "Nếu trời mưa, tôi sẽ đi xe buýt đến thư viện.",
+      "answers": ["雨が降ったら、バスで図書館へ行きます", "あめがふったら、バスでとしょかんへいきます"]
+    },
+    {
+      "id": "p11-library-closure",
+      "level": "N3",
+      "japanese": "工事のため、図書館は来週まで利用できません。",
+      "vietnamese": "Do sửa chữa, thư viện đóng cửa đến tuần sau.",
+      "answers": ["工事のため、図書館は来週まで利用できません", "こうじのため、としょかんはらいしゅうまでりようできません"]
+    }
+  ]
+}

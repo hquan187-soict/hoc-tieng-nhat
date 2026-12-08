@@ -13,15 +13,20 @@
     "@htn/content": "workspace:*",
     "@htn/contracts": "workspace:*",
     "@htn/fsrs": "workspace:*",
+    "@zip.js/zip.js": "2.25.1",
     "idb": "8.0.3",
+    "markdown-it": "15.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router": "7.13.2"
+    "react-router": "7.13.2",
+    "sql.js": "1.17.0"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",
+    "@types/markdown-it": "14.2.0",
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
+    "@types/sql.js": "1.16.1",
     "@vitejs/plugin-react": "6.3.0",
     "fake-indexeddb": "6.2.5",
     "typescript": "7.0.2",

@@ -85,6 +85,9 @@ export async function connectFixture(page: Page) {
     if (path.pathname === '/api/v1/auth/login') return reply({ ownerId, accessToken: sessionFixture, access: 'owner' })
     if (request.headers().authorization !== `Bearer ${sessionFixture}`) return reply({ code: 'AUTH_REQUIRED' }, 401)
     if (path.pathname === '/api/v1/auth/logout') return reply({})
+    if (path.pathname === '/api/v1/sync/notebook') return reply(invoke(
+      `(SELECT public.htn_notebook_exchange((p->>'cursor')::bigint,p->'operations')
+        FROM (SELECT ${sqlJSON(request.postDataJSON())} AS p) fixture)`))
     if (path.pathname === '/api/v1/sync/push') {
       return reply(invoke(`(SELECT public.htn_sync_push((p->>'deviceId')::uuid,(p->>'batchId')::uuid,p->'events')
         FROM (SELECT ${sqlJSON(request.postDataJSON())} AS p) fixture)`))

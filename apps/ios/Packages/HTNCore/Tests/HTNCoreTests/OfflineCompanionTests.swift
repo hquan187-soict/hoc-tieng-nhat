@@ -162,3 +162,28 @@ private actor OfflineSyncFixture {
     timer.start(minutes: 60, now: now)
     #expect(timer.deadline == now.addingTimeInterval(3600))
 }
+
+@Test func listeningFixtureBindsTranscriptsToVerifiedAudioAndChecksVariants() throws {
+    let root = try asset("P11")
+    let fixture = try ListeningFixture(root: root)
+    #expect(fixture.tracks.map(\.level) == ["N5", "N5", "N4", "N3"])
+    for track in fixture.tracks {
+        let audio = try fixture.audio(for: track.id)
+        #expect(audio.prefix(4) == Data("RIFF".utf8))
+        #expect(track.matches(track.japanese))
+        #expect(track.answers.allSatisfy(track.matches))
+        #expect(!track.matches("別の文です"))
+    }
+
+    let temp = try scratch()
+    defer { try? FileManager.default.removeItem(at: temp) }
+    for name in ["listening.json", "audio.json"] {
+        try FileManager.default.copyItem(at: root.appendingPathComponent(name), to: temp.appendingPathComponent(name))
+    }
+    let track = try #require(fixture.tracks.first)
+    var broken = try fixture.audio(for: track.id)
+    broken[broken.count - 1] ^= 1
+    try broken.write(to: temp.appendingPathComponent(track.id + ".wav"))
+    let invalid = try ListeningFixture(root: temp)
+    #expect(throws: ContentPackError.invalidPack) { try invalid.audio(for: track.id) }
+}

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "p11-listening-v1",
+  "title": "Mẫu nghe tổng hợp P11",
+  "clips": [
+    {
+      "id": "p11-library-question",
+      "language": "ja-JP",
+      "label": "N5 · p11-library-question",
+      "bytes": 213164,
+      "sha256": "ff657370f2a0853190e42182849e91bc02df1997107960fccca460b40ca5eaad"
+    },
+    {
+      "id": "p11-library-answer",
+      "language": "ja-JP",
+      "label": "N5 · p11-library-answer",
+      "bytes": 206924,
+      "sha256": "3cad1f67e6ba0b1b1ceb7a17b1965b2103b85587a6857d2617156a606d65ea72"
+    },
+    {
+      "id": "p11-library-weather",
+      "language": "ja-JP",
+      "label": "N4 · p11-library-weather",
+      "bytes": 325484,
+      "sha256": "0b711887a735b79af7aa6dcd1b2163927c286806b40ffa344040b92cfe2b236d"
+    },
+    {
+      "id": "p11-library-closure",
+      "language": "ja-JP",
+      "label": "N3 · p11-library-closure",
+      "bytes": 404204,
+      "sha256": "f27b3a9130b578d5c3ef65636d8b58972898d8f5fbd00422d803ab4332cd9574"
+    }
+  ]
+}

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import type { ContentPack } from '@htn/content'
 import { loadPack } from './content'
 import type { useAccount } from './use-account'
 import { localDay } from './workspace'
 import type { Workspace } from './workspace'
+import { buildPlan, defaultPlan, estimatedMinutesPerQuestion, planDraft, planModes, skills } from './planner'
+import type { PlanMode, Skill } from './planner'
 
 type Account = ReturnType<typeof useAccount>
 type Panel = Workspace['state']['panels'][number]
@@ -12,7 +15,11 @@ const labels: Record<Panel, string> = { plan: 'Kế hoạch hôm nay', drafts: '
 export function Today({ workspace, account, online }: { workspace: Workspace; account: Account; online: boolean }) {
   const [memory, setMemory] = useState<Awaited<ReturnType<Account['memory']>>['memory']>()
   const [studyNames, setStudyNames] = useState<Record<string, string>>({})
-  const [hasExercises, setHasExercises] = useState(false)
+  const [pack, setPack] = useState<ContentPack | null>()
+  const [planError, setPlanError] = useState(false)
+  const [pendingMode, setPendingMode] = useState<PlanMode>()
+  const [skill, setSkill] = useState<Skill>('all')
+  const [minutes, setMinutes] = useState(3)
   const [dragged, setDragged] = useState<Panel>()
   const { state, apply } = workspace
   const drafts = Object.values(state.drafts).filter((draft) => draft.results.length < draft.questionIds.length)
@@ -23,19 +30,24 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
     date.setDate(date.getDate() - index)
     return state.activeMs[localDay(date)] ?? 0
   }).reduce((sum, value) => sum + value, 0)
-  const due = memory?.units.filter((unit) => unit.card && unit.card.dueMs <= Date.now()).length ?? 0
+  const plan = online && pack && memory ? buildPlan(pack, memory, state, { now: new Date(), skill: 'all' }) : undefined
+  const paused = planDraft(state.drafts)
+  const settings = state.plan ?? defaultPlan
+  const overloaded = Boolean(plan && plan.due > plan.reviews)
+  const quick = `/hoc?ke-hoach=1&phut=${minutes}&ky-nang=${skill}`
   const weakness = memory?.units.filter((unit) => unit.evidence.incorrect + unit.evidence.assisted > 0)
     .sort((a, b) => b.evidence.incorrect + b.evidence.assisted - a.evidence.incorrect - a.evidence.assisted).slice(0, 3) ?? []
   useEffect(() => {
     let current = true
-    account.memory().then(({ memory }) => { if (current) setMemory(memory) }, () => {})
+    setPlanError(false)
+    account.memory().then(({ memory }) => { if (current) setMemory(memory) }, () => { if (current) setPlanError(true) })
     if (online) loadPack().then((pack) => {
-      if (!current || !pack) return
-      setHasExercises(pack.entries.some((entry) => entry.questions?.some((question) =>
-        !pack.invalidQuestionRevisions?.includes(`p06-${pack.version}-${question.id}`))))
+      if (!current) return
+      setPack(pack ?? null)
+      if (!pack) return
       setStudyNames(Object.fromEntries(pack.entries.flatMap((entry) =>
         entry.senses.map((sense) => [sense.unitId, entry.text]))))
-    }, () => {})
+    }, () => { if (current) setPlanError(true) })
     return () => { current = false }
   }, [online, account.owner?.ownerId])
 
@@ -70,17 +82,76 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
         {panel === 'plan' && <>
           <p>Đã học <strong>{today} / {state.minutes} phút</strong> · {today >= state.minutes ? 'Đã đạt mục tiêu' : `Còn ${state.minutes - today} phút`}</p>
           <progress aria-label="Tiến độ mục tiêu hôm nay" max={state.minutes} value={Math.min(today, state.minutes)} />
-          <p>{due ? `${due} mục đến hạn · Ôn trước, sau đó luyện tập` : 'Chưa có lượt ôn đến hạn.'}</p>
+          {!plan && <p role="status">{!online ? 'Mở kết nối để lập kế hoạch.'
+            : planError ? 'Chưa đọc được học liệu hoặc tiến độ. Tải lại trang để thử lại.'
+              : pack === null ? 'Chưa phát hành học liệu để lập kế hoạch.' : 'Đang chuẩn bị kế hoạch…'}</p>}
+          {plan && <p>{plan.due} mục đến hạn · Phiên mới {plan.reviews} ôn, {plan.fresh} mới · Khoảng {plan.questions.length * estimatedMinutesPerQuestion} phút</p>}
           <div className="actions">
-            {online && hasExercises ? <Link className="primary" to="/hoc?ke-hoach=1">Bắt đầu kế hoạch</Link> :
-              <Link className="primary" to="/kham-pha">Khám phá học liệu</Link>}
+            {online && paused ? <Link className="primary" to={`/hoc?nhap=${paused.id}`}>Tiếp tục kế hoạch</Link>
+              : online && plan?.questions.length ? <Link className="primary" to="/hoc?ke-hoach=1">Bắt đầu kế hoạch</Link>
+              : <Link className="primary" to="/kham-pha">Khám phá học liệu</Link>}
             <label className="inline-field">Mục tiêu (phút)
               <select value={state.minutes} disabled={!workspace.ready} onChange={(event) => {
                 const minutes = Number(event.target.value)
                 apply((prior) => ({ ...prior, minutes }))
               }}>{[5, 10, 15, 20, 30, 45, 60].map((value) => <option key={value}>{value}</option>)}</select>
             </label>
+            <Link to="/lich-hoc">Lịch học và dự báo</Link>
           </div>
+          {overloaded && <p role="status">Còn lượt ôn ngoài phiên này. Bạn có thể chia thành phiên ngắn, tăng thời lượng hoặc chuyển sang Bù bài. Các lượt còn lại vẫn giữ ngày đến hạn.</p>}
+          <details>
+            <summary>Phiên nhanh và giới hạn</summary>
+            <div className="fields">
+              <div className="actions">
+                <label className="inline-field">Phiên nhanh (phút)
+                  <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
+                    {[1, 3, 5, 10, 15].map((value) => <option key={value}>{value}</option>)}
+                  </select>
+                </label>
+                <label className="inline-field">Kỹ năng
+                  <select value={skill} onChange={(event) => setSkill(event.target.value as Skill)}>
+                    {Object.entries(skills).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                </label>
+                {online && pack && !paused && <Link to={quick}>Bắt đầu phiên nhanh</Link>}
+              </div>
+              <div className="actions">
+                <label className="inline-field">Chế độ kế hoạch
+                  <select disabled={!workspace.ready} value={pendingMode ?? settings.mode}
+                    onChange={(event) => setPendingMode(event.target.value as PlanMode)}>
+                    {Object.entries(planModes).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                </label>
+                {pendingMode && pendingMode !== settings.mode && <>
+                  <button disabled={!workspace.ready} onClick={async () => {
+                    const { reviewCap, newCap } = planModes[pendingMode]
+                    try {
+                      await workspace.update((prior) => ({ ...prior, plan: { mode: pendingMode, reviewCap, newCap } }))
+                      setPendingMode(undefined)
+                    } catch { /* Workspace reports the failed save. */ }
+                  }}>Xác nhận đổi chế độ</button>
+                  <button onClick={() => setPendingMode(undefined)}>Hủy đổi chế độ</button>
+                </>}
+              </div>
+              <div className="actions">
+                {([['reviewCap', 'Giới hạn ôn'], ['newCap', 'Giới hạn mục mới']] as const).map(([field, label]) => (
+                  <label className="inline-field" key={field}>{label}
+                    <input type="number" min={0} max={200} defaultValue={settings[field]}
+                      key={`${field}-${settings[field]}`} disabled={!workspace.ready} onBlur={(event) => {
+                        const value = event.currentTarget.valueAsNumber
+                        if (!Number.isInteger(value) || value < 0 || value > 200) {
+                          event.currentTarget.value = String(settings[field]); return
+                        }
+                        if (value !== settings[field]) apply((prior) => ({
+                          ...prior, plan: { ...(prior.plan ?? defaultPlan), [field]: value },
+                        }))
+                      }} />
+                  </label>
+                ))}
+              </div>
+              <p>Mỗi câu ước tính một phút. Thời gian học ở trên tính khi đang trả lời trong bài tập. Nghe thụ động được theo dõi riêng trên iPhone.</p>
+            </div>
+          </details>
         </>}
         {panel === 'drafts' && (!drafts.length ? <p>Chưa có bài dang dở.</p> : <ul className="draft-list">
           {drafts.map((draft) => <li key={draft.id}>

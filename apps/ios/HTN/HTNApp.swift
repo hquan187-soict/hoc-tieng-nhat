@@ -51,6 +51,26 @@ private struct LearningTabs: View {
                         Text("\(model.reviews?.pending.count ?? 0) lượt chờ đồng bộ")
                     }
                     QuickReviewChoices(model: model, open: openQuick)
+                    if let projection = model.projection {
+                        NavigationLink("Dự báo tải ôn") {
+                            List {
+                                Section {
+                                    let forecast = StudyForecast.workload(due: projection.units.compactMap { $0.card?.dueMs })
+                                    ForEach(forecast, id: \.days) { window in
+                                        let horizon = "\(window.days) ngày"
+                                        let count = "\(window.count) mục dự kiến"
+                                        LabeledContent(horizon, value: count)
+                                            .accessibilityElement(children: .ignore)
+                                            .accessibilityLabel(horizon)
+                                            .accessibilityValue(count)
+                                            .accessibilityIdentifier("forecast-\(window.days)")
+                                    }
+                                } footer: {
+                                    Text("Dựa vào lịch FSRS trên máy, gồm mục quá hạn. Chưa tính lần lặp hoặc học liệu mới.")
+                                }
+                            }.navigationTitle("Dự báo tải ôn")
+                        }
+                    }
                 }.navigationTitle("Hôm nay")
             }
             .tabItem { Label("Hôm nay", systemImage: "calendar") }.tag(Tab.today)

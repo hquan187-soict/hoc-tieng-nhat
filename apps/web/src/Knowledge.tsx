@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { findContent } from '@htn/content'
 import type { ContentEntry, ContentPack } from '@htn/content'
 import { loadPack } from './content'
+import { download } from './download'
 import { Japanese } from './Japanese'
 import type { EntryMark, Workspace } from './workspace'
 
@@ -18,11 +19,22 @@ function ContentFields({ entry }: { entry: ContentEntry }) {
   </>
 }
 
-function KnowledgeCard({ entry, entries }: { entry: ContentEntry; entries: ContentEntry[] }) {
+function KnowledgeCard({ entry, entries, version }: { entry: ContentEntry; entries: ContentEntry[]; version: number }) {
+  const [share, setShare] = useState('')
+  const path = '/kham-pha/' + entry.id
+  const report = new URLSearchParams({ muc: entry.id, ban: String(version) })
   return <>
     <Link to="/kham-pha">Về Khám phá</Link>
     <h1><Japanese furigana={false} segments={[{ text: entry.text }]} /></h1>
     <section className="panel" aria-label="Nghĩa và cách đọc"><ContentFields entry={entry} /></section>
+    <div className="actions">
+      <button type="button" onClick={async () => {
+        try { await navigator.clipboard.writeText(new URL(path, window.location.origin).href); setShare('Đã chép liên kết.') }
+        catch { setShare('Chưa chép được. Bạn có thể sao chép địa chỉ trên thanh trình duyệt.') }
+      }}>Chép liên kết</button>
+      <Link to={'/lien-he?' + report}>Báo lỗi học liệu</Link>
+      {share && <p role="status">{share}</p>}
+    </div>
     {entry.relatedIds.length > 0 && <section className="panel knowledge-detail" aria-labelledby="related">
       <h2 id="related">Liên quan</h2>
       <ul>{entries.filter(({ id }) => entry.relatedIds.includes(id)).map((related) => (
@@ -35,15 +47,6 @@ function KnowledgeCard({ entry, entries }: { entry: ContentEntry; entries: Conte
       <p className="source-reference">{entry.source.url}</p>
     </section>
   </>
-}
-
-function download(filename: string, body: string, type: string) {
-  const uri = URL.createObjectURL(new Blob([body], { type }))
-  const link = document.createElement('a')
-  link.href = uri
-  link.download = filename
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(uri), 1_000)
 }
 
 export function Explorer({ workspace, online }: { workspace: Workspace; online: boolean }) {
@@ -115,7 +118,7 @@ export function Explorer({ workspace, online }: { workspace: Workspace; online: 
     } catch { setAnnounce('Chưa xuất được. Kiểm tra dữ liệu và bộ lọc.') }
   }
 
-  if (entry && pack) return <KnowledgeCard entry={entry} entries={pack.entries} />
+  if (entry && pack) return <KnowledgeCard key={entry.id} entry={entry} entries={pack.entries} version={pack.version} />
   return <>
     <h1>Khám phá</h1>
     <section className="panel" aria-label="Bộ lọc học liệu">

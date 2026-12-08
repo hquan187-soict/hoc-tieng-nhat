@@ -10,7 +10,7 @@ function renderRoute(path: string) {
 test('keeps the desktop navigation and a real empty plan on the home route', () => {
   const html = renderRoute('/')
   expect(html).toContain('<h1>Hôm nay</h1>')
-  expect(html).toContain('Chưa có lượt ôn đến hạn.')
+  expect(html).toContain('Mở kết nối để lập kế hoạch.')
   expect(html).toContain('href="/kham-pha"')
 })
 

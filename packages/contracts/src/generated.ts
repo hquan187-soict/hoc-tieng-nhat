@@ -440,10 +440,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sync/notebook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Append a batch of owner-scoped notebook operations and read up to 50 entries after the supplied position. Start at zero. Retry with the same operation ID and payload. Keep pending operations until their committed IDs are received. The server derives the account from the bearer session. PNG bytes stay on the device. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        cursor: number;
+                        operations: components["schemas"]["NotebookOperation"][];
+                    };
+                };
+            };
+            responses: {
+                /** @description Committed notebook page ordered by account sequence */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cursor: number;
+                            operations: components["schemas"]["NotebookOperation"][];
+                        };
+                    };
+                };
+                /** @description Invalid envelope */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authenticated session lacks active product access */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Request body exceeds 512 KiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sync unavailable; keep pending operations */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        NotebookContent: {
+            title: string;
+            body: string;
+            /** Format: uuid */
+            folder: string | null;
+        };
+        NotebookOperation: {
+            /** @constant */
+            kind: "folder";
+            /** Format: uuid */
+            id: string;
+            at: number;
+            name: string;
+            /** Format: uuid */
+            parent: string | null;
+        } | (components["schemas"]["NotebookContent"] & {
+            /** @constant */
+            kind: "note";
+            /** Format: uuid */
+            id: string;
+            at: number;
+            /** Format: uuid */
+            noteId: string;
+            /** Format: uuid */
+            base: string | null;
+            deleted: boolean;
+            previous?: components["schemas"]["NotebookContent"];
+        });
         PushRequest: {
             /** Format: uuid */
             deviceId: string;

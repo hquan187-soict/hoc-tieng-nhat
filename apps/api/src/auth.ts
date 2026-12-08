@@ -47,7 +47,7 @@ function failure(c: AuthContext, status: number) {
   return c.json({ code: 'AUTH_UNAVAILABLE' }, 503)
 }
 
-function loginRateKey(c: AuthContext) {
+function loginRateKey(c: Context<Env>) {
   if (c.env.APP_ENV === 'local') return 'local'
   const request = c.req.raw
   if (c.env.APP_ENV !== 'staging' || !('cf' in request) || !request.cf || request.headers.has('CF-Worker')) return
@@ -92,8 +92,8 @@ auth.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   await next()
 })
-auth.use('/login', async (c, next) => {
-  if (c.req.method !== 'POST') return next()
+auth.use('*', async (c, next) => {
+  if (c.req.method !== 'POST' || !/\/(login|register|delete)\/?$/.test(c.req.path)) return next()
   // Read ingress metadata before body-limit middleware can reconstruct the Request.
   const key = loginRateKey(c)
   if (!key || !c.env.LOGIN_RATE_LIMIT) return failure(c, 503)
@@ -107,15 +107,89 @@ auth.use('/login', async (c, next) => {
 })
 auth.use('*', bodyLimit({ maxSize: 4096, onError: (c) => c.json({ code: 'INVALID_REQUEST' }, 413) }))
 
-auth.post('/login', async (c) => {
-  const body: unknown = await c.req.json().catch(() => null)
+function credentials(body: unknown) {
   if (!isObject(body) || typeof body.email !== 'string' || typeof body.password !== 'string' ||
       body.email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(body.email) ||
-      !body.password.length || body.password.length > 1024) return c.json({ code: 'INVALID_REQUEST' }, 400)
-  return session(c, await upstream(c, '/auth/v1/token?grant_type=password', {
-    email: body.email.trim(), password: body.password,
-  }))
+      !body.password.length || body.password.length > 1024) return
+  return { email: body.email.trim(), password: body.password }
+}
+
+const passwordGrant = '/auth/v1/token?grant_type=password'
+auth.post('/login', async (c) => {
+  const input = credentials(await c.req.json().catch(() => null))
+  if (!input) return c.json({ code: 'INVALID_REQUEST' }, 400)
+  return session(c, await upstream(c, passwordGrant, input))
 })
+
+auth.post('/register', async (c) => {
+  if (c.env.APP_ENV !== 'local') return c.json({ code: 'REGISTRATION_CLOSED' }, 403)
+  const input = credentials(await c.req.json().catch(() => null))
+  if (!input) return c.json({ code: 'INVALID_REQUEST' }, 400)
+  const gate = await upstream(c, '/rest/v1/rpc/htn_public_status', {})
+  if (!isObject(gate.data) || gate.status !== 200) return failure(c, 503)
+  if (gate.data.registration !== 'open') return c.json({ code: 'REGISTRATION_CLOSED' }, 403)
+  const result = await upstream(c, passwordGrant, input)
+  if (result.status !== 200) return failure(c, result.status)
+  if (!isObject(result.data) || typeof result.data.access_token !== 'string') return failure(c, 503)
+  const bearer = 'Bearer ' + result.data.access_token
+  const claim = await upstream(c, '/rest/v1/rpc/htn_registration_claim', {}, bearer)
+  if (claim.status === 200 && claim.data === 'active') return session(c, result)
+  await upstream(c, '/auth/v1/logout?scope=local', {}, bearer)
+  return claim.status === 200 ? c.json({ code: 'REGISTRATION_CLOSED' }, 403) : failure(c, claim.status)
+})
+
+auth.get('/export', async (c) => {
+  const bearer = bearerOf(c)
+  if (!bearer) return failure(c, 401)
+  const result = await upstream(c, '/rest/v1/rpc/htn_data_export', {}, bearer)
+  if (result.status !== 200) return failure(c, result.status)
+  return isObject(result.data) ? c.json(result.data) : failure(c, 503)
+})
+
+auth.get('/delete', async (c) => {
+  if (c.env.APP_ENV !== 'local') return c.json({ eligible: false, requested: false })
+  const bearer = bearerOf(c)
+  if (!bearer) return failure(c, 401)
+  const result = await upstream(c, '/rest/v1/rpc/htn_deletion_status', {}, bearer)
+  if (result.status !== 200) return failure(c, result.status)
+  return isObject(result.data) ? c.json(result.data) : failure(c, 503)
+})
+
+auth.post('/delete', async (c) => {
+  if (c.env.APP_ENV !== 'local') return failure(c, 403)
+  const bearer = bearerOf(c)
+  if (!bearer) return failure(c, 401)
+  const state = await upstream(c, '/rest/v1/rpc/htn_deletion_status', {}, bearer)
+  if (state.status !== 200) return failure(c, state.status)
+  if (!isObject(state.data)) return failure(c, 503)
+  if (state.data.requested === true) return c.json({ requested: true }, 202)
+  if (state.data.eligible !== true) return failure(c, 403)
+  const body: unknown = await c.req.json().catch(() => null)
+  if (!isObject(body) || body.confirmed !== true || typeof body.password !== 'string' ||
+      !body.password.length || body.password.length > 1024) return c.json({ code: 'INVALID_REQUEST' }, 400)
+  const current = await upstream(c, '/auth/v1/user', undefined, bearer)
+  if (current.status !== 200) return failure(c, current.status)
+  if (!isObject(current.data) || typeof current.data.email !== 'string' || !isUuid(current.data.id)) return failure(c, 503)
+  const proof = await upstream(c, passwordGrant, { email: current.data.email, password: body.password })
+  if (proof.status !== 200) return failure(c, proof.status)
+  if (!isObject(proof.data) || !isObject(proof.data.user) || proof.data.user.id !== current.data.id ||
+      typeof proof.data.access_token !== 'string') return failure(c, 503)
+  const passwordSession = tokenSessionId(proof.data.access_token)
+  const result = passwordSession
+    ? await upstream(c, '/rest/v1/rpc/htn_delete_account', { p_password_session: passwordSession }, bearer)
+    : { status: 503, data: null }
+  if (result.status === 200 && result.data === 'requested') return c.json({ requested: true }, 202)
+  await upstream(c, '/auth/v1/logout?scope=local', {}, 'Bearer ' + proof.data.access_token)
+  return failure(c, result.data === 'reauth_required' ? 401 : result.status === 200 ? 503 : result.status)
+})
+
+function tokenSessionId(token: string): string | undefined {
+  try {
+    // GoTrue supplied this token. The database verifies the session owner and password proof.
+    const payload: unknown = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    if (isObject(payload) && isUuid(payload.session_id)) return payload.session_id
+  } catch { return }
+}
 
 auth.post('/logout', async (c) => {
   const bearer = bearerOf(c)
@@ -182,4 +256,5 @@ admin.get('/', async (c) => {
   return result.data === true ? c.json({ status: 'ok' }) : failure(c, 403)
 })
 
-export { auth, admin, upstream, bearerOf }
+export { auth, admin, upstream, bearerOf, loginRateKey }
+export type { Env }

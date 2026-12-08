@@ -4,9 +4,14 @@ import { exerciseLabels, exerciseMode, exercises, grade, isNearAnswer, kanaFromR
 import type { ContentPack, Exercise, Outcome } from '@htn/content'
 import type { ReviewEvent } from '@htn/contracts'
 import { loadPack } from './content'
-import { localDay, newAnswer, newStudyDraft, omitDraft, updateDraft, useDraftScroll, useStudyTime } from './workspace'
+import { speakJapanese } from './skills-speech'
+import { newAnswer, newStudyDraft, omitDraft, updateDraft, useDraftScroll, useStudyTime } from './workspace'
 import type { AnswerDraft, StudyResult, Workspace } from './workspace'
 import type { useAccount } from './use-account'
+import { buildPlan, planDraft, skills } from './planner'
+import type { Skill } from './planner'
+import { logAttempt, questionSkill } from './evaluation'
+import type { SessionIdentity } from './evaluation'
 
 type Account = ReturnType<typeof useAccount>
 type Result = { question: Exercise; outcome: Outcome; answer: string }
@@ -41,6 +46,7 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   const [history, setHistory] = useState<History>([])
   const [reviewed, setReviewed] = useState<{ event: ReviewEvent; question?: Exercise; invalidated: boolean }>()
   const [refresh, setRefresh] = useState(0)
+  const [planStatus, setPlanStatus] = useState('')
   const [kind, setKind] = useState('')
   const [count, setCount] = useState(0)
   useEffect(() => {
@@ -93,7 +99,9 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
         : ''
   )
   const canStudy = Boolean(active && !waitingForCatalog && !practiceBlock && online)
-  useStudyTime(canStudy && workspace.ready, workspace.apply)
+  const evaluationSession: SessionIdentity | undefined = activeDraft && { id: activeDraft.id, title: activeDraft.title,
+    kind: activeDraft.exam ? 'mock' : 'practice' }
+  useStudyTime(canStudy && workspace.ready && !activeDraft?.answer.saved ? evaluationSession : undefined, workspace.apply)
   useDraftScroll(activeDraft, canStudy, workspace.apply)
 
   async function start(questions: Exercise[], exam: boolean, title: string) {
@@ -103,32 +111,62 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
     const next = newStudyDraft([first, ...rest], exam, title)
     try {
       await workspace.update((prior) => updateDraft(prior, next))
-      setParams({ nhap: next.id }, { replace: params.has('ke-hoach') || params.has('da-chon') })
+      setParams({ nhap: next.id }, { replace: params.has('ke-hoach') || params.has('da-chon') || params.has('muc') })
     } catch { /* Workspace status exposes the failed local write. */ }
     finally { starting.current = false }
   }
 
   useEffect(() => {
     if (!online || !workspace.ready || !pack || !bank.length || activeDraft || starting.current) return
-    if (params.has('da-chon')) {
+    if (params.has('muc')) {
+      const ids = new Set(params.getAll('muc').slice(0, 12))
+      const targets = new Set(pack.entries.filter((entry) => ids.has(entry.id))
+        .flatMap((entry) => entry.senses.map((sense) => sense.unitId)))
+      const format = params.get('buoi')
+      const chosen = bank.filter((question) => targets.has(question.unitId))
+      if (format === 'diagnostic') {
+        const firstQuestions = new Map<string, Exercise>()
+        for (const question of chosen) {
+          if (!firstQuestions.has(question.unitId) && exerciseMode(question) === 'recall') firstQuestions.set(question.unitId, question)
+        }
+        void start([...firstQuestions.values()], false, 'Chẩn đoán lộ trình')
+      } else {
+        void start(chosen, false, format === 'lesson' ? 'Bài tích hợp' : 'Luyện theo lộ trình')
+      }
+    } else if (params.has('da-chon')) {
       const targets = new Set(pack.entries.filter((entry) => state.reviewItems.includes(entry.id))
         .flatMap((entry) => entry.senses.map((sense) => sense.unitId)))
       void start(bank.filter((question) => targets.has(question.unitId)), false, 'Ôn mục đã chọn')
     } else if (params.has('ke-hoach')) {
       let current = true
-      const now = Date.now()
-      account.memory().then(({ memory }) => {
-        if (!current) return
-        const due = new Set(memory.units.filter((unit) => unit.card && unit.card.dueMs <= now).map((unit) => unit.memoryUnitId))
-        const byDue = [...bank].sort((left, right) =>
-          Number(due.has(right.unitId) && exerciseMode(right) === 'recall') -
-          Number(due.has(left.unitId) && exerciseMode(left) === 'recall'))
-        const elapsed = Math.floor((state.activeMs[localDay()] ?? 0) / 60_000)
-        void start(byDue.slice(0, Math.max(1, state.minutes - elapsed)), false, 'Kế hoạch hôm nay')
-      }, () => { if (current) void start(bank.slice(0, state.minutes), false, 'Kế hoạch hôm nay') })
+      const time = Number(params.get('phut'))
+      const minutes = [1, 3, 5, 10, 15, 20, 30, 45, 60].includes(time) ? time : undefined
+      const skill = (Object.keys(skills).find((key) => key === params.get('ky-nang')) ?? 'all') as Skill
+      setPlanStatus('Đang chuẩn bị kế hoạch…')
+      account.memory().then(async ({ memory }) => {
+        if (!current || starting.current) return
+        starting.current = true
+        let id: string | undefined
+        try {
+          await workspace.update((prior) => {
+            id = planDraft(prior.drafts)?.id
+            if (id) return prior
+            const plan = buildPlan(pack, memory, prior, { now: new Date(), minutes, skill })
+            const [first, ...rest] = plan.questions
+            if (!first) return prior
+            const draft = { ...newStudyDraft([first, ...rest], false, 'Kế hoạch hôm nay'), planned: true as const }
+            id = draft.id
+            return updateDraft({ ...prior, planUsage: plan.usage }, draft)
+          })
+          if (current && id) setParams({ nhap: id }, { replace: true })
+          else if (current) setPlanStatus('Chưa có câu phù hợp với kỹ năng, thời gian còn lại hoặc giới hạn hôm nay.')
+        } catch {
+          if (current) setPlanStatus('Chưa lưu được kế hoạch. Thử lại từ Hôm nay.')
+        } finally { starting.current = false }
+      }, () => { if (current) setPlanStatus('Chưa đọc được tiến độ ôn. Thử lại từ Hôm nay.') })
       return () => { current = false }
     }
-  }, [pack, activeDraft?.id, online, workspace.ready, params, state.reviewItems, state.minutes, state.activeMs])
+  }, [pack, activeDraft?.id, online, workspace.ready, params])
 
   async function persistAnswer(answer: AnswerDraft, completed?: StudyResult) {
     if (!activeDraft) return
@@ -136,7 +174,11 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
     await workspace.update((prior) => {
       const current = prior.drafts[activeDraft.id]
       if (!current || current.answer.id !== answer.id) throw new Error('Bản nháp đã thay đổi')
-      return updateDraft(prior, completed
+      const event = answer.saved && answer.submission?.event
+      const state = evaluationSession && active && event ? { ...prior,
+        evaluation: logAttempt(prior.evaluation, evaluationSession, event, questionSkill(active.kind)),
+      } : prior
+      return updateDraft(state, completed
         ? { ...current, results: [...current.results, completed], answer: newAnswer(), scrollY: 0, touchedAt }
         : { ...current, answer, touchedAt })
     })
@@ -195,12 +237,14 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
     </section> : <>
       <section className="panel exercise-panel">
         <h2>Bài tập</h2>
+        <p><Link to="/hoc/ky-nang">Luyện đọc, nghe, nói, viết</Link></p>
         {draftId && workspace.ready && <p role="status">
           Bản nháp này không thuộc phiên đang mở. {!account.owner && <Link to={`/ca-nhan?nhap=${encodeURIComponent(draftId)}`}>
             Đăng nhập để mở bản nháp của tài khoản
           </Link>}
         </p>}
         {online && status && <p role="status">{status}</p>}
+        {params.has('ke-hoach') && planStatus && <p role="status">{planStatus} <Link to="/">Về Hôm nay</Link></p>}
         {online && bank.length > 0 && <p>Bản {pack!.version} · {bank.length} câu</p>}
         {online && bank.length > 0 && <label className="field knowledge-detail">Dạng câu luyện
           <select value={kind} onChange={(event) => setKind(event.target.value)}>
@@ -319,15 +363,8 @@ function QuestionScreen({ question, exam, initial, pack, workspace, record, pers
   }
 
   function listen() {
-    const voice = window.speechSynthesis?.getVoices().find((item) => item.localService && /^ja(?:-|$)/i.test(item.lang))
-    if (!voice) { setStatus('Thiết bị chưa có giọng tiếng Nhật ngoại tuyến.'); return }
-    const audio = new SpeechSynthesisUtterance(question.audio)
-    audio.voice = voice
-    audio.lang = 'ja-JP'
-    audio.onerror = () => setStatus('Chưa phát được âm thanh.')
-    setStatus('')
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(audio)
+    const playing = question.audio && speakJapanese(question.audio, 1, () => setStatus('Chưa phát được âm thanh.'))
+    setStatus(playing ? '' : 'Thiết bị chưa có giọng tiếng Nhật ngoại tuyến.')
   }
 
   if (saved) return <><p>{question.prompt}</p><Feedback {...saved} question={question} />

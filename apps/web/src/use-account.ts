@@ -1,12 +1,13 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { accountRequest, apiOrigin, readSession } from './auth'
 import { replayMemory } from '@htn/fsrs'
-import { DEFAULT_SCHEDULER_ID } from '@htn/contracts'
+import { DEFAULT_SCHEDULER_ID, isObject, isUuid } from '@htn/contracts'
 import type { ReviewEvent } from '@htn/contracts'
 import type { OwnerSession } from './auth'
 import { importGuest, syncOnce } from './sync'
 import { SyncStore } from './sync-store'
 import type { SyncSession } from './sync-store'
+import { purgeWorkspace } from './workspace'
 
 export function useAccount() {
   const [owner, setOwner] = useState<OwnerSession>()
@@ -15,6 +16,46 @@ export function useAccount() {
   const [retry, setRetry] = useState(false)
   const local = useRef<{ store: SyncStore; session: SyncSession } | undefined>(undefined)
   const guest = useRef<Promise<{ store: SyncStore; session: SyncSession }> | undefined>(undefined)
+  const [cleanupOwner, setCleanupOwner] = useState<string>()
+  const [deletionConfirmed, setDeletionConfirmed] = useState(false)
+  const deletionChannel = useRef<BroadcastChannel>(undefined)
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel('htn-account-deletion')
+    deletionChannel.current = channel
+    channel.onmessage = (event) => {
+      if (isUuid(event.data)) forgetSession(event.data)
+    }
+    return () => { deletionChannel.current = undefined; channel.close() }
+  }, [])
+
+  function forgetSession(id: string) {
+    if (local.current?.session.ownerId === id) {
+      local.current.store.close()
+      local.current = undefined
+      setRetry(false)
+    }
+    setOwner((current) => current?.ownerId === id ? undefined : current)
+  }
+
+  async function eraseLocal(id: string) {
+    const store = await SyncStore.open()
+    try { await Promise.all([store.purgeOwner(id), purgeWorkspace(id)]) }
+    finally { store.close() }
+    setCleanupOwner(undefined)
+    deletionChannel.current?.postMessage(id)
+  }
+
+  async function confirmDeletion(password?: string) {
+    const current = owner
+    if (!current) throw new Error('No active account')
+    const response = await accountRequest('auth/delete', current, { confirmed: true, password })
+    if (!isObject(response) || response.requested !== true) throw new Error('Request not accepted')
+    setCleanupOwner(current.ownerId)
+    setDeletionConfirmed(true)
+    forgetSession(current.ownerId)
+    await eraseLocal(current.ownerId).catch(() => {})
+  }
 
   async function exerciseStore() {
     if (owner) {
@@ -47,13 +88,14 @@ export function useAccount() {
     }
   }
 
-  async function signIn(email: string, password: string) {
+  async function signIn(email: string, password: string, register = false) {
     await run(async () => {
       let session: OwnerSession
       try {
-        session = readSession(await accountRequest('auth/login', undefined, { email, password }))
+        session = readSession(await accountRequest(register ? 'auth/register' : 'auth/login', undefined, { email, password }))
       } catch {
-        setStatus('Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
+        setStatus(register ? 'Chưa kích hoạt được lời mời. Kiểm tra trạng thái đăng ký rồi thử lại.'
+          : 'Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
         return
       }
       try {
@@ -67,6 +109,7 @@ export function useAccount() {
           store.close()
           throw error
         }
+        setDeletionConfirmed(false)
         setOwner(session)
         await importFor(session)
       } catch {
@@ -100,7 +143,13 @@ export function useAccount() {
   }
 
   return {
-    owner, status, pending, retry, signIn, signOut, setOwner,
+    owner, status, pending, retry, signIn, signOut, setOwner, confirmDeletion,
+    cleanupNeeded: Boolean(cleanupOwner), deletionConfirmed,
+    retryDeletionCleanup: () => cleanupOwner ? eraseLocal(cleanupOwner) : Promise.resolve(),
+    async localReviews() {
+      const target = await exerciseStore()
+      return target.store.read(target.session)
+    },
     retryImport: () => owner && run(() => importFor(owner)),
     async recordExercise(draft: Omit<ReviewEvent, 'deviceSequence' | 'schedulerConfigId'>) {
       const target = await exerciseStore()

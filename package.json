@@ -5,7 +5,7 @@
   "scripts": {
     "check": "pnpm -r check",
     "lint": "oxlint apps packages --deny-warnings",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && node --test scripts/check_p14_n5_review.test.mjs",
     "build": "pnpm -r build",
     "verify": "bash scripts/verify.sh",
     "deploy:staging": "bash scripts/deploy-staging.sh"

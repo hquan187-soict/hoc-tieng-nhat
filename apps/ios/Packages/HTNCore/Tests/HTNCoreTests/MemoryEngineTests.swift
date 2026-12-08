@@ -159,3 +159,15 @@ private let grades: [String: Rating] = ["Again": .again, "Hard": .hard, "Good": 
     #expect(unit.history.compactMap(\.invalidated) == ["undo", "content_error"])
     #expect(unit.history.allSatisfy { !$0.pending })
 }
+
+@Test func forecastUsesLocalDaysAndLeavesDueDatesUnchanged() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 6, hour: 14)))
+    let boundary = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 13)))
+    let boundaryMs = Int64(boundary.timeIntervalSince1970 * 1000)
+    let due = [Int64(start.timeIntervalSince1970 * 1000) - 172_800_000, boundaryMs - 1, boundaryMs]
+    let result = StudyForecast.workload(due: due, now: start, calendar: calendar)
+    #expect(result.map(\.days) == [7, 14, 30, 90])
+    #expect(result.map(\.count) == [2, 3, 3, 3])
+}

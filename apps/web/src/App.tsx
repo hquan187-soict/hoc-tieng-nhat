@@ -3,11 +3,21 @@ import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-ro
 import { searchKey } from '@htn/content'
 import type { ContentEntry } from '@htn/content'
 import { AccountScreen, AdminScreen, useTheme } from './Account'
+import { Curriculum } from './Curriculum'
 import { ComponentDemo } from './Japanese'
 import { ExerciseScreen } from './ExerciseScreen'
 import { Explorer } from './Knowledge'
+import { NotebookScreen } from './NotebookScreen'
+import { EvaluationScreen } from './EvaluationScreen'
+import { DataRights } from './DataRights'
+import { DeckScreen } from './DeckScreen'
+import { addPackage, newDeck, plainField } from './personal-deck'
 import { MemoryScreen } from './MemoryScreen'
 import { Today } from './Today'
+import { StudyCalendar } from './StudyCalendar'
+import { Contact, Registration, ServiceStatus } from './Community'
+import { JLPTScreen } from './JLPTScreen'
+import { Skills } from './Skills'
 import { loadPack, searchPaletteEntries } from './content'
 import { useAccount } from './use-account'
 import { useWorkspace } from './workspace'
@@ -15,9 +25,17 @@ import { useWorkspace } from './workspace'
 const sections = [
   { path: '/', label: 'Hôm nay' },
   { path: '/hoc', label: 'Học' },
+  { path: '/luyen-jlpt', label: 'Luyện JLPT' },
+  { path: '/lo-trinh', label: 'Lộ trình' },
   { path: '/on-tap', label: 'Ôn tập' },
   { path: '/kham-pha', label: 'Khám phá' },
+  { path: '/ghi-chu', label: 'Ghi chú' },
+  { path: '/bo-the', label: 'Bộ thẻ' },
+  { path: '/lich-hoc', label: 'Lịch học' },
+  { path: '/thong-ke', label: 'Thống kê' },
   { path: '/ca-nhan', label: 'Cá nhân' },
+  { path: '/lien-he', label: 'Liên hệ' },
+  { path: '/trang-thai', label: 'Trạng thái' },
 ]
 
 function useOnline() {
@@ -154,16 +172,37 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
     {workspace.failed && <p className="workspace-message" role="status">Chưa lưu được dữ liệu workspace trên máy.</p>}
     <div className={focused || collapsed ? 'workspace workspace-wide' : 'workspace'}>
       <nav id="workspace-navigation" aria-label="Điều hướng chính" hidden={focused || collapsed}>
-        {sections.map(({ path, label }) => <NavLink key={path} to={path} end={path !== '/kham-pha'}>{label}</NavLink>)}
+        {sections.map(({ path, label }) => <NavLink key={path} to={path} end={path !== '/kham-pha' && path !== '/hoc'}>{label}</NavLink>)}
       </nav>
       <main id="main" tabIndex={-1}>
         <Routes>
           <Route path="/" element={<Today account={account} workspace={workspace} online={online} />} />
           <Route path="/ca-nhan" element={<AccountScreen account={account} theme={theme} />} />
+          <Route path="/lien-he" element={<Contact key={location.search + (account.owner?.ownerId ?? 'guest')} owner={account.owner} />} />
+          <Route path="/trang-thai" element={<ServiceStatus />} />
+          <Route path="/quyen-du-lieu" element={<DataRights account={account} workspace={workspace} />} />
+          <Route path="/dang-ky" element={<Registration account={account} />} />
           <Route path="/admin" element={<AdminScreen account={account} />} />
           <Route path="/components" element={<ComponentDemo />} />
           <Route path="/kham-pha/*" element={<Explorer workspace={workspace} online={online} />} />
+          <Route path="/ghi-chu" element={<NotebookScreen owner={account.owner} online={online} workspace={workspace}
+            addCard={async (front, back) => {
+              const guid = crypto.randomUUID()
+              await workspace.update((state) => {
+                const decks = state.decks ?? []
+                const existing = decks.find((deck) => deck.name === 'Từ ghi chú')
+                const target = existing ?? newDeck('Từ ghi chú')
+                const { deck } = addPackage(target, { media: [], notes: [{ guid, reversed: false, front: plainField(front), back: plainField(back) }] })
+                return { ...state, decks: existing ? decks.map((item) => item.id === existing.id ? deck : item) : [...decks, deck] }
+              })
+            }} />} />
+          <Route path="/bo-the" element={<DeckScreen workspace={workspace} />} />
+          <Route path="/thong-ke" element={<EvaluationScreen workspace={workspace} />} />
+          <Route path="/lich-hoc" element={<StudyCalendar account={account} workspace={workspace} />} />
+          <Route path="/lo-trinh" element={<Curriculum workspace={workspace} online={online} />} />
           <Route path="/on-tap" element={<MemoryScreen account={account} workspace={workspace} online={online} />} />
+          <Route path="/luyen-jlpt" element={<JLPTScreen key={account.owner?.ownerId ?? 'guest'} workspace={workspace} />} />
+          <Route path="/hoc/ky-nang" element={<Skills />} />
           <Route path="/hoc" element={<ExerciseScreen account={account} workspace={workspace} online={online} />} />
           <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />
         </Routes>

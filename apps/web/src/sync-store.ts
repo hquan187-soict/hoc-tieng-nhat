@@ -18,7 +18,7 @@ export type SyncSession = { ownerId: string; sessionId: string }
 const guest = 'guest'
 
 interface SyncDatabase extends DBSchema {
-  accounts: { key: string; value: Account }
+  accounts: { key: string; value: Account | null }
   session: { key: 'current'; value: SyncSession }
 }
 
@@ -51,7 +51,12 @@ export class SyncStore {
     const session = { ownerId: ownerId.toLowerCase(), sessionId: crypto.randomUUID() }
     const tx = this.db.transaction(['accounts', 'session'], 'readwrite')
     const accounts = tx.objectStore('accounts')
-    if (!await accounts.get(session.ownerId)) {
+    const stored = await accounts.get(session.ownerId)
+    if (stored === null) {
+      await tx.done
+      throw new Error('Account deleted')
+    }
+    if (!stored) {
       await accounts.add({
         deviceId: crypto.randomUUID(), nextSequence: 1, pending: [], cursor: null, journal: [],
       }, session.ownerId)
@@ -70,6 +75,18 @@ export class SyncStore {
       else if (account) await accounts.put({ ...account, cursor: null, journal: [] }, session.ownerId)
       await sessions.delete('current')
     }
+    await tx.done
+  }
+
+  async purgeOwner(ownerId: string) {
+    if (!isUuid(ownerId)) throw new Error('Invalid account')
+    const owner = ownerId.toLowerCase()
+    const tx = this.db.transaction(['accounts', 'session'], 'readwrite', { durability: 'strict' })
+    const sessions = tx.objectStore('session')
+    const accounts = tx.objectStore('accounts')
+    await accounts.put(null, owner)
+    await accounts.delete('guest-import/' + owner)
+    if ((await sessions.get('current'))?.ownerId === owner) await sessions.delete('current')
     await tx.done
   }
 

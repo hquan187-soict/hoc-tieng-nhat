@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { isObject, isUuid } from '@htn/contracts'
 import { accountRequest, readSession } from './auth'
 import type { useAccount } from './use-account'
+import { OpsAdmin } from './OpsAdmin'
 import { ContentAdmin } from './ContentAdmin'
 
 type Account = ReturnType<typeof useAccount>
@@ -89,6 +90,7 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
         <section className="panel" aria-labelledby="settings-heading">
           <h2 id="settings-heading">Cài đặt</h2>
           <ThemeControl {...theme} />
+          <p><Link to="/quyen-du-lieu">Quyền dữ liệu</Link></p>
           <p><Link to="/components">Mẫu giao diện</Link></p>
         </section>
       </div>
@@ -173,7 +175,10 @@ export function AdminScreen({ account }: { account: Account }) {
         )}
         <p role="status">{busy ? 'Đang kiểm tra…' : granted ? 'Đã xác thực quyền quản trị.' : message}</p>
       </section>
-      {granted && owner.access === 'admin' && <ContentAdmin owner={owner} />}
+      {granted && owner.access === 'admin' && <>
+        <ContentAdmin owner={owner} />
+        <OpsAdmin owner={owner} />
+      </>}
     </>
   )
 }

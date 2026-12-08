@@ -67,3 +67,18 @@ test('requests the retained page with the same cursor for recovery', async () =>
     p_cursor: request.deviceId, p_snapshot: false, p_retained: true,
   })
 })
+
+test('notebook exchange is authenticated and passes only a cursor and operations', async () => {
+  const path = '/api/v1/sync/notebook'
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ cursor: 0, operations: [] }))
+  vi.stubGlobal('fetch', fetcher)
+  expect((await app.request(path, { method: 'POST' }, bindings)).status).toBe(401)
+  const send = (body: object) => app.request(path, { method: 'POST', headers, body: JSON.stringify(body) }, bindings)
+  expect((await send({ cursor: 0, operations: [], ownerId: 'other' })).status).toBe(400)
+  expect((await send({ cursor: -1, operations: [] })).status).toBe(400)
+  expect(fetcher).not.toHaveBeenCalled()
+  const reply = await send({ cursor: 0, operations: [] })
+  expect(reply.status).toBe(200)
+  expect(reply.headers.get('Cache-Control')).toBe('no-store')
+  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({ p_cursor: 0, p_operations: [] })
+})

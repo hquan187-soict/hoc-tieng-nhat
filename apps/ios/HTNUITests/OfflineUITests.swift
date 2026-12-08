@@ -781,3 +781,86 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].exists)
     }
 }
+
+extension OfflineUITests {
+    func testP10ForecastUsesOfflineReviewWithoutQueuingAnything() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString]
+        app.launch()
+        let tabs = app.tabBars
+        tabs.buttons["Học"].tap()
+        let sample = app.buttons["Cài gói thử P08"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 8))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["Đã cài gói giả trên máy."].waitForExistence(timeout: 8))
+        tabs.buttons["Ôn tập"].tap()
+        app.buttons["1 phút"].tap()
+        XCTAssertTrue(app.buttons["Lật thẻ"].waitForExistence(timeout: 8))
+        app.buttons["Lật thẻ"].tap()
+        XCTAssertTrue(app.buttons["Nhớ"].waitForExistence(timeout: 5))
+        app.buttons["Nhớ"].tap()
+        let second = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Thẻ 2 /")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        app.buttons["Để sau"].tap()
+        tabs.buttons["Hôm nay"].tap()
+        let forecast = app.buttons["Dự báo tải ôn"]
+        if !forecast.isHittable { app.swipeUp() }
+        XCTAssertTrue(forecast.waitForExistence(timeout: 8))
+        forecast.tap()
+        XCTAssertTrue(app.navigationBars["Dự báo tải ôn"].waitForExistence(timeout: 5))
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "P10 forecast after one offline review"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        for days in [7, 14, 30, 90] {
+            let row = app.descendants(matching: .any)["forecast-\(days)"]
+            XCTAssertTrue(row.exists)
+            XCTAssertEqual(row.label, "\(days) ngày")
+            XCTAssertEqual(row.value as? String, "1 mục dự kiến")
+        }
+        tabs.buttons["Cá nhân"].tap()
+        XCTAssertTrue(app.staticTexts["1 lượt chờ đồng bộ"].exists)
+    }
+}
+
+extension OfflineUITests {
+    func testP11ListeningPlaysBundledAudioAndChecksDictationOffline() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--htn-uitest", UUID().uuidString]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Ngoại tuyến"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].exists)
+        app.tabBars.buttons["Học"].tap()
+        let lesson = app.buttons["Luyện nghe và chính tả"]
+        if !lesson.isHittable { app.swipeUp() }
+        XCTAssertTrue(lesson.waitForExistence(timeout: 8))
+        lesson.tap()
+        let play = app.buttons["Phát lại câu"]
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        play.tap()
+        let state = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@",
+            "Đang phát audio ngoại tuyến.", "Đã phát câu mẫu.")).firstMatch
+        XCTAssertTrue(state.waitForExistence(timeout: 5))
+        let translation = app.staticTexts["Ngày mai bạn có đến thư viện không?"]
+        XCTAssertFalse(translation.exists)
+        let field = app.textFields["Câu tiếng Nhật nghe được"]
+        if !field.isHittable { app.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.switches["Đổi romaji sang kana"].switches.firstMatch.tap()
+        field.tap()
+        field.typeText("ashitahatoshokanheikimasuka")
+        let submit = app.buttons["Đối chiếu"]
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["Khớp một đáp án trong mẫu."].waitForExistence(timeout: 5))
+        XCTAssertTrue(translation.exists)
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "P11 bundled listening and offline dictation"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        app.tabBars.buttons["Hôm nay"].tap()
+        XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].waitForExistence(timeout: 5))
+    }
+}

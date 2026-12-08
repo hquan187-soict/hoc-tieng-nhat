@@ -176,10 +176,81 @@ paths:
       responses:
         '200': {description: Number of newly invalidated reviews}
         '403': {description: Admin membership and AAL2 required}
+  /api/v1/sync/notebook:
+    post:
+      description: >-
+        Append a batch of owner-scoped notebook operations and read up to 50 entries
+        after the supplied position. Start at zero. Retry with the same operation ID
+        and payload. Keep pending operations until their committed IDs are received.
+        The server derives the account from the bearer session. PNG bytes stay on
+        the device.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cursor, operations]
+              properties:
+                cursor: {type: integer, minimum: 0}
+                operations:
+                  type: array
+                  maxItems: 20
+                  items: {$ref: '#/components/schemas/NotebookOperation'}
+      responses:
+        '200':
+          description: Committed notebook page ordered by account sequence
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor, operations]
+                properties:
+                  cursor: {type: integer, minimum: 0}
+                  operations:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/NotebookOperation'}
+        '400': {description: Invalid envelope, operation or cursor}
+        '401': {description: Authentication required}
+        '403': {description: Authenticated session lacks active product access}
+        '413': {description: Request body exceeds 512 KiB}
+        '503': {description: Sync unavailable; keep pending operations}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
   schemas:
+    NotebookContent:
+      type: object
+      required: [title, body, folder]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 160}
+        body: {type: string, maxLength: 16000}
+        folder: {type: [string, 'null'], format: uuid}
+    NotebookOperation:
+      oneOf:
+        - type: object
+          required: [kind, id, name, parent, at]
+          properties:
+            kind: {const: folder}
+            id: {type: string, format: uuid}
+            at: {type: integer, minimum: 0}
+            name: {type: string, minLength: 1, maxLength: 100}
+            parent: {type: [string, 'null'], format: uuid}
+        - allOf:
+            - {$ref: '#/components/schemas/NotebookContent'}
+            - type: object
+              required: [kind, id, noteId, base, at, deleted]
+              properties:
+                kind: {const: note}
+                id: {type: string, format: uuid}
+                at: {type: integer, minimum: 0}
+                noteId: {type: string, format: uuid}
+                base: {type: [string, 'null'], format: uuid}
+                deleted: {type: boolean}
+                previous: {$ref: '#/components/schemas/NotebookContent'}
     PushRequest:
       type: object
       additionalProperties: false
