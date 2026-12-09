@@ -4,8 +4,10 @@ import type { ReviewEvent } from '@htn/contracts'
 
 export type ActiveSpan = { start: number; end: number }
 export type StudySkill = 'recall' | 'reading' | 'listening' | 'grammar'
-export type SessionIdentity = { id: string; title: string; kind: 'practice' | 'mock' | 'deck' }
-type Attempt = { id: string; at: number; outcome: ReviewEvent['outcome']; assisted: boolean; skill: StudySkill; recall: boolean; confused: boolean }
+export type SessionIdentity = { id: string; title: string; kind: 'practice' | 'mock' | 'deck'
+  mock?: { version: number; setId: string; revision: string } }
+type Attempt = { id: string; at: number; outcome: ReviewEvent['outcome']; assisted: boolean; skill: StudySkill; recall: boolean; confused: boolean
+  mockAnswer?: { revision: string; selected: number | null } }
 export type EvaluationSession = SessionIdentity & { spans: ActiveSpan[]; attempts: Attempt[] }
 export type EvaluationSessions = Record<string, EvaluationSession>
 
@@ -41,17 +43,19 @@ export function logActive(sessions: EvaluationSessions | undefined, identity: Se
 }
 
 export function logAttempt(sessions: EvaluationSessions | undefined, identity: SessionIdentity,
-  event: Pick<ReviewEvent, 'eventId' | 'occurredAt' | 'outcome' | 'hintLevel' | 'mode' | 'confusedWithUnitId'>, skill: StudySkill) {
+  event: Pick<ReviewEvent, 'eventId' | 'occurredAt' | 'outcome' | 'hintLevel' | 'mode' | 'confusedWithUnitId'>, skill: StudySkill,
+  mockAnswer?: Attempt['mockAnswer']) {
   return updateSession(sessions, identity, (session) => session.attempts.some(({ id }) => id === event.eventId) ? session : {
     ...session, attempts: [...session.attempts, {
       id: event.eventId, at: Date.parse(event.occurredAt), outcome: event.outcome, skill,
       assisted: event.outcome === 'correct_assisted' || (event.hintLevel ?? 0) > 0,
       recall: event.mode === 'recall', confused: Boolean(event.confusedWithUnitId),
+      ...(mockAnswer && { mockAnswer }),
     }],
   })
 }
 
-export function reportWeek(sessions: EvaluationSessions, now: Date, previous = false) {
+export function reportWeek(sessions: EvaluationSessions, now: Date, previous = false, invalidated: readonly string[] = []) {
   const anchor = new Date(now)
   if (previous) anchor.setDate(anchor.getDate() - 7)
   const { start, end } = calendarRange(anchor, 'week')
@@ -68,7 +72,9 @@ export function reportWeek(sessions: EvaluationSessions, now: Date, previous = f
   const activeMs = combineSpans(rows.flatMap(({ spans }) => spans)).reduce((sum, span) => sum + span.end - span.start, 0)
   const practice = rows.filter(({ kind }) => kind !== 'mock').flatMap(({ attempts }) => attempts)
   const recall = practice.filter((item) => item.recall && item.outcome !== 'ungradable' && item.outcome !== 'skipped')
+  const retired = new Set(invalidated)
   const mock = rows.filter(({ kind }) => kind === 'mock').flatMap(({ attempts }) => attempts)
+    .filter(({ mockAnswer }) => !mockAnswer || !retired.has(mockAnswer.revision))
   const correct = (attempts: Attempt[]) => attempts.filter((item) => !item.assisted && item.outcome === 'correct_independent').length
   const assisted = (attempts: Attempt[]) => attempts.filter((item) => item.assisted).length
   return { start, end, rows, activeMs,

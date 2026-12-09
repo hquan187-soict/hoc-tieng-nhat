@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>40 mục N5 · Xem trước trong Học Tiếng Nhật</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: light dark; --canvas: #f7f4ec; --surface: #fff; --tint: #edf2e9; --text: #202a23; --muted: #4e5b52; --line: #d4dbd3; --action: #315c47; }
+    @media (prefers-color-scheme: dark) {
+      :root { --canvas: #171a18; --surface: #222723; --tint: #303d33; --text: #f1f4ee; --muted: #b9c4bb; --line: #49544b; --action: #c5d6c5; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--canvas); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
+    main { width: min(76rem, 100% - 2rem); margin-inline: auto; padding-block: clamp(1.5rem, 4vw, 3rem); }
+    header { padding-bottom: 1rem; border-bottom: 2px solid var(--action); }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.12; letter-spacing: -.03em; text-wrap: balance; }
+    h2 { font-size: 1.375rem; line-height: 1.3; margin-bottom: .65rem; }
+    .notice { display: inline-block; margin-top: .7rem; padding: .35rem .65rem; border-radius: .4rem; background: var(--tint); font-weight: 650; }
+    nav { display: flex; flex-wrap: wrap; gap: .45rem 1.1rem; margin-top: 1.1rem; }
+    a { color: var(--action); text-underline-offset: .2em; }
+    a:focus-visible { outline: 3px solid var(--action); outline-offset: 3px; }
+    :lang(ja) { font-family: "Hiragino Sans", "Yu Gothic", sans-serif; }
+    .groups { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 1.65rem; margin-block: 1.5rem; }
+    .rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+    .rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(8rem, 1fr); align-items: center; gap: .35rem .6rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+    .word, .meaning, .meta { min-width: 0; overflow-wrap: anywhere; }
+    .word strong { display: block; font-size: 1.25rem; }
+    .reading { display: block; color: var(--muted); }
+    .meta { font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .meta span, .sources span, .sources small { display: block; }
+    .sources { overflow-wrap: anywhere; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
+    .sources p { max-width: 70ch; }
+    .sources p + p, .sources li + li { margin-top: .5rem; }
+    .sources ul { padding-left: 1.2rem; }
+    .sources small { color: var(--muted); }
+    .sources code { font: inherit; font-variant-numeric: tabular-nums; }
+    @media (max-width: 62rem) { .groups { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 28rem) {
+      .rows li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .15rem .6rem; }
+    }
+  </style>
+</head>
+<body>
+  <main id="p14-edrdg-local-candidates-v1">
+    <header>
+      <h1>40 mục N5 từ EDRDG</h1>
+      <p class="notice">Xem trước — không ghi vào kho bài</p>
+      <nav aria-label="Đi đến mục">
+        <a href="#words">30 từ vựng</a>
+        <a href="#kanji">10 kanji</a>
+        <a href="#sources">Nguồn và ghi công</a>
+      </nav>
+    </header>
+
+    <div class="groups">
+      <section aria-labelledby="words">
+        <h2 id="words">30 từ vựng</h2>
+        <ul class="rows" role="list">%%WORDS%%</ul>
+      </section>
+      <section aria-labelledby="kanji">
+        <h2 id="kanji">10 kanji</h2>
+        <ul class="rows" role="list">%%KANJI%%</ul>
+      </section>
+    </div>
+
+    <section class="sources" aria-labelledby="sources">
+      <h2 id="sources">Nguồn và ghi công</h2>
+      <p>%%COPYRIGHT%%</p>
+      <ul>%%CREDITS%%</ul>
+      <p><a href="https://creativecommons.org/licenses/by-sa/4.0/legalcode.en" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a> · <a href="https://www.edrdg.org/edrdg/licence.html" target="_blank" rel="noopener noreferrer">Điều khoản nguồn và miễn bảo đảm</a></p>
+      <p>%%CHANGES%%</p>
+    </section>
+  </main>
+</body>
+</html>

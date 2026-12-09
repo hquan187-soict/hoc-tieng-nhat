@@ -4,6 +4,7 @@ import { ENTRY_LIMIT, PACK_BYTES, validateImport } from '@htn/content'
 import type { ContentEntry } from '@htn/content'
 import { accountRequest } from './auth'
 import type { OwnerSession } from './auth'
+import { ContentManifestAdmin } from './ContentManifestAdmin'
 
 type Draft = { id: string; approved: boolean; entries: ContentEntry[] }
 type Overview = { active: number | null; drafts: Draft[] }
@@ -144,6 +145,7 @@ export function ContentAdmin({ owner }: { owner: OwnerSession }) {
   return (
     <section className="panel knowledge-detail" aria-labelledby="review-content">
       <h2 id="review-content">Duyệt học liệu</h2>
+      {import.meta.env.DEV && <ContentManifestAdmin owner={owner} />}
       {overview && <p>{overview.active === null ? 'Chưa có bản phát hành.' : 'Bản đang phát hành: ' + overview.active}</p>}
       {overview && <section className="fields" aria-labelledby="import-content">
         <h3 id="import-content">Nhập học liệu JSON</h3>

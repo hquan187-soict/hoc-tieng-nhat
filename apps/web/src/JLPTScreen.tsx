@@ -4,8 +4,8 @@ import { levels } from './curriculum-model'
 import type { Level } from './curriculum-model'
 import { logAttempt } from './evaluation'
 import type { SessionIdentity, StudySkill } from './evaluation'
-import { jlptModes, jlptQuestions, jlptSkills } from './jlpt'
-import type { JLPTMode } from './jlpt'
+import { jlptModes, jlptQuestions, jlptSkills, mockQuestionRevision } from './jlpt'
+import type { JLPTMode, MockRelease, MockSet } from './jlpt'
 import { speakJapanese } from './skills-speech'
 import { useStudyTime } from './workspace'
 import type { Workspace } from './workspace'
@@ -18,11 +18,13 @@ const nextPractice: Record<StudySkill, [string, string]> = {
   listening: ['/hoc/ky-nang', 'Nghe lại với bản chép lời rồi thử nghe không nhìn chữ.'],
 }
 
-export function JLPTScreen({ workspace }: { workspace: Workspace }) {
+export function JLPTScreen({ workspace, release }: { workspace: Workspace; release?: MockRelease }) {
   const [level, setLevel] = useState<Level>('N5')
   const [mode, setMode] = useState<JLPTMode>('mini')
   const [skill, setSkill] = useState<StudySkill>('recall')
-  const [session, setSession] = useState<SessionIdentity>()
+  const [run, setRun] = useState<{ identity: SessionIdentity; set?: MockSet }>()
+  const session = run?.identity
+  const [setId, setSetId] = useState('')
   const [answers, setAnswers] = useState<(number | null)[]>([])
   const [selected, setSelected] = useState<number>()
   const [reviewing, setReviewing] = useState(false)
@@ -30,7 +32,11 @@ export function JLPTScreen({ workspace }: { workspace: Workspace }) {
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
-  const questions = jlptQuestions(level, mode, skill)
+  const available = release?.sets.filter((set) => set.level === level) ?? []
+  const currentSet = available.find((set) => set.id === setId) ?? available[0]
+  const selectable = release && currentSet ? { ...currentSet, items: currentSet.items.filter(({ id }) =>
+    !release.invalidated.includes(mockQuestionRevision(release.version, currentSet, id))) } : undefined
+  const questions = release && !session && !selectable ? [] : jlptQuestions(level, mode, skill, run?.set ?? selectable)
   const index = answers.length - Number(reviewing)
   const question = questions[index]
   const finished = Boolean(session && !question)
@@ -43,11 +49,14 @@ export function JLPTScreen({ workspace }: { workspace: Workspace }) {
     setSaving(true)
     setSaveError('')
     try {
+      const mockAnswer = run?.set && session.mock ? {
+        revision: mockQuestionRevision(session.mock.version, run.set, question.id), selected: answer,
+      } : undefined
       await workspace.update((state) => ({ ...state, evaluation: logAttempt(state.evaluation, session, {
         eventId: session.id + '/' + question.id, occurredAt: new Date().toISOString(),
         outcome: answer === null ? 'skipped' : answer === question.correct ? 'correct_independent' : 'incorrect',
         mode: 'recognition',
-      }, question.skill) }))
+      }, question.skill, mockAnswer) }))
       window.speechSynthesis?.cancel()
       setAnswers([...answers, answer])
       setSelected(undefined)
@@ -57,8 +66,10 @@ export function JLPTScreen({ workspace }: { workspace: Workspace }) {
     finally { setSaving(false) }
   }
 
+  const retired = (id: string) => Boolean(release && session?.mock && run?.set &&
+    release.invalidated.includes(mockQuestionRevision(session.mock.version, run.set, id)))
   const breakdown = skills.flatMap((key) => {
-    const items = questions.map((item, i) => ({ item, answered: answers[i] })).filter(({ item }) => item.skill === key)
+    const items = questions.map((item, i) => ({ item, answered: answers[i] })).filter(({ item }) => item.skill === key && !retired(item.id))
     return items.length ? [{ key, total: items.length, correct: items.filter(({ item, answered }) => item.correct === answered).length,
       skipped: items.filter(({ answered }) => answered === null).length }] : []
   })
@@ -69,6 +80,9 @@ export function JLPTScreen({ workspace }: { workspace: Workspace }) {
       <label className="field">Cấp độ<select value={level} onChange={(event) => setLevel(event.target.value as Level)}>
         {levels.map((item) => <option key={item}>{item}</option>)}
       </select></label>
+      {available.length > 0 && <label className="field">Đề<select value={currentSet?.id} onChange={(event) => setSetId(event.target.value)}>
+        {available.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.revision}</option>)}
+      </select></label>}
       <label className="field">Chế độ<select value={mode} onChange={(event) => setMode(event.target.value as JLPTMode)}>
         {Object.entries(jlptModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
@@ -76,14 +90,19 @@ export function JLPTScreen({ workspace }: { workspace: Workspace }) {
         {skills.map((key) => <option key={key} value={key}>{jlptSkills[key]}</option>)}
       </select></label>}
       <p>{questions.length} câu · {mode === 'mini' ? 'Giải thích sau từng câu.' : 'Xem đáp án khi nộp hết bài.'}</p>
-      <button className="primary" disabled={!workspace.ready} onClick={() => setSession({
-        id: crypto.randomUUID(), title: 'JLPT ' + level + ' · ' + jlptModes[mode], kind: 'mock',
+      <button className="primary" disabled={!workspace.ready || !questions.length} onClick={() => setRun({
+        set: selectable, identity: {
+          id: crypto.randomUUID(), title: 'JLPT ' + level + ' · ' + jlptModes[mode], kind: 'mock',
+          ...(release && selectable && { mock: { version: release.version, setId: selectable.id, revision: selectable.revision } }),
+        },
       })}>Bắt đầu</button>
     </section>}
     {session && question && <section className="panel fields" aria-labelledby="jlpt-question">
       <h2 ref={heading} id="jlpt-question" tabIndex={-1}>{question.section} · Câu {index + 1}/{questions.length}</h2>
+      {session.mock && <p>{session.mock.setId} · {session.mock.revision} · Bản {session.mock.version}</p>}
       {question.passage && <p lang="ja">{question.passage}</p>}
-      {question.audio && !reviewing && <>
+      {question.recording && !reviewing && <audio aria-label="Bản thu câu nghe" controls preload="none" src={question.recording} />}
+      {question.audio && !question.recording && !reviewing && <>
         <button type="button" onClick={() => {
           setAudioError('')
           const unavailable = () => setAudioError('Thiết bị chưa phát được giọng Nhật. Bạn có thể bỏ qua câu nghe.')
@@ -112,20 +131,21 @@ export function JLPTScreen({ workspace }: { workspace: Workspace }) {
     </section>}
     {finished && <section className="panel" aria-labelledby="jlpt-result">
       <h2 ref={heading} id="jlpt-result" tabIndex={-1}>Kết quả đề mẫu</h2>
-      <p>{breakdown.reduce((sum, item) => sum + item.correct, 0)}/{questions.length} câu đúng</p>
+      <p>{breakdown.reduce((sum, item) => sum + item.correct, 0)}/{breakdown.reduce((sum, item) => sum + item.total, 0)} câu đúng</p>
       <ul>{breakdown.map(({ key, correct, total, skipped }) =>
         <li key={key}>{jlptSkills[key]} · {correct}/{total} đúng · {skipped} bỏ qua</li>)}</ul>
       <h3>Gợi ý ôn tiếp</h3>
       <ul>{breakdown.filter(({ correct, total }) => correct < total).map(({ key }) =>
-        <li key={key}><Link to={nextPractice[key][0]}>{nextPractice[key][1]}</Link></li>)}</ul>
+        <li key={key}>{release ? nextPractice[key][1] : <Link to={nextPractice[key][0]}>{nextPractice[key][1]}</Link>}</li>)}</ul>
       {breakdown.every(({ correct, total }) => correct === total) && <p>Thử chế độ đầy đủ hoặc một cấp độ khác để kiểm tra thêm.</p>}
       <h3>Xem lại bài</h3>
       <ol>{questions.map((item, i) => <li key={item.id}>
         <p>{item.prompt} · {answers[i] === null ? 'Đã bỏ qua' : item.options[answers[i]!]}</p>
-        <p>Đáp án đúng · {item.options[item.correct]}. {item.explanation}</p>
+        {retired(item.id) ? <p>Câu đã đính chính. Giữ câu trả lời trong lịch sử và bỏ khỏi điểm.</p>
+          : <p>Đáp án đúng · {item.options[item.correct]}. {item.explanation}</p>}
         {item.audio && <p lang="ja">{item.audio}</p>}
       </li>)}</ol>
-      <button onClick={() => { setAnswers([]); setSession(undefined) }}>Chọn đề khác</button>
+      <button onClick={() => { setAnswers([]); setRun(undefined) }}>Chọn đề khác</button>
     </section>}
   </>
 }

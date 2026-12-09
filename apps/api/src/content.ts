@@ -2,21 +2,22 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { isObject } from '@htn/contracts'
-import { PACK_BYTES } from '@htn/content'
+import { PACK_BYTES, verifyPack } from '@htn/content'
 import { bearerOf, upstream } from './auth'
 import { audioBytes, offlineAudio } from './offline-audio'
 
-type Env = { Bindings: { SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string } }
+type Env = { Bindings: { APP_ENV: 'local' | 'staging'; SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string } }
 const content = new Hono<Env>()
 const contentActions = new Set(['inspect', 'preview', 'import', 'approve', 'publish', 'rollback'])
 
-function contentResponse(c: Context<Env>, result: Awaited<ReturnType<typeof upstream>>) {
+function contentResponse(c: Context<Env>, result: Awaited<ReturnType<typeof upstream>>, manifest = false) {
   if (result.status === 401) return c.json({ code: 'AUTH_REQUIRED' }, 401)
   if (result.status === 403) return c.json({ code: 'FORBIDDEN' }, 403)
   if (result.status === 429) return c.json({ code: 'TRY_LATER' }, 429)
   if (result.status !== 200) return c.json({ code: 'CONTENT_UNAVAILABLE' }, 503)
   if (isObject(result.data) && typeof result.data.code === 'string') {
-    if (result.data.code === 'INVALID_ENTRIES' || result.data.code === 'INVALID_ACTION') return c.json(result.data, 400)
+    if (result.data.code === 'INVALID_ENTRIES' || result.data.code === 'INVALID_ACTION' ||
+        manifest && (result.data.code.startsWith('INVALID_') || result.data.code === 'BLOB_MISMATCH')) return c.json(result.data, 400)
     return c.json(result.data, 409)
   }
   return c.json(result.data)
@@ -52,5 +53,53 @@ content.post('/admin/content', bodyLimit({
   }
   return contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_admin', { p_request: data }, bearer))
 })
+
+const manifestActions = new Set([...contentActions, 'stage-pack', 'stage-audio', 'correct'])
+
+function localManifest(c: Context<Env>) {
+  const host = new URL(c.req.url).hostname
+  return c.env.APP_ENV === 'local' && (host === '127.0.0.1' || host === 'localhost')
+}
+
+content.post('/admin/content-v2', bodyLimit({
+  maxSize: 2 * PACK_BYTES + 2048,
+  onError: (c) => c.json({ code: 'PAYLOAD_TOO_LARGE' }, 413),
+}), async (c) => {
+  if (!localManifest(c)) return c.json({ code: 'NOT_FOUND' }, 404)
+  const bearer = bearerOf(c)
+  if (!bearer) return c.json({ code: 'AUTH_REQUIRED' }, 401)
+  const data: unknown = await c.req.json().catch(() => null)
+  if (!isObject(data) || typeof data.action !== 'string' || !manifestActions.has(data.action)) {
+    return c.json({ code: 'INVALID_ACTION' }, 400)
+  }
+  if (data.action === 'stage-pack') {
+    if (typeof data.body !== 'string') return c.json({ code: 'INVALID_BLOB' }, 400)
+    try {
+      const payload: unknown = JSON.parse(data.body)
+      if (!isObject(payload)) return c.json({ code: 'INVALID_BLOB' }, 400)
+      await verifyPack({ schemaVersion: 1, generation: 1, version: payload.version, payload: data.body,
+        bytes: new TextEncoder().encode(data.body).byteLength, sha256: data.sha256 })
+    } catch { return c.json({ code: 'INVALID_ENTRIES' }, 400) }
+  }
+  return contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_v2_admin', { p_request: data }, bearer), true)
+})
+
+async function readManifest(c: Context<Env>) {
+  if (!localManifest(c)) return c.json({ code: 'NOT_FOUND' }, 404)
+  const { version, kind, id } = c.req.param()
+  if (version && !/^[1-9][0-9]{0,8}$/.test(version)) return c.json({ code: 'INVALID_VERSION' }, 400)
+  if (kind && (kind !== 'pack' && kind !== 'audio' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id))) return c.json({ code: 'NOT_FOUND' }, 404)
+  const result = await upstream(c, '/rest/v1/rpc/htn_content_v2_read', { p_version: version ? Number(version) : null,
+    p_kind: kind ?? null, p_id: id ?? null })
+  if (result.status === 200 && result.data === null) return c.json({ code: 'NOT_FOUND' }, 404)
+  if (kind === 'audio' && result.status === 200 && isObject(result.data) && typeof result.data.body === 'string') {
+    return c.body(Uint8Array.from(atob(result.data.body), (ch) => ch.charCodeAt(0)), 200, { 'Content-Type': 'audio/wav' })
+  }
+  return contentResponse(c, result)
+}
+
+content.get('/content-v2', readManifest)
+content.get('/content-v2/:version', readManifest)
+content.get('/content-v2/:version/:kind/:id', readManifest)
 
 export default content

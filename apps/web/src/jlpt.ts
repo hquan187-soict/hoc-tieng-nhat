@@ -1,5 +1,6 @@
 import type { Level } from './curriculum-model'
 import type { StudySkill } from './evaluation'
+import type { ContentSource } from '@htn/content'
 
 type Item = {
   skill: StudySkill
@@ -9,6 +10,15 @@ type Item = {
   explanation: string
   passage?: string
   audio?: string
+  recording?: string
+  source?: ContentSource
+}
+
+export type MockSet = { id: string; level: Level; revision: string; items: (Item & { id: string })[] }
+export type MockRelease = { version: number; sets: MockSet[]; invalidated: string[] }
+
+export function mockQuestionRevision(version: number, set: MockSet, id: string) {
+  return `${version}/${set.id}/${set.revision}/${id}`
 }
 
 export const jlptSkills = {
@@ -44,9 +54,10 @@ const sets: Record<Level, Item[]> = {
   ],
 }
 
-export function jlptQuestions(level: Level, mode: JLPTMode, skill: StudySkill) {
-  const questions = sets[level].map((item, index) => ({
-    ...item, id: 'p13-' + level.toLowerCase() + '-' + (index + 1),
+export function jlptQuestions(level: Level, mode: JLPTMode, skill: StudySkill, set?: MockSet) {
+  const items = set?.items ?? sets[level].map((item, index) => ({ ...item, id: 'p13-' + level.toLowerCase() + '-' + (index + 1) }))
+  const questions = items.map((item) => ({
+    ...item,
     section: item.skill === 'recall' ? 'Từ vựng' : item.skill === 'listening' ? 'Nghe hiểu' : 'Ngữ pháp và đọc hiểu',
   }))
   if (mode === 'skill') return questions.filter((question) => question.skill === skill)
