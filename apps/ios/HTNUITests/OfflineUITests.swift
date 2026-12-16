@@ -550,6 +550,112 @@ final class OfflineUITests: XCTestCase {
         add(history)
     }
 
+    @MainActor
+    func testOfflineExerciseSyncsExactlyOnceAfterRelaunch() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let offline = ["--htn-uitest", UUID().uuidString]
+        let online = offline + ["--htn-uitest-loopback"]
+        let account = app.tabBars.buttons["Cá nhân"]
+        let study = app.tabBars.buttons["Học"]
+        let waiting = app.staticTexts["1 lượt chờ đồng bộ"]
+        let emptyQueue = app.staticTexts["0 lượt chờ đồng bộ"]
+        let feedback = app.staticTexts["Đúng độc lập"]
+        let synced = app.staticTexts["Đã cập nhật lịch sử."]
+
+        func login() {
+            account.tap()
+            let email = app.textFields["Email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 8))
+            enterFixtureEmail(email)
+            let password = app.secureTextFields["Mật khẩu"]
+            password.tap()
+            password.typeText("fixture-only")
+            app.buttons["Đăng nhập"].tap()
+            XCTAssertTrue(synced.waitForExistence(timeout: 12))
+        }
+
+        func reviewEvents(token: String) async throws -> [[String: Any]] {
+            let snapshot = try await api("sync/snapshot", token: token)
+            let changes = try XCTUnwrap(snapshot["changes"] as? [[String: Any]])
+            return changes.compactMap { row in
+                guard let change = row["change"] as? [String: Any], change["type"] as? String == "review.completed" else {
+                    return nil
+                }
+                return change["event"] as? [String: Any]
+            }
+        }
+
+        app.launchArguments = online
+        app.launch()
+        login()
+        XCTAssertTrue(emptyQueue.exists)
+        let session = try await api("auth/login", body: ["email": "p09@fixture.example.invalid", "password": "fixture-only"])
+        let token = try XCTUnwrap(session["accessToken"] as? String)
+        let baseline = try await reviewEvents(token: token)
+        XCTAssertTrue(baseline.isEmpty)
+        study.tap()
+        app.buttons["Tải bản học liệu mới nhất"].tap()
+        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 12))
+
+        app.terminate()
+        app.launchArguments = offline
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Ngoại tuyến"].waitForExistence(timeout: 8))
+        account.tap()
+        XCTAssertTrue(emptyQueue.exists)
+        XCTAssertTrue(app.staticTexts["Đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến."].exists)
+        study.tap()
+        let start = app.buttons["Bắt đầu luyện"]
+        for _ in 0..<4 where !start.isHittable { app.swipeUp() }
+        XCTAssertTrue(start.isHittable)
+        start.tap()
+        XCTAssertTrue(app.staticTexts["Nhập từ tiếng Nhật cho “mèo tưởng tượng”."].waitForExistence(timeout: 8))
+        app.switches["Đổi romaji sang kana"].switches.firstMatch.tap()
+        let answer = app.textFields["Câu trả lời tiếng Nhật"]
+        answer.tap()
+        answer.typeText("kakuuneko")
+        XCTAssertFalse(feedback.exists)
+        app.buttons["Nộp"].tap()
+        XCTAssertTrue(feedback.waitForExistence(timeout: 8))
+        account.tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        print("PASS offline Submit shows feedback with exactly one queued review")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Ngoại tuyến"].waitForExistence(timeout: 8))
+        account.tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        study.tap()
+        let pendingReview = app.staticTexts["Chờ đồng bộ"]
+        for _ in 0..<4 where !pendingReview.isHittable { app.swipeUp() }
+        XCTAssertTrue(pendingReview.isHittable)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Đúng độc lập · Bản ")).count, 1)
+        let whileOffline = try await reviewEvents(token: token)
+        XCTAssertTrue(whileOffline.isEmpty)
+        print("PASS offline relaunch retains one review in owner history and zero server events")
+
+        app.terminate()
+        app.launchArguments = online
+        app.launch()
+        login()
+        XCTAssertTrue(emptyQueue.waitForExistence(timeout: 8))
+        let synchronized = try await reviewEvents(token: token)
+        XCTAssertEqual(synchronized.count, 1)
+        let event = try XCTUnwrap(synchronized.first)
+        XCTAssertEqual(event["outcome"] as? String, "correct_independent")
+        XCTAssertTrue((event["questionRevisionId"] as? String)?.hasSuffix("-cat-from-vietnamese") == true)
+        print("PASS sign-in and sync empty the queue and commit one correct fixture review")
+
+        app.buttons["Đồng bộ ngay"].tap()
+        XCTAssertTrue(synced.waitForExistence(timeout: 12))
+        XCTAssertTrue(emptyQueue.exists)
+        let repeated = try await reviewEvents(token: token)
+        XCTAssertEqual(repeated.count, 1)
+        XCTAssertEqual(repeated.first?["eventId"] as? String, try XCTUnwrap(event["eventId"] as? String))
+    }
+
     func testRevokedSessionKeepsPendingReviewsAfterRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

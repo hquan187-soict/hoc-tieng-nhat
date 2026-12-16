@@ -1,3 +1,4 @@
+import { checkFixtureBinding } from './fixtureBinding'
 import { useState } from 'react'
 import { isObject } from '@htn/contracts'
 import { accountRequest } from './auth'
@@ -30,6 +31,8 @@ export function ContentManifestAdmin({ owner }: { owner: OwnerSession }) {
     if (!isObject(value) || !isObject(value.manifest) || value.manifest.fixture !== true ||
         !Array.isArray(value.blobs) || value.blobs.length > 124 || !value.blobs.every((blob) =>
           isObject(blob) && (blob.action === 'stage-pack' || blob.action === 'stage-audio'))) throw new Error('Fixture không hợp lệ')
+    checkFixtureBinding(value.manifest, value.blobs.flatMap(blob =>
+      blob.action === 'stage-pack' ? JSON.parse(blob.body).entries : []))
     setBundle({ manifest: value.manifest, blobs: value.blobs })
   }
 

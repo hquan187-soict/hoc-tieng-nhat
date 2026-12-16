@@ -61,7 +61,7 @@ private func searchKey(_ input: String) -> String {
     }.joined()
 }
 
-private struct PackEnvelope: Codable {
+struct PackEnvelope: Codable {
     let schemaVersion: Int
     let generation: Int
     let version: Int
@@ -125,6 +125,52 @@ public actor ContentPackStore {
     public func active() throws -> KnowledgePack? {
         try read()?.active.verified()
     }
+
+    #if DEBUG
+    // Only the listening section has bindings. Pin its ordered questions and verified
+    // bytes together at session start, never search by filename across releases.
+    public func listeningExamFixture(setID: String, level: String) throws -> [Exercise] {
+        let data = try Data(contentsOf: file.appendingPathExtension("e08"))
+        let snapshot = try PropertyListDecoder().decode(E08FixtureStore.Snapshot.self, from: data)
+        let refs = try E08FixtureRelease.references(snapshot.response)
+        guard refs.tracks.allSatisfy({ snapshot.audio[$0] != nil }) else { throw ContentPackError.noPack }
+        let release = try snapshot.verified()
+        guard let form = release.sets.first(where: { $0.id == setID && $0.level == level })
+        else { throw ContentPackError.invalidPack }
+        let items = form.items.filter { $0.skill == "listening" }
+        guard !items.isEmpty else { throw ContentPackError.invalidPack }
+        return try items.map { item in
+            let key = "\(release.version)/\(form.id)/\(form.revision)/\(item.id)"
+            guard !release.invalidated.contains(key),
+                  let binding = release.bindings.first(where: { $0.key == key && $0.version == release.version }),
+                  binding.mode == .recognition, let transcript = item.audio,
+                  let id = item.trackId, let track = release.tracks.first(where: { $0.id == id }),
+                  let wav = snapshot.audio[id],
+                  Set(item.options.map(ExerciseQuestion.answerKey)).count == item.options.count
+            else { throw ContentPackError.invalidPack }
+            let question = ExerciseQuestion(id: item.id, unitId: binding.unit, kind: .listening,
+                prompt: item.prompt, answers: [item.options[item.correct]], explanation: item.explanation,
+                hints: [], choices: item.options, tokens: nil, audio: nil, template: nil)
+            return Exercise(question: question, version: release.version, prompt: item.prompt,
+                recording: .init(key: key, revisionID: binding.shortID, trackID: id, sha256: track.sha256,
+                                 credit: track.credit, license: track.license, transcript: transcript, wav: wav))
+        }
+    }
+
+    // Keep synthetic mock snapshots out of the v1 catalog and its rollback pointer.
+    func missingArchive(for event: SyncReviewEvent) -> Bool {
+        let archive = E08FixtureStore(file: file.appendingPathExtension("e08"))
+        return !FileManager.default.fileExists(atPath: archive.archiveURL(event.contentVersion).path)
+    }
+
+    func restoreE08(_ snapshot: E08FixtureStore.Snapshot, for event: SyncReviewEvent) throws {
+        try E08FixtureStore(file: file.appendingPathExtension("e08")).restore(snapshot, for: event)
+    }
+
+    func installE08(_ snapshot: E08FixtureStore.Snapshot) throws {
+        try E08FixtureStore(file: file.appendingPathExtension("e08")).install(snapshot)
+    }
+    #endif
 
     public func exportActive() throws -> Data? {
         guard let envelope = try read()?.active else { return nil }
@@ -199,6 +245,52 @@ public struct ContentPackClient: Sendable {
         if data == Data("null".utf8) { throw ContentPackError.noPack }
         return data
     }
+
+    #if DEBUG
+    private var fixtureLoad: (@Sendable (String) async throws -> Data)?
+
+    init(origin: URL, fixtureLoad: @escaping @Sendable (String) async throws -> Data) {
+        self.origin = origin
+        self.fixtureLoad = fixtureLoad
+    }
+
+    public func installLoopbackFixture(in store: ContentPackStore) async throws {
+        try await store.installE08(loopbackSnapshot(version: nil))
+    }
+
+    public func restoreMissingLoopbackFixtures(_ pending: [PendingReview], in store: ContentPackStore) async throws {
+        for row in pending where row.rejection == nil && row.event.questionRevisionId?.hasPrefix("e08-") == true {
+            if await store.missingArchive(for: row.event) {
+                try await restoreLoopbackFixture(for: row.event, in: store)
+            }
+        }
+    }
+
+    public func restoreLoopbackFixture(for event: SyncReviewEvent, in store: ContentPackStore) async throws {
+        let incoming = try await loopbackSnapshot(version: event.contentVersion)
+        try await store.restoreE08(incoming, for: event)
+    }
+
+    private func loopbackSnapshot(version: Int?) async throws -> E08FixtureStore.Snapshot {
+        guard origin.scheme == "http", origin.host == "127.0.0.1" else { throw ContentPackError.downloadFailed }
+        func load(_ path: String, limit: Int = 1_100_000) async throws -> Data {
+            if let fixtureLoad { return try await fixtureLoad(path) }
+            return try await receive(path, limit: limit, allowsCellular: false)
+        }
+        let path = "api/v1/content-v2"
+        let response = try await load(version.map { "\(path)/\($0)" } ?? path)
+        let refs = try E08FixtureRelease.references(response)
+        if let version, version != refs.version { throw ContentPackError.invalidPack }
+        var packs: [String: Data] = [:], audio: [String: Data] = [:]
+        for id in refs.packs {
+            packs[id] = try await load("\(path)/\(refs.version)/pack/\(id)")
+        }
+        for id in refs.tracks {
+            audio[id] = try await load("\(path)/\(refs.version)/audio/\(id)", limit: 380_000)
+        }
+        return .init(response: response, packResponses: packs, audio: audio)
+    }
+    #endif
 
     public func audioManifest(allowsCellular: Bool) async throws -> Data {
         try await receive("api/v1/content/audio", limit: 16_384, allowsCellular: allowsCellular)

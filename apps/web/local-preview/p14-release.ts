@@ -73,6 +73,12 @@ async function verify(candidate: Candidate) {
   return { version, sets, tracks, manifest, entries }
 }
 
+export type ActiveFixture = MockRelease & {
+  generation: number
+  packCount: number
+  tracks: Candidate['manifest']['tracks']
+}
+
 type Verified = Awaited<ReturnType<typeof verify>>
 
 export function fixtureReleaseStore() {
@@ -83,10 +89,11 @@ export function fixtureReleaseStore() {
   let generation = 0
   let latestVersion = 0
 
-  function read(version = active): (MockRelease & { generation: number; packCount: number }) | undefined {
+  function read(version = active): ActiveFixture | undefined {
     const release = version === undefined ? undefined : archive.get(version)
     return release && { version: release.version, sets: structuredClone(release.sets),
-      generation, packCount: release.manifest.packs.length, invalidated: [...corrections.keys()] }
+      generation, packCount: release.manifest.packs.length, tracks: structuredClone(release.manifest.tracks),
+      invalidated: [...corrections.keys()] }
   }
 
   return {

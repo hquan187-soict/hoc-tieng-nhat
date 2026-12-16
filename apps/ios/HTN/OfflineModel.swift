@@ -30,6 +30,7 @@ final class OfflineModel: ObservableObject {
     private var authenticatedSyncPending = false
     #if DEBUG && targetEnvironment(simulator)
     private var fixturePreviewAtMs: Int64?
+    private(set) var useFixtureExam = false
     #endif
 
     func open() async {
@@ -44,6 +45,7 @@ final class OfflineModel: ObservableObject {
             if let index = arguments.firstIndex(of: "--htn-uitest"), arguments.indices.contains(index + 1),
                let id = UUID(uuidString: arguments[index + 1]) {
                 testID = id
+                useFixtureExam = arguments.contains("--htn-e08-fixture")
                 online = arguments.contains("--htn-uitest-loopback")
                 if let clock = arguments.firstIndex(of: "--htn-uitest-preview-ms"), arguments.indices.contains(clock + 1) {
                     fixturePreviewAtMs = Int64(arguments[clock + 1])
@@ -53,8 +55,14 @@ final class OfflineModel: ObservableObject {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             }
             #endif
-            let store = try SQLiteSyncStore(url: folder.appendingPathComponent("review-sync.sqlite"))
-            let cached = ContentPackStore(file: folder.appendingPathComponent("active-content.json"))
+            let database = folder.appendingPathComponent("review-sync.sqlite")
+            let catalog = folder.appendingPathComponent("active-content.json")
+            #if DEBUG && targetEnvironment(simulator)
+            let store = try SQLiteSyncStore(url: database, fixtureCatalog: catalog)
+            #else
+            let store = try SQLiteSyncStore(url: database)
+            #endif
+            let cached = ContentPackStore(file: catalog)
             reviewStore = store
             content = cached
             audioStore = OfflineAudioStore(directory: folder.appendingPathComponent("offline-audio", isDirectory: true))
@@ -150,6 +158,11 @@ final class OfflineModel: ObservableObject {
         syncStatus = "Đang đồng bộ…"
         do {
             try await api.importGuest(store: store, in: session, using: owner)
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--htn-e08-fixture"), let content {
+                try await downloads.restoreMissingLoopbackFixtures(store.read(session).pending, in: content)
+            }
+            #endif
             try await api.synchronize(store: store, in: session, using: owner)
             let rows = try await store.read(session)
             lastSync = Date()
@@ -231,6 +244,13 @@ final class OfflineModel: ObservableObject {
         packStatus = ""
         defer { downloading = false }
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--htn-e08-fixture") {
+                try await downloads.installLoopbackFixture(in: content)
+                packStatus = "Đã lưu đề thử E08 riêng trên Simulator."
+                return
+            }
+            #endif
             let data = try await downloads.download(allowsCellular: allowsCellular) { [weak self] total, expected in
                 await self?.receivedPackBytes(total, expected: expected)
             }

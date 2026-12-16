@@ -6,6 +6,8 @@ import type { EvaluationSession } from '../src/evaluation'
 import { mockQuestionRevision } from '../src/jlpt'
 import type { MockRelease, MockSet } from '../src/jlpt'
 import { useWorkspace } from '../src/workspace'
+import { readWorkerSets } from './p14-worker-reader'
+import { StoredFixture } from './p14-stored-fixture'
 import '../src/app.css'
 
 type FixtureRelease = MockRelease & { generation: number; packCount: number }
@@ -20,10 +22,13 @@ async function readRelease(version: number | 'active'): Promise<FixtureRelease> 
   if (!response.ok) throw new Error('Không tải được bản fixture.')
   if (!workerFixture) return response.json()
   const release: WorkerRelease = await response.json()
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(release.manifestPayload))
-  const digest = Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, '0')).join('')
-  if (digest !== release.sha256) throw new Error('Manifest fixture không khớp SHA-256.')
-  return { ...release, sets: release.sets.map((set) => ({ ...set, items: set.items.map(({ trackId, ...item }) => ({
+  if (version !== 'active' && release.version !== version) throw new Error('Sai bản lưu trữ.')
+  const sets = await readWorkerSets(release, async id => {
+    const pack = await fetch(`${workerPath}/${release.version}/pack/${id}`, { cache: 'no-store' })
+    if (!pack.ok) throw new Error('Không tải được pack.')
+    return pack.json()
+  })
+  return { ...release, sets: sets.map((set) => ({ ...set, items: set.items.map(({ trackId, ...item }) => ({
     ...item, ...(trackId && { recording: `${workerPath}/${release.version}/audio/${trackId}` }),
   })) })) }
 }
@@ -92,4 +97,5 @@ function Preview() {
   </main>
 }
 
-createRoot(document.getElementById('root')!).render(<Preview />)
+const stored = !workerFixture && new URLSearchParams(location.search).has('stored')
+createRoot(document.getElementById('root')!).render(stored ? <StoredFixture /> : <Preview />)

@@ -37,6 +37,15 @@ public actor SQLiteSyncStore {
     private let sessionKey = "current-session"
     private let guest = "guest"
 
+    #if DEBUG
+    private var fixtureStore: E08FixtureStore?
+
+    public init(url: URL, fixtureCatalog: URL) throws {
+        self.database = try ReviewDatabase(url: url)
+        fixtureStore = E08FixtureStore(file: fixtureCatalog.appendingPathExtension("e08"))
+    }
+    #endif
+
     public init(url: URL) throws {
         self.database = try ReviewDatabase(url: url)
     }
@@ -184,6 +193,11 @@ public actor SQLiteSyncStore {
         var batch = SyncBatch(deviceId: account.deviceId, batchId: UUID().uuidString.lowercased(), events: [])
         let encoder = JSONEncoder()
         for pending in account.pending where pending.rejection == nil {
+            #if DEBUG
+            if let fixtureStore, pending.event.questionRevisionId?.hasPrefix("e08-") == true {
+                guard try fixtureStore.binding(for: pending.event) != nil else { throw ContentPackError.noPack }
+            }
+            #endif
             batch.events.append(pending.event)
             if try encoder.encode(batch).count > 65_536 {
                 batch.events.removeLast()

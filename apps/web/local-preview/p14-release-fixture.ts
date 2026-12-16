@@ -1,3 +1,4 @@
+import { listeningBinding } from '../src/fixtureBinding.ts'
 import { readFileSync } from 'node:fs'
 import { ENTRY_LIMIT, validateImport } from '@htn/content'
 import { fixtureCandidate } from './p14-release.ts'
@@ -41,6 +42,7 @@ export function makeWorkerFixtureRelease(version: number) {
   const { manifest, packs, media } = makeFixtureRelease(version)
   return {
     manifest: { fixture: true, schemaVersion: 2, version,
+      bindings: [listeningBinding(version, JSON.parse(packs[1].payload).entries[0].senses[0].unitId)],
       packs: manifest.packs.map((ref, i) => ({ ...ref, id: `pack-${i + 1}` })),
       sets: manifest.sets.map(({ draft }) => draft),
       tracks: manifest.tracks.map((track) => ({ ...track, bytes: media[track.id].byteLength })),

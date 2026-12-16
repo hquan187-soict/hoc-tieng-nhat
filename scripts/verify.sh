@@ -48,3 +48,4 @@ python3 -B scripts/check_p09_restore_http.py --ios-revoked
 python3 -B scripts/check_p09_restore_http.py --ios-retention
 python3 -B scripts/check_p09_restore_http.py --ios-recall-modes
 python3 -B scripts/check_p09_restore_http.py --ios-undo
+python3 -B scripts/check_p09_restore_http.py --ios-offline-exercise

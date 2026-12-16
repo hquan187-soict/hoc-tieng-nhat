@@ -14,6 +14,13 @@ struct KnowledgeScreen: View {
     @State private var showExport = false
     @State private var exportStatus = ""
 
+    private var showExercises: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if model.useFixtureExam, model.content != nil { return true }
+        #endif
+        return model.pack != nil
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -61,9 +68,11 @@ struct KnowledgeScreen: View {
                     }
                     NavigationLink("Playlist ngoại tuyến") { OfflineAudioScreen(model: model, player: player, cellular: cellular) }
                 }
-                if let pack = model.pack {
-                    ExerciseLibrary(pack: pack, model: model, level: level)
+                if showExercises {
+                    ExerciseLibrary(pack: model.pack, model: model, level: level)
                         .id(model.session?.sessionId)
+                }
+                if let pack = model.pack {
                     Section("Kết quả") {
                         let matches = pack.search(query).filter { $0.level == level }
                         if matches.isEmpty { Text("Không tìm thấy học liệu ở cấp độ này.") }

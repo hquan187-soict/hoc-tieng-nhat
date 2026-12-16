@@ -138,6 +138,23 @@ private final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelega
     }
 }
 
+public struct ExerciseRecordingView: View {
+    private let recording: Exercise.Recording
+    @StateObject private var player = LessonAudio()
+
+    public init(_ recording: Exercise.Recording) { self.recording = recording }
+
+    public var body: some View {
+        Button("Nghe tiếng Nhật") { player.sample(recording.wav, rate: 1) }
+            .onDisappear { player.stop() }
+        if !player.status.isEmpty { Text(player.status) }
+        Text("\(recording.credit) · \(recording.license)").font(.caption)
+        #if DEBUG && targetEnvironment(simulator)
+        Text("\(recording.key) · \(recording.trackID) · \(recording.sha256)").font(.caption)
+        #endif
+    }
+}
+
 public struct ListeningPracticeView: View {
     private enum Transcript: String, CaseIterable {
         case after = "Sau đối chiếu"

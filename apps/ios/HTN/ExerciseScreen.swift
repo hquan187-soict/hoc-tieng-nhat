@@ -33,7 +33,7 @@ private extension ExerciseQuestion.Kind {
 }
 
 struct ExerciseLibrary: View {
-    let pack: KnowledgePack
+    let pack: KnowledgePack?
     @ObservedObject var model: OfflineModel
     let level: String
     @State private var history: [Attempt] = []
@@ -48,21 +48,33 @@ struct ExerciseLibrary: View {
 
     var body: some View {
         Section("Bài tập") {
-            let units = Set(pack.entries.filter { $0.level == level }.flatMap { $0.senses.map(\.unitId) })
-            let questions = pack.exercises().filter { units.contains($0.question.unitId) }
-            if questions.isEmpty { Text("Chưa có câu hỏi được phát hành.") }
+            let units = Set((pack?.entries ?? []).filter { $0.level == level }.flatMap { $0.senses.map(\.unitId) })
+            let questions = (pack?.exercises() ?? []).filter { units.contains($0.question.unitId) }
+            if questions.isEmpty && pack != nil { Text("Chưa có câu hỏi được phát hành.") }
             else {
-                let kinds = ExerciseQuestion.Kind.allCases.filter { kind in questions.contains { $0.question.kind == kind } }
-                Picker("Dạng câu luyện", selection: $kind) {
-                    Text("Tất cả dạng").tag(Optional<ExerciseQuestion.Kind>.none)
-                    ForEach(kinds, id: \.self) { Text($0.title).tag(Optional($0)) }
-                }
-                NavigationLink("Bắt đầu luyện") {
-                    let selection = kind.map { selected in questions.filter { $0.question.kind == selected } } ?? questions
-                    ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, model: model, record: recorder())
+                if !questions.isEmpty {
+                    let kinds = ExerciseQuestion.Kind.allCases.filter { kind in questions.contains { $0.question.kind == kind } }
+                    Picker("Dạng câu luyện", selection: $kind) {
+                        Text("Tất cả dạng").tag(Optional<ExerciseQuestion.Kind>.none)
+                        ForEach(kinds, id: \.self) { Text($0.title).tag(Optional($0)) }
+                    }
+                    NavigationLink("Bắt đầu luyện") {
+                        let selection = kind.map { selected in questions.filter { $0.question.kind == selected } } ?? questions
+                        ExerciseSession(questions: selection.isEmpty ? questions : selection, exam: false, model: model, record: recorder())
+                    }
+                } else {
+                    Text("Fixture E08 · Phiên nghe thử")
                 }
                 NavigationLink("Làm đề luyện") {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if model.useFixtureExam, pack == nil, let store = model.content {
+                        ListeningSection(store: store, level: level, model: model, record: recorder())
+                    } else {
+                        ExerciseSession(questions: questions, exam: true, model: model, record: recorder())
+                    }
+                    #else
                     ExerciseSession(questions: questions, exam: true, model: model, record: recorder())
+                    #endif
                 }
             }
         }
@@ -159,6 +171,34 @@ private struct ExerciseResult {
     let answer: String
 }
 
+#if DEBUG && targetEnvironment(simulator)
+// Only the content source is synthetic. Submission, scoring and persistence use the normal exam session.
+private struct ListeningSection: View {
+    let store: ContentPackStore
+    let level: String
+    let model: OfflineModel
+    let record: (SyncReviewEvent) async throws -> Void
+    @State private var questions: [Exercise]?
+    @State private var loadError = ""
+
+    var body: some View {
+        if let questions {
+            ExerciseSession(questions: questions, exam: true, model: model, record: record)
+        } else if !loadError.isEmpty {
+            Text(loadError)
+        } else {
+            ProgressView().task {
+                do {
+                    questions = try await store.listeningExamFixture(setID: "p14-fixture-e08", level: level)
+                } catch ContentPackError.noPack {
+                    loadError = "Thiếu tệp nghe của bản hiện tại."
+                } catch { loadError = "Không mở được đề nghe ở cấp này." }
+            }
+        }
+    }
+}
+#endif
+
 private struct ExerciseSession: View {
     let questions: [Exercise]
     let exam: Bool
@@ -203,7 +243,10 @@ private struct ExerciseFeedback: View {
     var body: some View {
         Text(outcome.title).font(.headline)
         if !answer.isEmpty { Text("Câu trả lời của bạn: \(answer)") }
-        Text("Đáp án đã duyệt")
+        if let recording = exercise.recording {
+            Text(recording.transcript)
+            Text("Đáp án mẫu")
+        } else { Text("Đáp án đã duyệt") }
         if exercise.question.kind == .jpVN || exercise.question.kind == .listening {
             Text(exercise.question.answers.joined(separator: " / "))
         } else {
@@ -249,7 +292,9 @@ private struct ExerciseForm: View {
             ExerciseFeedback(exercise: exercise, outcome: feedback.outcome, answer: feedback.answer)
             Button("Tiếp tục") { next(feedback) }.buttonStyle(.borderedProminent)
         } else {
-            if let audio = question.audio {
+            if let recording = exercise.recording {
+                ExerciseRecordingView(recording)
+            } else if let audio = question.audio {
                 Button("Nghe tiếng Nhật") {
                     guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language.hasPrefix("ja") }) else {
                         message = "Thiết bị chưa có giọng tiếng Nhật."; return
@@ -259,6 +304,8 @@ private struct ExerciseForm: View {
                     utterance.voice = voice
                     speaker.speak(utterance)
                 }
+            }
+            if exercise.recording != nil || question.audio != nil {
                 Button("Bỏ qua câu nghe") { submit(.ungradable, skipping: true) }
                     .disabled(busy || pending != nil)
             }

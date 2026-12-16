@@ -1,0 +1,140 @@
+{
+  "manifest": {
+    "fixture": true,
+    "schemaVersion": 2,
+    "version": 2,
+    "packs": [
+      {
+        "bytes": 92107,
+        "sha256": "89156e4e14eac18c48da31e6eae2131725743e46d0adf5f41ebc14b8b0ff978d",
+        "id": "pack-1"
+      },
+      {
+        "bytes": 499,
+        "sha256": "426a3b1857f621355968595ab884587e3f2c2acd5d73d76774254f9ad59ce9f8",
+        "id": "pack-2"
+      }
+    ],
+    "sets": [
+      {
+        "id": "p14-fixture-e08",
+        "revision": "r2",
+        "level": "N5",
+        "items": [
+          {
+            "id": "recall",
+            "entryId": "p14-synthetic-a",
+            "skill": "recall",
+            "prompt": "P14 fixture · Từ vựng",
+            "options": [
+              "Đỏ",
+              "Xanh",
+              "Vàng"
+            ],
+            "correct": 0,
+            "explanation": "Rubric fixture bản 2."
+          },
+          {
+            "id": "grammar",
+            "entryId": "p14-synthetic-b",
+            "skill": "grammar",
+            "prompt": "P14 fixture · Ngữ pháp",
+            "options": [
+              "A",
+              "B",
+              "C"
+            ],
+            "correct": 1,
+            "explanation": "Đối chứng ngữ pháp."
+          },
+          {
+            "id": "reading",
+            "entryId": "p14-synthetic-a",
+            "skill": "reading",
+            "prompt": "P14 fixture · Đọc",
+            "options": [
+              "A",
+              "B",
+              "C"
+            ],
+            "correct": 2,
+            "explanation": "Đối chứng bài đọc.",
+            "passage": "Đoạn kiểm thử tổng hợp."
+          },
+          {
+            "id": "listening",
+            "entryId": "p14-synthetic-b",
+            "skill": "listening",
+            "prompt": "P14 fixture · Nghe",
+            "options": [
+              "A",
+              "B",
+              "C"
+            ],
+            "correct": 0,
+            "explanation": "Đối chứng phát media.",
+            "audio": "Tín hiệu tổng hợp, không có lời thoại.",
+            "trackId": "test-tone"
+          }
+        ]
+      }
+    ],
+    "tracks": [
+      {
+        "id": "test-tone",
+        "sha256": "9ebb23bf2476a4a445d87aa8e8c679ea450aa658e4ea6de3f706965c6b12da6f",
+        "credit": "Tín hiệu kiểm tổng hợp",
+        "license": "FIXTURE",
+        "bytes": 4044
+      }
+    ],
+    "bindings": [
+      {
+        "version": 2,
+        "key": "2/p14-fixture-e08/r2/listening",
+        "shortID": "e08-10000000-0000-4000-8000-000000000002",
+        "unit": "p14-synthetic-b-unit",
+        "mode": "recognition"
+      }
+    ]
+  },
+  "template": "{\"id\":\"p14-synthetic-b\",\"kind\":\"vocabulary\",\"visibility\":\"public\",\"text\":\"架空猫\",\"level\":\"N5\",\"readings\":[\"かくうねこ\"],\"romaji\":[\"kakuuneko\",\"kakuu neko\"],\"formation\":\"\",\"relatedIds\":[],\"source\":{\"url\":\"https://fixtures.example.invalid/p14/e08-r2\",\"license\":\"FIXTURE\",\"attribution\":\"Dữ liệu giả P04\"},\"senses\":[{\"id\":\"p14-synthetic-b-sense\",\"unitId\":\"p14-synthetic-b-unit\",\"meaningKey\":\"fictional-cat\",\"meaning\":\"Mèo tưởng tượng\"}]}",
+  "tone": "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",
+  "invalidBindings": [
+    [],
+    [
+      {},
+      {}
+    ],
+    [
+      {
+        "mode": null
+      }
+    ],
+    [
+      {
+        "mode": "recall"
+      }
+    ],
+    [
+      {
+        "version": 3
+      }
+    ],
+    [
+      {
+        "unit": "p14-synthetic-a-unit"
+      }
+    ],
+    [
+      {
+        "shortID": "e08-10000000-0000-4000-8000-000000000003"
+      }
+    ],
+    [
+      {
+        "key": "2/p14-fixture-e08/r2/grammar"
+      }
+    ]
+  ]
+}

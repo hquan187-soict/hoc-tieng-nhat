@@ -347,7 +347,7 @@ def check_legacy(work):
             print("PASS E12-01 old outbox payload keeps event ID, contentVersion, owner and device across Push/retry")
 
 
-def check_web(work, ios=False, revoked=False, retention=False, recall_modes=False, undo=False):
+def check_web(work, ios=False, revoked=False, retention=False, recall_modes=False, undo=False, offline_exercise=False):
     with database("web") as container:
         sql(container, "GRANT DELETE ON auth.sessions TO postgres;", role="supabase_admin")
         sql(container, user_rows(OWNER, NEW_SESSION) + user_rows(OTHER, OTHER_SESSION))
@@ -356,7 +356,10 @@ def check_web(work, ios=False, revoked=False, retention=False, recall_modes=Fals
         sql(container, user_rows(OUTSIDER, OUTSIDER_SESSION) +
             f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
         entries = json.loads((ROOT / "packages/content/fixtures/p06-exercises.json").read_text())
-        if recall_modes:
+        if offline_exercise:
+            example = entries[0]
+            entries = [{**example, "relatedIds": [], "questions": [example["questions"][0]]}]
+        elif recall_modes:
             example = entries[0]
             entries = [{**example, "id": "p09-ios-recall", "relatedIds": [],
                         "senses": [{**example["senses"][0], "id": "p09-ios-recall-sense", "unitId": "p09-ios-recall"}],
@@ -381,10 +384,22 @@ def check_web(work, ios=False, revoked=False, retention=False, recall_modes=Fals
                                                "hints": ["Goi y mot", "Goi y hai"]}]})
         version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
         sql(container, f"UPDATE htn_private.content_state SET active = {version}, generation = 1;")
-        revision = f"p06-{version}-p09-ios-bad" if ios and not (revoked or retention or recall_modes or undo) else None
+        revision = f"p06-{version}-p09-ios-bad" if ios and not (revoked or retention or recall_modes or undo or offline_exercise) else None
         denied = [] if revoked else None
         with upstream(container, web=True, invalidated_revision=revision, revoked_events=denied) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787) as url:
             if ios:
+                if offline_exercise:
+                    test = "HTNUITests/OfflineUITests/testOfflineExerciseSyncsExactlyOnceAfterRelaunch"
+                    env = {**os.environ, "HTN_IOS_TEST_ONLY": test}
+                    subprocess.run(["bash", "scripts/verify_ios_ui.sh"], cwd=ROOT, env=env, check=True, timeout=300)
+                    state = capture(container)
+                    assert len(state["review_event"]) == 1
+                    assert len(state["review_journal"]) == 1
+                    log = (ROOT / "build/p09-worker-ios.log").read_text()
+                    assert log.count("GET /api/v1/sync/pull 200") >= 3, "expected successful manual Pull after both logins"
+                    assert log.count("POST /api/v1/sync/push 200") == 1, "expected exactly one successful Push"
+                    print("PASS two logins and manual resync keep one stored review, one journal entry and one Push")
+                    return
                 if recall_modes or undo:
                     test_name = "testOrderedUndoAfterRelaunch" if undo else "testAssistedAndPassiveRecall"
                     env = {**os.environ, "HTN_IOS_TEST_ONLY": "HTNUITests/OfflineUITests/" + test_name}
@@ -442,13 +457,15 @@ if __name__ == "__main__":
     mode.add_argument("--ios-retention", action="store_true", help="run the iPhone Simulator retention workflow")
     mode.add_argument("--ios-recall-modes", action="store_true", help="run the iPhone Simulator assisted and passive recall workflow")
     mode.add_argument("--ios-undo", action="store_true", help="run the iPhone Simulator ordered Undo workflow")
+    mode.add_argument("--ios-offline-exercise", action="store_true", help="run the iPhone Simulator offline exercise workflow")
     mode.add_argument("--legacy", action="store_true", help="run the pre-migration sync workflow")
     args = parser.parse_args()
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="p09-restore-http-", dir=ROOT / "build") as path:
-        if args.web or args.ios or args.ios_revoked or args.ios_retention or args.ios_recall_modes or args.ios_undo:
+        if args.web or args.ios or args.ios_revoked or args.ios_retention or args.ios_recall_modes or args.ios_undo or args.ios_offline_exercise:
             check_web(Path(path), ios=not args.web, revoked=args.ios_revoked,
-                      retention=args.ios_retention, recall_modes=args.ios_recall_modes, undo=args.ios_undo)
+                      retention=args.ios_retention, recall_modes=args.ios_recall_modes, undo=args.ios_undo,
+                      offline_exercise=args.ios_offline_exercise)
         elif args.legacy:
             check_legacy(Path(path))
         else:

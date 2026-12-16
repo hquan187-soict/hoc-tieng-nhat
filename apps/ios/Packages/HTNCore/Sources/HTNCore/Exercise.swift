@@ -64,7 +64,13 @@ public struct Exercise: Identifiable, Sendable {
     public let question: ExerciseQuestion
     public let version: Int
     public let prompt: String
-    public var id: String { "p06-\(version)-\(question.id)" }
+    public struct Recording: Sendable {
+        public let key, revisionID, trackID, sha256, credit, license, transcript: String
+        let wav: Data
+    }
+
+    public internal(set) var recording: Recording?
+    public var id: String { recording?.revisionID ?? "p06-\(version)-\(question.id)" }
 
     public func grade(_ answer: String, hints: Int) -> SyncReviewEvent.Outcome {
         let key = ExerciseQuestion.answerKey(answer)
