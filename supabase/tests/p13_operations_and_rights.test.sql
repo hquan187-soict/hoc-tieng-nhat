@@ -33,6 +33,7 @@ INSERT INTO htn_private.account_access(user_id,is_admin) VALUES
     ('13000000-0000-4000-8000-000000000001',true),
     ('13000000-0000-4000-8000-000000000002',false),
     ('13000000-0000-4000-8000-000000000003',false);
+UPDATE htn_private.account_access SET is_owner = true WHERE user_id = '13000000-0000-4000-8000-000000000002';
 INSERT INTO htn_private.data_rights_fixture VALUES ('13000000-0000-4000-8000-000000000002');
 INSERT INTO htn_private.signup_invite VALUES
     ('13000000-0000-4000-8000-000000000004',now() + interval '1 day'),
@@ -72,9 +73,9 @@ INSERT INTO auth.mfa_amr_claims (id,session_id,created_at,updated_at,authenticat
     (gen_random_uuid(),'13100000-0000-4000-8000-000000000003',now(),now(),'password');
 
 UPDATE htn_private.ops_config SET fixture_enabled=true, registration_enabled=true, signup_cap=3 WHERE singleton;
-SELECT is(public.htn_public_status()->>'registration','unavailable','Missing meter blocks signup');
+SELECT is(public.htn_public_status()->>'registration','closed','Missing meter cannot open registration');
 DO $$ BEGIN PERFORM htn_private.record_quota(metric,49,100,now()) FROM htn_private.quota_meter; END $$;
-SELECT is(public.htn_public_status()->>'registration','open','Fresh meters allow invited fixture');
+SELECT is(public.htn_public_status()->>'registration','closed','Fresh meters cannot open registration');
 SELECT htn_private.record_quota('worker_requests',94,100,now());
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.login_fixture(1,'aal2');
@@ -84,20 +85,21 @@ RESET ROLE;
 SELECT htn_private.record_quota('worker_requests',95,100,now());
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.login_fixture(4);
-SELECT is(public.htn_registration_claim(),'quota','Registration RPC closes exactly at quota');
+SELECT ok(NOT has_function_privilege('authenticated','public.htn_registration_claim()','EXECUTE'),'No self-enrollment RPC');
 RESET ROLE;
 SELECT htn_private.record_quota('worker_requests',1,100,now() - interval '24 hours');
-SELECT is(public.htn_public_status()->>'registration','unavailable','Stale quota fails closed');
+SELECT is(public.htn_public_status()->>'registration','closed','Stale quota fails closed');
 SELECT htn_private.record_quota('worker_requests',1,100,now());
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.login_fixture(5);
-SELECT is(public.htn_registration_claim(),'invite_required','Expired invitation cannot create access');
+SELECT is(public.htn_account_access(),NULL::text,'Expired invitation grants no access');
 SELECT pg_temp.login_fixture(4);
-SELECT is(public.htn_registration_claim(),'active','Invited auth fixture activates once');
-SELECT is(public.htn_registration_claim(),'active','Activation retry is idempotent');
-SELECT is(public.htn_public_status()->>'registration','capacity','Cap counts committed learner accounts');
-SELECT is(public.htn_account_access(),'owner','Capacity does not block existing learner');
+SELECT is(public.htn_account_access(),NULL::text,'Invitation alone grants no access');
+SELECT is(public.htn_public_status()->>'registration','closed','Registration stays closed below capacity');
 SELECT pg_temp.login_fixture(2);
+SELECT is(public.htn_account_access(),'owner','Existing owner retains access');
+SELECT is(public.htn_content_pack(1)->>'version','1','Owner reads archived content');
+SELECT is(public.htn_content_v2_read(),NULL::jsonb,'Owner can query unpublished manifest');
 SELECT is(public.htn_data_export()#>>'{account,email}','synthetic-p13-2@example.invalid','Export uses authenticated account');
 SELECT is(public.htn_data_export()#>>'{notebook,0,body}','notes A','Export includes only own notebook');
 SELECT ok(public.htn_data_export()::text NOT LIKE '%notes B%' AND NOT ((public.htn_data_export()->'account') ? 'encrypted_password'),'Export contains no B notes or credential fields');

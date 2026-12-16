@@ -19,25 +19,14 @@ function post(path: string, body: object, asOwner = true, bindings = env) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-test('rejects registrations at quota before password auth; static health remains available', async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ registration: 'quota', service: 'operational' }))
-  vi.stubGlobal('fetch', fetcher)
-  expect((await post('auth/register', form, false)).status).toBe(403)
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([rpc + 'htn_public_status'])
-  expect((await app.request('/health', undefined, env)).status).toBe(200)
-})
-
-test('grants the invited fixture only after the database claim and access check', async () => {
+test.each(['local', 'staging'] as const)('registration stays closed in %s without contacting auth', async (APP_ENV) => {
   const fetcher = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ registration: 'open' }))
-    .mockResolvedValueOnce(Response.json({ access_token: 'invited-fixture', user: { id: owner } }))
-    .mockResolvedValueOnce(Response.json('active'))
-    .mockResolvedValueOnce(Response.json('owner'))
   vi.stubGlobal('fetch', fetcher)
-  const result = await post('auth/register', form, false)
-  expect(await result.json()).toEqual({ ownerId: owner, accessToken: 'invited-fixture', access: 'owner' })
-  expect(fetcher.mock.calls[2]?.[0]).toBe(rpc + 'htn_registration_claim')
-  expect(fetcher.mock.calls[2]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer invited-fixture' })
+  const response = await app.request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(form) }, { ...env, APP_ENV })
+  expect(response.status).toBe(403)
+  expect(await response.json()).toEqual({ code: 'REGISTRATION_CLOSED' })
+  expect(fetcher).not.toHaveBeenCalled()
+  expect((await app.request('/health', undefined, env)).status).toBe(200)
 })
 
 test('guest contact returns no tracking ID, content reports require auth, and guest rate guard fails early', async () => {

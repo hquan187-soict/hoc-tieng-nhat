@@ -10,7 +10,13 @@ from urllib.error import HTTPError
 from urllib.request import Request
 
 from check_p09_restore_http import HTTP, fixture_bearer, upstream, worker
-from drill_p09_backup import OUTSIDER, OUTSIDER_SESSION, ROOT, database, encode, install_exercise_release, sql, user_rows
+from drill_p09_backup import OUTSIDER, OUTSIDER_SESSION, ROOT, claims, database, encode, sql, sql_json, user_rows
+
+
+def install_exercise_release(container, entries):
+    version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
+    pack = sql(container, claims(f"public.htn_content_pack({version})", OUTSIDER, OUTSIDER_SESSION, 'aal2'))
+    return version, json.loads(pack)['sha256']
 
 
 def run():
@@ -24,7 +30,7 @@ def run():
     assert len(encode({'action': 'preview', 'entries': first + second})) < 131_072
     with TemporaryDirectory(prefix='p14-worker-manifest-') as tmp, database('p14-manifest') as container:
         sql(container, user_rows(OUTSIDER, OUTSIDER_SESSION) +
-            f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
+            f"UPDATE htn_private.account_access SET is_admin = true, is_owner = true WHERE user_id = '{OUTSIDER}';")
         seed = json.loads((ROOT / 'packages/content/fixtures/release-1.json').read_text())
         baseline_version, digest = install_exercise_release(container, [entry for entry in seed if entry['visibility'] == 'public'])
         sql(container, f'UPDATE htn_private.content_state SET generation = 1, active = {baseline_version} WHERE singleton IS TRUE;')

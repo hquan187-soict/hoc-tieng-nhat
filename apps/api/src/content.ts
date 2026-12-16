@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { Context } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { isObject } from '@htn/contracts'
 import { PACK_BYTES, verifyPack } from '@htn/content'
@@ -28,17 +28,28 @@ content.use('*', async (c, next) => {
   await next()
 })
 
-content.get('/content/audio', (c) => c.json(offlineAudio))
-content.get('/content/audio/:id', (c) => {
+const requireOwner: MiddlewareHandler<Env> = async (c, next) => {
+  const bearer = bearerOf(c)
+  if (!bearer) return c.json({ code: 'AUTH_REQUIRED' }, 401)
+  const permission = await upstream(c, '/rest/v1/rpc/htn_content_owner', {}, bearer)
+  if (permission.status !== 200) return contentResponse(c, permission)
+  if (permission.data !== true) {
+    return c.json({ code: 'FORBIDDEN' }, 403)
+  }
+  await next()
+}
+
+content.get('/content/audio', requireOwner, (c) => c.json(offlineAudio))
+content.get('/content/audio/:id', requireOwner, (c) => {
   const body = audioBytes(c.req.param('id'))
   return body ? c.body(body, 200, { 'Content-Type': 'audio/wav', 'Content-Length': String(body.length) })
     : c.json({ code: 'NOT_FOUND' }, 404)
 })
-content.get('/content', async (c) => contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', {})))
-content.get('/content/:version', async (c) => {
+content.get('/content', requireOwner, async (c) => contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', {}, bearerOf(c))))
+content.get('/content/:version', requireOwner, async (c) => {
   const version = c.req.param('version')
   if (!/^[1-9][0-9]{0,9}$/.test(version) || Number(version) > 2_147_483_647) return c.json({ code: 'INVALID_VERSION' }, 400)
-  return contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', { p_version: Number(version) }))
+  return contentResponse(c, await upstream(c, '/rest/v1/rpc/htn_content_pack', { p_version: Number(version) }, bearerOf(c)))
 })
 
 content.post('/admin/content', bodyLimit({
@@ -90,7 +101,7 @@ async function readManifest(c: Context<Env>) {
   if (version && !/^[1-9][0-9]{0,8}$/.test(version)) return c.json({ code: 'INVALID_VERSION' }, 400)
   if (kind && (kind !== 'pack' && kind !== 'audio' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id))) return c.json({ code: 'NOT_FOUND' }, 404)
   const result = await upstream(c, '/rest/v1/rpc/htn_content_v2_read', { p_version: version ? Number(version) : null,
-    p_kind: kind ?? null, p_id: id ?? null })
+    p_kind: kind ?? null, p_id: id ?? null }, bearerOf(c))
   if (result.status === 200 && result.data === null) return c.json({ code: 'NOT_FOUND' }, 404)
   if (kind === 'audio' && result.status === 200 && isObject(result.data) && typeof result.data.body === 'string') {
     return c.body(Uint8Array.from(atob(result.data.body), (ch) => ch.charCodeAt(0)), 200, { 'Content-Type': 'audio/wav' })
@@ -98,8 +109,8 @@ async function readManifest(c: Context<Env>) {
   return contentResponse(c, result)
 }
 
-content.get('/content-v2', readManifest)
-content.get('/content-v2/:version', readManifest)
-content.get('/content-v2/:version/:kind/:id', readManifest)
+content.get('/content-v2', requireOwner, readManifest)
+content.get('/content-v2/:version', requireOwner, readManifest)
+content.get('/content-v2/:version/:kind/:id', requireOwner, readManifest)
 
 export default content

@@ -5,7 +5,7 @@ SELECT plan(17);
 
 INSERT INTO auth.users (id) VALUES ('71000000-0000-4000-8000-000000000001');
 INSERT INTO auth.sessions (id, user_id) VALUES ('72000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-000000000001');
-INSERT INTO htn_private.account_access (user_id, is_admin) VALUES ('71000000-0000-4000-8000-000000000001', true);
+INSERT INTO htn_private.account_access (user_id, is_admin, is_owner) VALUES ('71000000-0000-4000-8000-000000000001', true, true);
 
 CREATE FUNCTION pg_temp.bank(answer text) RETURNS jsonb LANGUAGE sql AS $$
     SELECT jsonb_build_array(jsonb_build_object(

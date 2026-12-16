@@ -10,8 +10,9 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from check_p09_restore_http import worker
+from check_p14_worker_manifest import install_exercise_release
 from drill_p09_backup import (NEW_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT, claims, database,
-                             encode, install_exercise_release, sql, sql_json, user_rows)
+                             sql, sql_json, user_rows)
 
 
 @contextmanager
@@ -25,21 +26,24 @@ def bridge(container):
             data = json.loads(self.rfile.read(size))
             rpc = self.path.removeprefix('/rest/v1/rpc/')
             query = sql_json(data)
-            if rpc == 'htn_content_v2_read':
-                value = sql(container, 'SET ROLE anon; SELECT public.htn_content_v2_read('
-                            f"(p->>'p_version')::int, p->>'p_kind', p->>'p_id') FROM (SELECT {query} AS p) a;")
+            identity = {'Bearer fixture-admin': (OUTSIDER, OUTSIDER_SESSION, 'aal2'),
+                        'Bearer fixture-aal1': (OUTSIDER, OUTSIDER_SESSION, 'aal1'),
+                        'Bearer fixture-owner': (OWNER, NEW_SESSION, 'aal2')}.get(self.headers.get('Authorization'))
+            if not identity:
+                self.send_error(401)
+                return
+            owner, session, aal = identity
+            if rpc == 'htn_content_owner':
+                value = sql(container, claims('to_jsonb(public.htn_content_owner())', *identity))
+            elif rpc == 'htn_content_v2_read':
+                read = ("public.htn_content_v2_read((p->>'p_version')::int, p->>'p_kind', p->>'p_id') "
+                        f"FROM (SELECT {query} AS p) a")
+                value = sql(container, claims(read, *identity))
             elif rpc == 'htn_content_pack':
                 version = data.get('p_version')
                 assert version is None or type(version) is int
-                value = sql(container, f"SET ROLE anon; SELECT public.htn_content_pack({version if version else ''});")
+                value = sql(container, claims(f"public.htn_content_pack({version if version else ''})", *identity))
             elif rpc == 'htn_content_v2_admin':
-                identity = {'Bearer fixture-admin': (OUTSIDER, OUTSIDER_SESSION, 'aal2'),
-                            'Bearer fixture-aal1': (OUTSIDER, OUTSIDER_SESSION, 'aal1'),
-                            'Bearer fixture-owner': (OWNER, NEW_SESSION, 'aal2')}.get(self.headers.get('Authorization'))
-                if not identity:
-                    self.send_error(401)
-                    return
-                owner, session, aal = identity
                 statement = claims(f"public.htn_content_v2_admin({sql_json(data['p_request'])})", owner, session, aal)
                 output = subprocess.run(['docker', 'exec', '-i', container, 'psql', '-qXAt', '-v', 'ON_ERROR_STOP=1',
                                          '-v', 'VERBOSITY=verbose', '-U', 'supabase_admin', '-d', 'postgres'],
@@ -80,7 +84,7 @@ def snapshot(container):
 def run():
     with TemporaryDirectory(prefix='p14-worker-v2-') as tmp, database('p14-v2') as container:
         sql(container, user_rows(OUTSIDER, OUTSIDER_SESSION) + user_rows(OWNER, NEW_SESSION) +
-            f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
+            f"UPDATE htn_private.account_access SET is_admin = true, is_owner = true WHERE user_id = '{OUTSIDER}';")
         fixture = json.loads((ROOT / 'packages/content/fixtures/release-1.json').read_text())
         version, _ = install_exercise_release(container, [row for row in fixture if row['visibility'] == 'public'])
         sql(container, f'UPDATE htn_private.content_state SET active = {version}, generation = 1 WHERE singleton IS TRUE;')

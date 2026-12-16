@@ -5,10 +5,14 @@
   "scripts": {
     "check": "pnpm -r check",
     "lint": "oxlint apps packages --deny-warnings",
-    "test": "pnpm -r test && node --test scripts/check_p14_n5_review.test.mjs",
+    "test": "pnpm -r test && node --test scripts/check_p14_n5_review.test.mjs && pnpm content:test",
     "build": "pnpm -r build",
     "verify": "bash scripts/verify.sh",
-    "deploy:staging": "bash scripts/deploy-staging.sh"
+    "deploy:staging": "bash scripts/deploy-staging.sh",
+    "content:stats": "python3 -B scripts/content/catalog.py",
+    "content:test": "python3 -B -m unittest discover -s scripts/content",
+    "content:import": "python3 -B scripts/content/importer.py",
+    "content:tts": "python3 -B scripts/content/tts.py"
   },
   "devDependencies": {
     "oxlint": "1.95.0",

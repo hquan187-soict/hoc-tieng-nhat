@@ -93,7 +93,7 @@ auth.use('*', async (c, next) => {
   await next()
 })
 auth.use('*', async (c, next) => {
-  if (c.req.method !== 'POST' || !/\/(login|register|delete)\/?$/.test(c.req.path)) return next()
+  if (c.req.method !== 'POST' || !/\/(login|delete)\/?$/.test(c.req.path)) return next()
   // Read ingress metadata before body-limit middleware can reconstruct the Request.
   const key = loginRateKey(c)
   if (!key || !c.env.LOGIN_RATE_LIMIT) return failure(c, 503)
@@ -121,22 +121,7 @@ auth.post('/login', async (c) => {
   return session(c, await upstream(c, passwordGrant, input))
 })
 
-auth.post('/register', async (c) => {
-  if (c.env.APP_ENV !== 'local') return c.json({ code: 'REGISTRATION_CLOSED' }, 403)
-  const input = credentials(await c.req.json().catch(() => null))
-  if (!input) return c.json({ code: 'INVALID_REQUEST' }, 400)
-  const gate = await upstream(c, '/rest/v1/rpc/htn_public_status', {})
-  if (!isObject(gate.data) || gate.status !== 200) return failure(c, 503)
-  if (gate.data.registration !== 'open') return c.json({ code: 'REGISTRATION_CLOSED' }, 403)
-  const result = await upstream(c, passwordGrant, input)
-  if (result.status !== 200) return failure(c, result.status)
-  if (!isObject(result.data) || typeof result.data.access_token !== 'string') return failure(c, 503)
-  const bearer = 'Bearer ' + result.data.access_token
-  const claim = await upstream(c, '/rest/v1/rpc/htn_registration_claim', {}, bearer)
-  if (claim.status === 200 && claim.data === 'active') return session(c, result)
-  await upstream(c, '/auth/v1/logout?scope=local', {}, bearer)
-  return claim.status === 200 ? c.json({ code: 'REGISTRATION_CLOSED' }, 403) : failure(c, claim.status)
-})
+auth.post('/register', (c) => c.json({ code: 'REGISTRATION_CLOSED' }, 403))
 
 auth.get('/export', async (c) => {
   const bearer = bearerOf(c)

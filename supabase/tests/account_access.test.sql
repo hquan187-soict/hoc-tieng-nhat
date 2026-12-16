@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(24);
+SELECT plan(31);
 
 CREATE FUNCTION pg_temp.access_with_claims(claim_overrides jsonb) RETURNS text
 LANGUAGE plpgsql AS $$
@@ -40,11 +40,16 @@ SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
 SELECT is(public.htn_account_access(), 'needs_mfa', 'Allowlisted administrator needs second factor');
 SELECT is(public.htn_admin_check(), false, 'AAL1 cannot access admin');
+SELECT throws_ok($$SELECT public.htn_content_pack()$$, '42501', NULL, 'Admin content requires MFA');
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_admin_check(), true, 'Allowlisted AAL2 can access admin');
+SELECT is(public.htn_content_owner(),false,'MFA admin without owner designation has no reading rights');
+SELECT throws_ok($$SELECT public.htn_content_v2_read()$$, '42501', NULL, 'Admin alone cannot read manifest');
+SELECT throws_ok($$SELECT public.htn_content_pack(1)$$, '42501', NULL, 'Admin alone cannot read archive');
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000002","session_id":"32000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2","user_metadata":{"is_admin":true}}';
 SELECT is(public.htn_account_access(), 'owner', 'User metadata cannot add admin membership');
 SELECT is(public.htn_admin_check(), false, 'Learner with MFA is still not admin');
+SELECT is(public.htn_content_owner(),false,'Legacy learner access does not designate the personal owner');
 SELECT is(pg_temp.access_with_claims('{"aud":["another-audience","authenticated"]}'), 'owner', 'Audience array may contain authenticated');
 SELECT is(pg_temp.access_with_claims('{"iss":null}'), NULL::text, 'Missing issuer');
 SELECT is(pg_temp.access_with_claims('{"iss":17}'), NULL::text, 'Non-string issuer');
@@ -65,6 +70,8 @@ INSERT INTO htn_private.auth_config (issuer) VALUES ('http://127.0.0.1:54321/aut
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000003","session_id":"32000000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_account_access(), NULL::text, 'Outside account has no product access');
+SELECT throws_ok($$SELECT public.htn_content_pack(1)$$, '42501', NULL, 'Archive requires product access');
+SELECT throws_ok($$SELECT public.htn_content_v2_read()$$, '42501', NULL, 'Manifest requires product access');
 SELECT throws_ok(
     $$SELECT public.htn_sync_push(gen_random_uuid(), gen_random_uuid(), '[]'::jsonb)$$,
     '42501', 'Account inaccessible', 'Direct Push also blocks accounts outside the allowlist');
