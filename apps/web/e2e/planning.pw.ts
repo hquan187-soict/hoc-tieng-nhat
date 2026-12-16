@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { connectFixture, publishFixture } from './local-fixture'
+import { connectFixture, openOwnerSection, publishFixture } from './local-fixture'
 
 test.use({ timezoneId: 'Asia/Ho_Chi_Minh' })
 test.beforeAll(publishFixture)
@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 
 test('E03 keeps known items across paths and enforces prerequisites only in guided progress', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/lo-trinh')
+  await openOwnerSection(page, 'Lộ trình')
   const unit = (title: string) => page.locator('article').filter({ has: page.getByRole('heading', { name: title }) })
   const grammar = unit('1. 休みます')
   const vocab = unit('1. 架空猫')
@@ -45,6 +45,8 @@ test('E03 keeps known items across paths and enforces prerequisites only in guid
   await page.getByLabel('Cấp độ').selectOption('N4')
   await expect(page.getByText('Cấp này chưa có mục học.')).toBeVisible()
   await page.reload()
+  await expect(page.getByText('Đăng nhập để tải học liệu.')).toBeVisible()
+  await openOwnerSection(page, 'Lộ trình')
   await expect(page.getByLabel('Cấp độ')).toHaveValue('N4')
   await page.getByLabel('Cấp độ').selectOption('N5')
   await expect(vocab.getByText(/Đã biết\./)).toBeVisible()
@@ -57,7 +59,7 @@ test('E03 keeps known items across paths and enforces prerequisites only in guid
 })
 
 test('E06 quick skill, explicit mode confirmation, and exact plan checkpoint after reload', async ({ page }, info) => {
-  await page.goto('/')
+  await openOwnerSection(page, 'Hôm nay')
   await page.getByText('Phiên nhanh và giới hạn').click()
   await page.getByLabel('Chế độ kế hoạch').selectOption('catchup')
   await expect(page.getByLabel('Giới hạn mục mới')).toHaveValue('8')
@@ -80,7 +82,7 @@ test('E06 quick skill, explicit mode confirmation, and exact plan checkpoint aft
   await expect(page.getByText('Đã lưu nháp trên thiết bị.')).toBeVisible()
   const draft = page.url()
   await page.getByRole('link', { name: 'Tạm dừng' }).click()
-  await page.goto('/')
+  await openOwnerSection(page, 'Hôm nay')
   await page.getByRole('link', { name: 'Tiếp tục kế hoạch' }).click()
   await expect(page).toHaveURL(draft)
   await expect(answer).toHaveValue('かくう')
@@ -89,13 +91,13 @@ test('E06 quick skill, explicit mode confirmation, and exact plan checkpoint aft
 
 test('E06 overload, forecast and ICS preserve FSRS due', async ({ page }, info) => {
   await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'))
-  await page.goto('/hoc')
+  await openOwnerSection(page, 'Học')
   await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
   await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
   await page.getByRole('button', { name: 'Nộp', exact: true }).click()
   await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
   await page.clock.setFixedTime(new Date('2026-12-08T12:00:00Z'))
-  await page.goto('/')
+  await page.getByRole('navigation').getByRole('link', { name: 'Hôm nay', exact: true }).click()
   await page.getByText('Phiên nhanh và giới hạn').click()
   await page.getByLabel('Giới hạn ôn').fill('0')
   await page.getByLabel('Giới hạn ôn').blur()
@@ -105,11 +107,11 @@ test('E06 overload, forecast and ICS preserve FSRS due', async ({ page }, info) 
   await page.getByRole('button', { name: 'Xác nhận đổi chế độ' }).click()
   await expect(page.getByText(/Phiên mới 1 ôn, 0 mới/)).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: 'Còn lượt ôn ngoài phiên này.' })).toHaveCount(0)
-  await page.goto('/on-tap')
+  await page.getByRole('navigation').getByRole('link', { name: 'Ôn tập', exact: true }).click()
   const due = page.getByText(/Đến hạn .*1 lượt đã tính/)
   await expect(due).toBeVisible()
   const before = await due.innerText()
-  await page.goto('/lich-hoc')
+  await page.getByRole('navigation').getByRole('link', { name: 'Lịch học', exact: true }).click()
   for (const days of [7, 14, 30, 90]) await expect(page.getByText(`${days} ngày · 1 mục dự kiến`)).toBeVisible()
   await page.getByLabel('Tên việc').fill('Ôn cấu trúc, N5')
   await page.getByLabel('Ngày').fill('2026-12-09')
@@ -130,6 +132,6 @@ test('E06 overload, forecast and ICS preserve FSRS due', async ({ page }, info) 
   expect(calendar).toContain('DTSTART:20261218T130000Z\r\n')
   expect(calendar).toContain('SUMMARY:Ôn cấu trúc\\, N5\r\n')
   expect(calendar.match(/BEGIN:VEVENT/g)).toHaveLength(1)
-  await page.goto('/on-tap')
+  await page.getByRole('navigation').getByRole('link', { name: 'Ôn tập', exact: true }).click()
   await expect(due).toHaveText(before)
 })

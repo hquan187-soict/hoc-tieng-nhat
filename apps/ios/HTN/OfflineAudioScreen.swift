@@ -311,10 +311,11 @@ struct OfflineAudioScreen: View {
                     try Data(contentsOf: directory.appendingPathComponent(track.id + ".wav"))
                 }
             } else {
+                guard let owner = model.owner else { status = "Đăng nhập để tải âm thanh."; return }
                 let client = model.downloads
-                let manifest = try await client.audioManifest(allowsCellular: cellular)
+                let manifest = try await client.audioManifest(owner: owner, allowsCellular: cellular)
                 playlist = try await store.install(manifest) { [cellular] track in
-                    try await client.audioClip(track, allowsCellular: cellular)
+                    try await client.audioClip(track, owner: owner, allowsCellular: cellular)
                 }
             }
             status = "Đã lưu playlist trên iPhone."

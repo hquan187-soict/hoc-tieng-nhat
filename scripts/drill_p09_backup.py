@@ -121,9 +121,18 @@ def sql_json(value):
     return f"convert_from(decode('{payload}','base64'),'UTF8')::jsonb"
 
 
-def install_exercise_release(container, entries):
+def owner_rows(session):
+    return user_rows(OWNER, session) + f"UPDATE htn_private.account_access SET is_owner=true WHERE user_id='{OWNER}';"
+
+
+def install_exercise_release(container, entries, *, preflight=False):
     version = int(sql(container, f"SELECT htn_private.build_content_release({sql_json(entries)});"))
-    pack = json.loads(sql(container, f"SELECT public.htn_content_pack({version});"))
+    read = claims(f"public.htn_content_pack({version})", session=NEW_SESSION if preflight else SESSION)
+    if preflight:
+        # Verify the catalog before restoring any rows. Leave no account behind.
+        read = "BEGIN;" + owner_rows(NEW_SESSION) + read + "ROLLBACK;"
+    pack = json.loads(sql(container, read))
+    assert sha256(pack["payload"].encode()).hexdigest() == pack["sha256"]
     return version, pack["sha256"]
 
 
@@ -173,7 +182,7 @@ def verify(archive, manifest, signature, ledger, ledger_signature, home, passphr
 
 
 def import_owner(container, data):
-    commands = ["BEGIN;", user_rows(OWNER, NEW_SESSION)]
+    commands = ["BEGIN;", owner_rows(NEW_SESSION)]
     for table in TABLES:
         value = b64encode(encode(data[table])).decode()
         commands.append(f"INSERT INTO public.{table} SELECT * FROM jsonb_populate_recordset(NULL::public.{table}, "
@@ -194,7 +203,7 @@ def drill(work, check_restored=None):
     entries = json.loads(EXERCISE_ENTRIES.read_text())
     question = entries[0]["questions"][0]
     with database("source") as source, gpg_home() as home:
-        sql(source, user_rows(OWNER, SESSION) + user_rows(OTHER, OTHER_SESSION) + user_rows(OUTSIDER, OUTSIDER_SESSION) +
+        sql(source, owner_rows(SESSION) + user_rows(OTHER, OTHER_SESSION) + user_rows(OUTSIDER, OUTSIDER_SESSION) +
             f"UPDATE htn_private.account_access SET is_admin = true WHERE user_id = '{OUTSIDER}';")
         version, pack_sha256 = install_exercise_release(source, entries)
         revision = f"p06-{version}-{question['id']}"
@@ -258,7 +267,8 @@ def drill(work, check_restored=None):
                     print("PASS missing original release rolls back the owner import", flush=True)
                 else:
                     raise AssertionError("exercise restore accepted without the original release")
-            assert install_exercise_release(target, entries) == (metadata["catalog_version"], metadata["catalog_sha256"])
+            assert install_exercise_release(target, entries, preflight=True) == (metadata["catalog_version"], metadata["catalog_sha256"])
+            assert sql(target, "SELECT count(*) FROM auth.users;") == "0"
             import_owner(target, data)
             assert capture(target) == data
             assert sql(target, f"SELECT count(*) FROM auth.users WHERE id = '{OTHER}';") == "0"
@@ -268,7 +278,7 @@ def drill(work, check_restored=None):
             for invalid in metadata["invalid_revisions"]:
                 sql(target, f"INSERT INTO htn_private.invalid_question_revision(revision_id, actor) "
                             f"VALUES ('{invalid}', '{OUTSIDER}');")
-            pack = json.loads(sql(target, f"SELECT public.htn_content_pack({metadata['catalog_version']});"))
+            pack = json.loads(sql(target, claims(f"public.htn_content_pack({metadata['catalog_version']})", session=NEW_SESSION)))
             assert pack["invalidQuestionRevisions"] == metadata["invalid_revisions"]
             assert sql(target, claims("public.htn_account_access()", OUTSIDER, OUTSIDER_SESSION)) == "owner"
             assert sql(target, claims("count(*) FROM public.review_event", OUTSIDER, OUTSIDER_SESSION)) == "0"

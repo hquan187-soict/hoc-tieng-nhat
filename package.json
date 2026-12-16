@@ -8,6 +8,7 @@
     "test": "pnpm -r test && node --test scripts/check_p14_n5_review.test.mjs && pnpm content:test",
     "build": "pnpm -r build",
     "verify": "bash scripts/verify.sh",
+    "verify:p15": "python3 -Bu scripts/p15/verify.py",
     "deploy:staging": "bash scripts/deploy-staging.sh",
     "content:stats": "python3 -B scripts/content/catalog.py",
     "content:test": "python3 -B -m unittest discover -s scripts/content",

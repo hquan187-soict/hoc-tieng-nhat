@@ -2,13 +2,13 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { ContentEntry } from '@htn/content'
 import type { WorkspaceState } from '../src/workspace'
-import { connectFixture, ownerId, publishFixture, recordedReviews } from './local-fixture'
+import { connectFixture, openOwnerSection, ownerId, publishFixture, recordedReviews } from './local-fixture'
 
 test.beforeAll(publishFixture)
 test.beforeEach(async ({ page }) => { await connectFixture(page) })
 
 test('E05 browser composition keeps Japanese input and rubric separates variants, hints and near answers', async ({ page, context }) => {
-  await page.goto('/hoc')
+  await openOwnerSection(page, 'Học')
   const answer = page.getByLabel('Câu trả lời tiếng Nhật')
   const start = async (exam = false) => {
     await page.getByRole('button', { name: exam ? 'Làm đề luyện' : 'Bắt đầu luyện', exact: true }).click()
@@ -68,7 +68,7 @@ test('E05-01 every fixture exercise kind saves and reopens the matching revision
   const entries: ContentEntry[] = JSON.parse(await readFile(
     new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
   const questions = entries.flatMap((entry) => entry.questions ?? [])
-  await page.goto('/hoc')
+  await openOwnerSection(page, 'Học')
   for (const [index, question] of questions.entries()) {
     await page.getByLabel('Dạng câu luyện').selectOption(question.kind)
     await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
@@ -97,9 +97,17 @@ test('E05-01 every fixture exercise kind saves and reopens the matching revision
   expect(questions).toHaveLength(11)
 })
 
-test('guest resumes a draft, studies, reviews, signs in and synchronizes', async ({ page, context }, info) => {
+async function reopenOwnerDraft(page: import('@playwright/test').Page) {
+  await page.getByRole('link', { name: 'Đăng nhập để mở bản nháp của tài khoản' }).click()
+  await page.getByLabel('Email').fill('learner@fixture.example.invalid')
+  await page.getByLabel('Mật khẩu').fill('fixture-only')
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+}
+
+test('owner resumes a draft, studies, reviews and synchronizes', async ({ page, context }, info) => {
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
-  await page.goto('/')
+  await openOwnerSection(page, 'Hôm nay')
+  const initialReviews = recordedReviews()
   await expect(page.getByRole('heading', { name: 'Hôm nay', exact: true })).toBeVisible()
   await page.getByLabel('Mục tiêu (phút)').selectOption('5')
   await expect(page.getByText('0 / 5 phút')).toBeVisible()
@@ -120,6 +128,7 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await nav.getByRole('link', { name: 'Hôm nay' }).click()
   await page.getByRole('link', { name: 'Kế hoạch hôm nay', exact: true }).click()
   await page.reload()
+  await reopenOwnerDraft(page)
   await expect(answer).toHaveValue('かくうねこ')
   await expect(page.getByText(/Câu 1 \/ 2/)).toBeVisible()
   await answer.dispatchEvent('compositionstart')
@@ -130,6 +139,7 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await page.getByRole('button', { name: 'Nộp', exact: true }).click()
   await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
   await page.reload()
+  await reopenOwnerDraft(page)
   await expect(page.getByText('Đúng độc lập', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Tiếp tục' }).click()
   await expect(page.getByText(/Câu 2 \/ 2/)).toBeVisible()
@@ -174,7 +184,7 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await palette.getByRole('button', { name: 'Đóng' }).click()
   await page.getByRole('link', { name: 'Tiếp tục Kế hoạch hôm nay', exact: true }).click()
   await expect(secondAnswer).toHaveValue('休みません')
-  console.log('PASS E09-02 guest draft and one pending review survive offline with open palette and reconnect')
+  console.log('PASS E09-02 owner draft and one pending review survive offline with open palette and reconnect')
 
   await page.getByRole('button', { name: 'Công cụ học' }).click()
   await page.getByRole('button', { name: 'Lật thẻ của câu này' }).click()
@@ -192,19 +202,14 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await page.getByRole('button', { name: 'Xuất ghi chú của tôi' }).click()
   expect(await readFile((await (await downloaded).path())!, 'utf8')).toBe('Ghi chú riêng cho bài thử')
 
-  await nav.getByRole('link', { name: 'Cá nhân' }).click()
-  await page.getByLabel('Email').fill('learner@fixture.example.invalid')
-  await page.getByLabel('Mật khẩu').fill('fixture-only')
-  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-  await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
-  await expect.poll(recordedReviews).toBe(2)
   await nav.getByRole('link', { name: 'Ôn tập' }).click()
   await page.getByRole('button', { name: 'Đồng bộ lịch sử' }).click()
+  await expect.poll(recordedReviews).toBe(initialReviews + 2)
   await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
   await expect(page.getByText('1 có gợi ý', { exact: false })).toBeVisible()
   await page.getByRole('button', { name: 'Đồng bộ lịch sử' }).click()
   await expect(page.getByRole('button', { name: 'Đồng bộ lịch sử' })).toBeEnabled()
-  expect(recordedReviews()).toBe(2)
+  expect(recordedReviews()).toBe(initialReviews + 2)
   await page.screenshot({ path: info.outputPath('owner-review.png') })
   await nav.getByRole('link', { name: 'Hôm nay' }).click()
   await expect(page.locator('.draft-list')).toHaveCount(0)
@@ -213,39 +218,24 @@ test('guest resumes a draft, studies, reviews, signs in and synchronizes', async
   await answer.fill('かくう')
   await expect(page.getByText('Đã lưu nháp trên thiết bị.')).toBeVisible()
   await page.reload()
-  await page.getByRole('link', { name: 'Đăng nhập để mở bản nháp của tài khoản' }).click()
-  await page.getByLabel('Email').fill('learner@fixture.example.invalid')
-  await page.getByLabel('Mật khẩu').fill('fixture-only')
-  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  await reopenOwnerDraft(page)
   await expect(answer).toHaveValue('かくう')
   await nav.getByRole('link', { name: 'Cá nhân' }).click()
   await page.getByRole('button', { name: 'Đăng xuất' }).click()
   await nav.getByRole('link', { name: 'Hôm nay' }).click()
-  await expect(page.locator('.draft-list').getByRole('link', { name: 'Kế hoạch hôm nay' })).toBeVisible()
+  await expect(page.getByText('Chưa có bài dang dở.')).toBeVisible()
+  await expect(page.getByText('Đăng nhập để tải học liệu.')).toBeVisible()
 })
 
-for (const { profile, width, height } of [
-  { profile: 'guest', width: 1280, height: 720 },
-  { profile: 'guest', width: 390, height: 844 },
-  { profile: 'owner', width: 1280, height: 720 },
+for (const { width, height } of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
 ]) {
   const size = `${width}x${height}`
-  test(`E09-01 ${profile} draft restores its question, answer and scroll at ${size}`, async ({ page }, info) => {
+  test(`E09-01 owner draft restores its question, answer and scroll at ${size}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height })
     await page.addInitScript(() => { history.scrollRestoration = 'manual' })
-    const signIn = async () => {
-      await page.getByLabel('Email').fill('learner@fixture.example.invalid')
-      await page.getByLabel('Mật khẩu').fill('fixture-only')
-      await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-    }
-    if (profile === 'owner') {
-      await page.goto('/ca-nhan')
-      await signIn()
-      await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
-      await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
-    } else {
-      await page.goto('/hoc')
-    }
+    await openOwnerSection(page, 'Học')
     await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
     await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
     await page.getByRole('button', { name: 'Nộp', exact: true }).click()
@@ -273,19 +263,15 @@ for (const { profile, width, height } of [
       const { readWorkspace } = await import(workspaceModule) as { readWorkspace(scope: string): Promise<WorkspaceState> }
       const draft = (await readWorkspace(scope)).drafts[id]
       return { answer: draft?.answer.answer, scrollY: draft?.scrollY }
-    }, { id: draftId, scope: profile === 'owner' ? ownerId : 'guest' })).toEqual({ answer: draftAnswer, scrollY: checkpoint })
+    }, { id: draftId, scope: ownerId })).toEqual({ answer: draftAnswer, scrollY: checkpoint })
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(checkpoint)
     await page.screenshot({ path: info.outputPath('before-reload.png') })
 
     await page.reload()
-    if (profile === 'owner') {
-      const reopen = page.getByRole('link', { name: 'Đăng nhập để mở bản nháp của tài khoản' })
-      await expect(reopen).toBeVisible()
-      await expect(answer).toHaveCount(0)
-      await expect(question).toHaveCount(0)
-      await reopen.click()
-      await signIn()
-    }
+    await expect(page.getByRole('link', { name: 'Đăng nhập để mở bản nháp của tài khoản' })).toBeVisible()
+    await expect(answer).toHaveCount(0)
+    await expect(question).toHaveCount(0)
+    await reopenOwnerDraft(page)
     await expect(page).toHaveURL(url)
     await expect(question).toHaveText(prompt)
     await expect(position).toHaveText(progress)
@@ -293,12 +279,12 @@ for (const { profile, width, height } of [
     await expect.poll(() => page.evaluate((y) => Math.abs(window.scrollY - y), checkpoint)).toBeLessThanOrEqual(2)
     const restored = await page.evaluate(() => ({ y: window.scrollY, max: document.documentElement.scrollHeight - innerHeight }))
     await page.screenshot({ path: info.outputPath('after-reload.png') })
-    console.log(`PASS E09-01 ${profile} ${size}: ${progress}; scroll ${checkpoint}/${max} -> ${restored.y}/${restored.max} CSS px (tolerance 2)`)
+    console.log(`PASS E09-01 owner ${size}: ${progress}; scroll ${checkpoint}/${max} -> ${restored.y}/${restored.max} CSS px (tolerance 2)`)
   })
 }
 
 test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile', async ({ page }, info) => {
-  await page.goto('/')
+  await openOwnerSection(page, 'Hôm nay')
   const panels = page.locator('.today-panels > section')
   await page.getByRole('button', { name: 'Đưa Bài dang dở lên' }).press('Enter')
   await expect(panels.first()).toHaveAttribute('aria-labelledby', 'today-drafts')
@@ -348,6 +334,7 @@ test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile
   expect(exported.items.map((item: { text: string }) => item.text).sort()).toEqual(['休みます', '起きます'].sort())
   expect(exported.items.every((item: { source: { license: string } }) => item.source.license === 'FIXTURE')).toBe(true)
   await page.reload()
+  await openOwnerSection(page, 'Khám phá')
   await expect(filter).toHaveValue('grammar')
 
   await filter.selectOption('kanji')
@@ -427,6 +414,7 @@ test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile
 test('E14 keyboard dialog, theme isolation, ruby and reduced motion in the web preview', async ({ page, browser, baseURL }, info) => {
   await page.goto('/components')
   const trigger = page.getByRole('button', { name: /Tìm trang hoặc kiến thức/ })
+  await expect(trigger).toBeVisible()
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: 'Tìm trang hoặc kiến thức' })
   const query = dialog.getByRole('searchbox', { name: 'Từ khóa' })

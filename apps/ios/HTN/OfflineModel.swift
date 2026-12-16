@@ -160,7 +160,7 @@ final class OfflineModel: ObservableObject {
             try await api.importGuest(store: store, in: session, using: owner)
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--htn-e08-fixture"), let content {
-                try await downloads.restoreMissingLoopbackFixtures(store.read(session).pending, in: content)
+                try await downloads.restoreMissingLoopbackFixtures(store.read(session).pending, in: content, owner: owner)
             }
             #endif
             try await api.synchronize(store: store, in: session, using: owner)
@@ -239,6 +239,7 @@ final class OfflineModel: ObservableObject {
             packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
             return
         }
+        guard let owner else { packStatus = "Đăng nhập để tải học liệu."; return }
         downloading = true
         packProgress = nil
         packStatus = ""
@@ -246,12 +247,12 @@ final class OfflineModel: ObservableObject {
         do {
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--htn-e08-fixture") {
-                try await downloads.installLoopbackFixture(in: content)
+                try await downloads.installLoopbackFixture(in: content, owner: owner)
                 packStatus = "Đã lưu đề thử E08 riêng trên Simulator."
                 return
             }
             #endif
-            let data = try await downloads.download(allowsCellular: allowsCellular) { [weak self] total, expected in
+            let data = try await downloads.download(owner: owner, allowsCellular: allowsCellular) { [weak self] total, expected in
                 await self?.receivedPackBytes(total, expected: expected)
             }
             pack = try await content.install(data)

@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { connectFixture, publishFixture } from './local-fixture'
+import { connectFixture, openOwnerSection, publishFixture } from './local-fixture'
 
 test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } })
 test.beforeAll(publishFixture)
 test.beforeEach(async ({ page }) => { await connectFixture(page) })
 
 test('E07 reader follows modes, keeps lookup linked and analyzes pasted text locally', async ({ page }, info) => {
-  await page.goto('/hoc')
+  await openOwnerSection(page, 'Học')
   await page.getByRole('link', { name: 'Luyện đọc, nghe, nói, viết' }).click()
   await expect(page.getByRole('heading', { name: 'Kỹ năng' })).toBeVisible()
   await expect(page.locator('rt').filter({ hasText: 'かくうねこ' })).toBeVisible()

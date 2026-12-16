@@ -3,7 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router'
 import { exerciseLabels, exerciseMode, exercises, grade, isNearAnswer, kanaFromRomaji, outcomeLabels, reviewRating, findContent } from '@htn/content'
 import type { ContentPack, Exercise, Outcome } from '@htn/content'
 import type { ReviewEvent } from '@htn/contracts'
-import { loadPack } from './content'
+import { contentLogin, loadPack } from './content'
 import { speakJapanese } from './skills-speech'
 import { newAnswer, newStudyDraft, omitDraft, updateDraft, useDraftScroll, useStudyTime } from './workspace'
 import type { AnswerDraft, StudyResult, Workspace } from './workspace'
@@ -52,15 +52,16 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   useEffect(() => {
     let current = true
     setCheckedPracticeKey(undefined)
+    if (!account.owner) { setStatus(contentLogin); return }
     setStatus('Đang tải bài tập…')
-    if (online) loadPack().then((value) => {
+    if (online) loadPack(account.owner).then((value) => {
       if (!current) return
       setPack(value)
       setCheckedPracticeKey(practiceKey)
       setStatus(value && exercises(value).length ? '' : 'Chưa có câu hỏi được phát hành.')
     }, () => { if (current) setStatus('Chưa tải được bài tập. Thử lại khi có kết nối.') })
     return () => { current = false }
-  }, [account.owner?.ownerId, refresh, online, practiceKey])
+  }, [account.owner, refresh, online, practiceKey])
   useEffect(() => {
     if (activeDraft && activeDraft.results.length < activeDraft.questionIds.length) return
     let current = true
@@ -76,11 +77,11 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
     if (!version || !online || version === pack?.version) return
     let current = true
     setArchiveError(false)
-    loadPack(version).then((value) => {
+    loadPack(account.owner, version).then((value) => {
       if (current) { setArchive(value); setArchiveError(!value) }
     }, () => { if (current) setArchiveError(true) })
     return () => { current = false }
-  }, [version, online, pack?.version, refresh])
+  }, [version, online, pack?.version, refresh, account.owner])
   const source = version === pack?.version ? pack : version === archive?.version ? archive : undefined
   const catalog = source ? exercises(source, true) : []
   const ordered = activeDraft?.questionIds.map((id) => catalog.find((question) => question.revisionId === id)) ?? []
@@ -189,7 +190,7 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
     setReviewed(undefined)
     const { event } = row
     try {
-      const source = pack?.version === event.contentVersion ? pack : await loadPack(event.contentVersion)
+      const source = pack?.version === event.contentVersion ? pack : await loadPack(account.owner, event.contentVersion)
       const question = source && exercises(source, true).find((item) => item.revisionId === event.questionRevisionId)
       if (request === openReview.current) setReviewed({ event, question,
         invalidated: row.invalidated || Boolean(question && source?.invalidQuestionRevisions?.includes(question.revisionId)) })
@@ -233,7 +234,7 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
           })}
           <div className="actions"><button type="button" onClick={() => void closeAttempt()}>Về Bài tập</button>
             <Link to="/on-tap">Xem lịch sử ôn</Link></div>
-        </> : <p role="status">{archiveError || source ? 'Chưa đọc được câu đã ghim. Bản nháp vẫn được giữ.' : 'Đang tải bản học liệu của phiên…'}</p>}
+        </> : <p role="status">{!account.owner ? contentLogin : archiveError || source ? 'Chưa đọc được câu đã ghim. Bản nháp vẫn được giữ.' : 'Đang tải bản học liệu của phiên…'}</p>}
     </section> : <>
       <section className="panel exercise-panel">
         <h2>Bài tập</h2>

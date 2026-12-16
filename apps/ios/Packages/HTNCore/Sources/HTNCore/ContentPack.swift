@@ -232,21 +232,22 @@ public struct ContentPackClient: Sendable {
         self.origin = origin
     }
 
-    public func archived(version: Int) async throws -> KnowledgePack {
-        try JSONDecoder().decode(PackEnvelope.self, from: await download(version: version)).verified()
+    public func archived(version: Int, owner: OwnerSession) async throws -> KnowledgePack {
+        try JSONDecoder().decode(PackEnvelope.self, from: await download(owner: owner, version: version)).verified()
     }
 
     public func download(
-        version: Int? = nil, allowsCellular: Bool = true,
+        owner: OwnerSession, version: Int? = nil, allowsCellular: Bool = true,
         progress: @Sendable (Int, Int?) async -> Void = { _, _ in }
     ) async throws -> Data {
         let path = version.map { "api/v1/content/\($0)" } ?? "api/v1/content"
-        let data = try await receive(path, limit: 1_100_000, allowsCellular: allowsCellular, progress: progress)
+        let data = try await receive(path, owner: owner, limit: 1_100_000, allowsCellular: allowsCellular, progress: progress)
         if data == Data("null".utf8) { throw ContentPackError.noPack }
         return data
     }
 
     #if DEBUG
+    var fixtureProtocol: URLProtocol.Type?
     private var fixtureLoad: (@Sendable (String) async throws -> Data)?
 
     init(origin: URL, fixtureLoad: @escaping @Sendable (String) async throws -> Data) {
@@ -254,28 +255,28 @@ public struct ContentPackClient: Sendable {
         self.fixtureLoad = fixtureLoad
     }
 
-    public func installLoopbackFixture(in store: ContentPackStore) async throws {
-        try await store.installE08(loopbackSnapshot(version: nil))
+    public func installLoopbackFixture(in store: ContentPackStore, owner: OwnerSession? = nil) async throws {
+        try await store.installE08(loopbackSnapshot(version: nil, owner: owner))
     }
 
-    public func restoreMissingLoopbackFixtures(_ pending: [PendingReview], in store: ContentPackStore) async throws {
+    public func restoreMissingLoopbackFixtures(_ pending: [PendingReview], in store: ContentPackStore, owner: OwnerSession? = nil) async throws {
         for row in pending where row.rejection == nil && row.event.questionRevisionId?.hasPrefix("e08-") == true {
             if await store.missingArchive(for: row.event) {
-                try await restoreLoopbackFixture(for: row.event, in: store)
+                try await restoreLoopbackFixture(for: row.event, in: store, owner: owner)
             }
         }
     }
 
-    public func restoreLoopbackFixture(for event: SyncReviewEvent, in store: ContentPackStore) async throws {
-        let incoming = try await loopbackSnapshot(version: event.contentVersion)
+    public func restoreLoopbackFixture(for event: SyncReviewEvent, in store: ContentPackStore, owner: OwnerSession? = nil) async throws {
+        let incoming = try await loopbackSnapshot(version: event.contentVersion, owner: owner)
         try await store.restoreE08(incoming, for: event)
     }
 
-    private func loopbackSnapshot(version: Int?) async throws -> E08FixtureStore.Snapshot {
+    private func loopbackSnapshot(version: Int?, owner: OwnerSession?) async throws -> E08FixtureStore.Snapshot {
         guard origin.scheme == "http", origin.host == "127.0.0.1" else { throw ContentPackError.downloadFailed }
         func load(_ path: String, limit: Int = 1_100_000) async throws -> Data {
             if let fixtureLoad { return try await fixtureLoad(path) }
-            return try await receive(path, limit: limit, allowsCellular: false)
+            return try await receive(path, owner: owner, limit: limit, allowsCellular: false)
         }
         let path = "api/v1/content-v2"
         let response = try await load(version.map { "\(path)/\($0)" } ?? path)
@@ -292,21 +293,25 @@ public struct ContentPackClient: Sendable {
     }
     #endif
 
-    public func audioManifest(allowsCellular: Bool) async throws -> Data {
-        try await receive("api/v1/content/audio", limit: 16_384, allowsCellular: allowsCellular)
+    public func audioManifest(owner: OwnerSession, allowsCellular: Bool) async throws -> Data {
+        try await receive("api/v1/content/audio", owner: owner, limit: 16_384, allowsCellular: allowsCellular)
     }
 
-    public func audioClip(_ track: VerifiedPlaylist.Clip, allowsCellular: Bool) async throws -> Data {
-        try await receive("api/v1/content/audio/" + track.id, limit: track.bytes, allowsCellular: allowsCellular)
+    public func audioClip(_ track: VerifiedPlaylist.Clip, owner: OwnerSession, allowsCellular: Bool) async throws -> Data {
+        try await receive("api/v1/content/audio/" + track.id, owner: owner, limit: track.bytes, allowsCellular: allowsCellular)
     }
 
     private func receive(
-        _ path: String, limit: Int, allowsCellular: Bool,
+        _ path: String, owner: OwnerSession?, limit: Int, allowsCellular: Bool,
         progress: @Sendable (Int, Int?) async -> Void = { _, _ in }
     ) async throws -> Data {
-        let request = URLRequest(url: origin.appendingPathComponent(path),
+        var request = URLRequest(url: origin.appendingPathComponent(path),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        if let owner { request.setValue("Bearer " + owner.accessToken, forHTTPHeaderField: "Authorization") }
         let configuration = URLSessionConfiguration.ephemeral
+        #if DEBUG
+        if let fixtureProtocol { configuration.protocolClasses = [fixtureProtocol] }
+        #endif
         configuration.allowsCellularAccess = allowsCellular
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }

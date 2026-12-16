@@ -1,6 +1,7 @@
+import { deepStrictEqual } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import type { ContentEntry } from '@htn/content'
 
 export const ownerId = '81000000-0000-4000-8000-000000000001'
@@ -20,10 +21,8 @@ function sql(query: string) {
   }).trim()
 }
 
-function invoke(expression: string, authenticated = true) {
-  const result = sql(authenticated
-    ? `SET ROLE authenticated; SET request.jwt.claims = '${JSON.stringify(claims)}'; SELECT ${expression};`
-    : `SET ROLE anon; SELECT ${expression};`)
+function invoke(expression: string) {
+  const result = sql(`SET ROLE authenticated; SET request.jwt.claims = '${JSON.stringify(claims)}'; SELECT ${expression};`)
   return result ? JSON.parse(result) : null
 }
 
@@ -56,19 +55,33 @@ export function publishFixture() {
   }
   sql(`INSERT INTO auth.users(id) VALUES ('${ownerId}') ON CONFLICT DO NOTHING;
     INSERT INTO auth.sessions(id,user_id) VALUES ('${sessionId}','${ownerId}') ON CONFLICT DO NOTHING;
-    INSERT INTO htn_private.account_access(user_id,is_admin) VALUES ('${ownerId}',true) ON CONFLICT DO NOTHING;`)
+    INSERT INTO htn_private.account_access(user_id,is_admin,is_owner) VALUES ('${ownerId}',true,true) ON CONFLICT DO NOTHING;`)
+  if (invoke('to_json(public.htn_content_owner())') !== true) throw new Error('Fixture owner unavailable')
   const candidate = invoke(`public.htn_content_admin(${sqlJSON({ action: 'import', entries })})`)
-  if (!candidate.draftId) {
-    if (!invoke('public.htn_content_pack()', false)) throw new Error('Fixture did not import')
-    return
+  if (candidate.draftId) {
+    const { draftId } = candidate
+    const approval = invoke(`public.htn_content_admin(${sqlJSON({ action: 'approve', draftId })})`)
+    if (!approval.approved) throw new Error('Fixture did not approve')
+    const published = invoke(`public.htn_content_admin(${sqlJSON({ action: 'publish', draftId })})`)
+    if (!published.version) throw new Error('Fixture did not publish')
+  } else {
+    deepStrictEqual(candidate, { added: 0, updated: 0, removed: 0, unchanged: entries.length })
   }
-  invoke(`public.htn_content_admin(${sqlJSON({ action: 'approve', draftId: candidate.draftId })})`)
-  const published = invoke(`public.htn_content_admin(${sqlJSON({ action: 'publish', draftId: candidate.draftId })})`)
-  if (!published.version) throw new Error('Fixture did not publish')
+  const pack = invoke('public.htn_content_pack()')
+  deepStrictEqual(JSON.parse(pack.payload).entries, entries)
 }
 
 export function recordedReviews(): number {
   return Number(sql(`SELECT count(*) FROM public.review_event WHERE owner_id = '${ownerId}';`))
+}
+
+export async function openOwnerSection(page: Page, name: string) {
+  await page.goto('/ca-nhan')
+  await page.getByLabel('Email', { exact: true }).fill('learner@example.invalid')
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('synthetic-input')
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
+  await page.getByRole('navigation').getByRole('link', { name, exact: true }).click()
 }
 
 export async function connectFixture(page: Page) {
@@ -79,11 +92,11 @@ export async function connectFixture(page: Page) {
     const path = new URL(request.url())
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     function reply(json: unknown, status = 200) { return route.fulfill({ json, status, headers: cors }) }
-    if (path.pathname === '/api/v1/content') return reply(invoke('public.htn_content_pack()', false))
-    const version = path.pathname.match(/^\/api\/v1\/content\/([0-9]+)$/)?.[1]
-    if (version) return reply(invoke(`public.htn_content_pack(${Number(version)})`, false))
     if (path.pathname === '/api/v1/auth/login') return reply({ ownerId, accessToken: sessionFixture, access: 'owner' })
     if (request.headers().authorization !== `Bearer ${sessionFixture}`) return reply({ code: 'AUTH_REQUIRED' }, 401)
+    if (path.pathname === '/api/v1/content') return reply(invoke('public.htn_content_pack()'))
+    const version = path.pathname.match(/^\/api\/v1\/content\/([0-9]+)$/)?.[1]
+    if (version) return reply(invoke(`public.htn_content_pack(${Number(version)})`))
     if (path.pathname === '/api/v1/auth/logout') return reply({})
     if (path.pathname === '/api/v1/sync/notebook') return reply(invoke(
       `(SELECT public.htn_notebook_exchange((p->>'cursor')::bigint,p->'operations')

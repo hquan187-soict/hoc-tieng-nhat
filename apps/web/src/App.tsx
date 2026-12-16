@@ -18,7 +18,7 @@ import { StudyCalendar } from './StudyCalendar'
 import { Contact, Registration, ServiceStatus } from './Community'
 import { JLPTScreen } from './JLPTScreen'
 import { Skills } from './Skills'
-import { loadPack, searchPaletteEntries } from './content'
+import { contentLogin, loadPack, searchPaletteEntries } from './content'
 import { useAccount } from './use-account'
 import { useWorkspace } from './workspace'
 
@@ -52,7 +52,7 @@ function useOnline() {
   return online
 }
 
-function SearchPalette({ online, trigger, onClose }: { online: boolean; trigger: () => HTMLElement | null; onClose: () => void }) {
+function SearchPalette({ online, trigger, onClose, owner }: { owner: ReturnType<typeof useAccount>['owner']; online: boolean; trigger: () => HTMLElement | null; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [entries, setEntries] = useState<ContentEntry[]>([])
   const [query, setQuery] = useState('')
@@ -73,12 +73,12 @@ function SearchPalette({ online, trigger, onClose }: { online: boolean; trigger:
     }
   }, [])
   useEffect(() => {
-    if (!online) return
+    if (!online || !owner) return
     let current = true
-    loadPack().then((pack) => { if (current) setEntries(pack?.entries ?? []) },
+    loadPack(owner).then((pack) => { if (current) setEntries(pack?.entries ?? []) },
       () => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [online])
+  }, [online, owner])
   return <dialog ref={dialog} aria-labelledby="palette-title" className="palette"
     onCancel={(event) => { event.preventDefault(); onClose() }}>
     <header className="panel-heading"><h2 id="palette-title">Tìm trang hoặc kiến thức</h2>
@@ -99,7 +99,7 @@ function SearchPalette({ online, trigger, onClose }: { online: boolean; trigger:
       </label>
     </form>
     <div role="status">{!online ? <p>Mất kết nối. Bạn vẫn có thể tìm trang. Kết nối lại để tìm học liệu.</p>
-      : failed ? <p>Chưa tải được kết quả học liệu.</p> : null}</div>
+      : !owner ? <p>{contentLogin}</p> : failed ? <p>Chưa tải được kết quả học liệu.</p> : null}</div>
     <ul>
       {pages.map((page) => <li key={page.path}><Link to={page.path} onClick={onClose}>{page.label}</Link></li>)}
       {matches.map((entry) => <li key={entry.id}><Link to={'/kham-pha/' + entry.id} onClick={onClose}>
@@ -184,7 +184,7 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
           <Route path="/dang-ky" element={<Registration account={account} />} />
           <Route path="/admin" element={<AdminScreen account={account} />} />
           <Route path="/components" element={<ComponentDemo />} />
-          <Route path="/kham-pha/*" element={<Explorer workspace={workspace} online={online} />} />
+          <Route path="/kham-pha/*" element={<Explorer owner={account.owner} workspace={workspace} online={online} />} />
           <Route path="/ghi-chu" element={<NotebookScreen owner={account.owner} online={online} workspace={workspace}
             addCard={async (front, back) => {
               const guid = crypto.randomUUID()
@@ -199,7 +199,7 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
           <Route path="/bo-the" element={<DeckScreen workspace={workspace} />} />
           <Route path="/thong-ke" element={<EvaluationScreen workspace={workspace} />} />
           <Route path="/lich-hoc" element={<StudyCalendar account={account} workspace={workspace} />} />
-          <Route path="/lo-trinh" element={<Curriculum workspace={workspace} online={online} />} />
+          <Route path="/lo-trinh" element={<Curriculum owner={account.owner} workspace={workspace} online={online} />} />
           <Route path="/on-tap" element={<MemoryScreen account={account} workspace={workspace} online={online} />} />
           <Route path="/luyen-jlpt" element={<JLPTScreen key={account.owner?.ownerId ?? 'guest'} workspace={workspace} />} />
           <Route path="/hoc/ky-nang" element={<Skills />} />
@@ -208,6 +208,6 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
         </Routes>
       </main>
     </div>
-    {palette && <SearchPalette online={online} trigger={() => paletteButton.current} onClose={() => setPalette(false)} />}
+    {palette && <SearchPalette owner={account.owner} online={online} trigger={() => paletteButton.current} onClose={() => setPalette(false)} />}
   </>
 }

@@ -1,13 +1,14 @@
+import type { OwnerSession } from './auth'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { exerciseMode, exercises } from '@htn/content'
 import type { ContentPack } from '@htn/content'
-import { loadPack } from './content'
+import { contentLogin, loadPack } from './content'
 import { curriculumEntries, kana, levels, paths } from './curriculum-model'
 import type { Path } from './curriculum-model'
 import type { Workspace } from './workspace'
 
-export function Curriculum({ workspace, online }: { workspace: Workspace; online: boolean }) {
+export function Curriculum({ workspace, online, owner }: { owner: OwnerSession | undefined; workspace: Workspace; online: boolean }) {
   const [path, setPath] = useState<Path>('jlpt')
   const [pack, setPack] = useState<ContentPack>()
   const [status, setStatus] = useState('')
@@ -17,13 +18,14 @@ export function Curriculum({ workspace, online }: { workspace: Workspace; online
   const completed = workspace.state.completedUnits ?? {}
   useEffect(() => {
     if (!online) return
+    if (!owner) { setStatus(contentLogin); return }
     let current = true
     setStatus('Đang tải lộ trình…')
-    loadPack().then((value) => {
+    loadPack(owner).then((value) => {
       if (current) { setPack(value); setStatus(value ? '' : 'Chưa phát hành học liệu.') }
     }, () => { if (current) setStatus('Chưa tải được lộ trình.') })
     return () => { current = false }
-  }, [online])
+  }, [online, owner])
 
   const entries = online ? pack?.entries ?? [] : []
   const units = curriculumEntries(entries, level, path)

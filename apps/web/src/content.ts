@@ -1,9 +1,12 @@
 import { findContent, searchKey, verifyPack } from '@htn/content'
 import type { ContentEntry } from '@htn/content'
-import { accountRequest } from './auth'
+import { accountRequest, type OwnerSession } from './auth'
 
-export async function loadPack(version?: number) {
-  const data = await accountRequest(version === undefined ? 'content' : `content/${version}`)
+export const contentLogin = 'Đăng nhập để tải học liệu.'
+
+export async function loadPack(owner: OwnerSession | undefined, version?: number) {
+  if (!owner?.accessToken) throw new Error(contentLogin)
+  const data = await accountRequest(version === undefined ? 'content' : `content/${version}`, owner)
   return data === null ? undefined : (await verifyPack(data)).pack
 }
 

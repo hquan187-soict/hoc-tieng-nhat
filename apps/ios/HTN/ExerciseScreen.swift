@@ -82,7 +82,7 @@ struct ExerciseLibrary: View {
             if history.isEmpty { Text("Chưa có câu đã làm.") }
             ForEach(history) { row in
                 NavigationLink {
-                    ExerciseReview(event: row.event, status: row.status, content: model.content)
+                    ExerciseReview(event: row.event, status: row.status, content: model.content, owner: model.owner)
                 } label: {
                     VStack(alignment: .leading) {
                         Text(row.event.outcome.title + " · Bản \(row.event.contentVersion)")
@@ -135,6 +135,7 @@ private struct ExerciseReview: View {
     let event: SyncReviewEvent
     let status: String
     let content: ContentPackStore?
+    let owner: OwnerSession?
     @State private var item: Exercise?
     @State private var invalid = false
     @State private var loading = true
@@ -149,7 +150,7 @@ private struct ExerciseReview: View {
                 Text(item.prompt)
                 ExerciseFeedback(exercise: item, outcome: event.outcome, answer: "")
             } else {
-                Text(loading ? "Đang tải câu hỏi…" : "Chưa tải được câu hỏi đúng phiên bản.")
+                Text(loading ? "Đang tải câu hỏi…" : owner == nil ? "Đăng nhập để tải câu hỏi đúng phiên bản." : "Chưa tải được câu hỏi đúng phiên bản.")
             }
         }
         .navigationTitle("Xem lại câu đã làm")
@@ -157,7 +158,8 @@ private struct ExerciseReview: View {
             let local = try? await content?.archived(version: event.contentVersion)
             let pack: KnowledgePack?
             if let local { pack = local }
-            else { pack = try? await ContentPackClient(origin: htnAPIOrigin).archived(version: event.contentVersion) }
+            else if let owner { pack = try? await ContentPackClient(origin: htnAPIOrigin).archived(version: event.contentVersion, owner: owner) }
+            else { pack = nil }
             item = pack?.exercises(includeInvalid: true).first { $0.id == event.questionRevisionId }
             invalid = pack?.invalidQuestionRevisions?.contains(event.questionRevisionId ?? "") == true
             loading = false

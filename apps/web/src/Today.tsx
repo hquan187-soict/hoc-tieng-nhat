@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { ContentPack } from '@htn/content'
-import { loadPack } from './content'
+import { contentLogin, loadPack } from './content'
 import type { useAccount } from './use-account'
 import { localDay } from './workspace'
 import type { Workspace } from './workspace'
@@ -41,7 +41,7 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
     let current = true
     setPlanError(false)
     account.memory().then(({ memory }) => { if (current) setMemory(memory) }, () => { if (current) setPlanError(true) })
-    if (online) loadPack().then((pack) => {
+    if (online && account.owner) loadPack(account.owner).then((pack) => {
       if (!current) return
       setPack(pack ?? null)
       if (!pack) return
@@ -49,7 +49,7 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
         entry.senses.map((sense) => [sense.unitId, entry.text]))))
     }, () => { if (current) setPlanError(true) })
     return () => { current = false }
-  }, [online, account.owner?.ownerId])
+  }, [online, account.owner])
 
   function move(panel: Panel, target: Panel) {
     if (panel === target) return
@@ -83,7 +83,7 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
           <p>Đã học <strong>{today} / {state.minutes} phút</strong> · {today >= state.minutes ? 'Đã đạt mục tiêu' : `Còn ${state.minutes - today} phút`}</p>
           <progress aria-label="Tiến độ mục tiêu hôm nay" max={state.minutes} value={Math.min(today, state.minutes)} />
           {!plan && <p role="status">{!online ? 'Mở kết nối để lập kế hoạch.'
-            : planError ? 'Chưa đọc được học liệu hoặc tiến độ. Tải lại trang để thử lại.'
+            : !account.owner ? contentLogin : planError ? 'Chưa đọc được học liệu hoặc tiến độ. Tải lại trang để thử lại.'
               : pack === null ? 'Chưa phát hành học liệu để lập kế hoạch.' : 'Đang chuẩn bị kế hoạch…'}</p>}
           {plan && <p>{plan.due} mục đến hạn · Phiên mới {plan.reviews} ôn, {plan.fresh} mới · Khoảng {plan.questions.length * estimatedMinutesPerQuestion} phút</p>}
           <div className="actions">

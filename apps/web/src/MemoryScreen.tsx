@@ -6,7 +6,7 @@ import { PRIMARY_RATINGS } from '@htn/fsrs'
 import { reviewTimeMs } from '@htn/contracts'
 import type { MemoryProjection } from '@htn/fsrs'
 import { accountRequest } from './auth'
-import { loadPack } from './content'
+import { contentLogin, loadPack } from './content'
 import type { useAccount } from './use-account'
 import { newStudyDraft, updateDraft } from './workspace'
 import type { Workspace } from './workspace'
@@ -68,13 +68,14 @@ export function MemoryScreen({ account, workspace, online }: { account: Account;
 
   async function practice(unit: MemoryProjection['units'][number], later: boolean) {
     if (!online || !workspace.ready || practiceRequest.current) return
-    const request = new AbortController()
-    practiceRequest.current = request
     const unitId = unit.memoryUnitId
     const notice = (message: ReactNode) => setPracticeNotice({ unitId, message })
+    if (!account.owner) { notice(contentLogin); return }
+    const request = new AbortController()
+    practiceRequest.current = request
     notice('Đang tìm câu luyện thay thế…')
     try {
-      const [pack, history] = await Promise.all([loadPack(), account.exerciseHistory()])
+      const [pack, history] = await Promise.all([loadPack(account.owner), account.exerciseHistory()])
       if (request.signal.aborted) return
       const events = new Map(history.map(({ event }) => [event.eventId.toLowerCase(), event]))
       const originals = unit.history.filter((row) => !row.invalidated && row.atMs !== null && row.mode === 'recall'

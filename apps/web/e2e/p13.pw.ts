@@ -135,7 +135,9 @@ test('account rights exports scoped data, withdraws consent and clears this brow
     requests++
     return request.postDataJSON().password === 'synthetic-input' ? reply({ requested: true }, 202) : reply({}, 401)
   })
-  await page.goto('/kham-pha/p06-fixture-vocab')
+  await page.goto('/kham-pha/p04-fixture-vocab')
+  await expect(page.getByText('Đăng nhập để tải học liệu.')).toBeVisible()
+  await expect(page.getByText('Mèo tưởng tượng', { exact: true })).toHaveCount(0)
   await page.goto('/lien-he?muc=p06-fixture-vocab&ban=3')
   await expect(page.getByText('để báo lỗi học liệu.')).toBeVisible()
   await page.goto('/ca-nhan')

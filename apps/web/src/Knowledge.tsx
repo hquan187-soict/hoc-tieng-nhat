@@ -1,8 +1,9 @@
+import type { OwnerSession } from './auth'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { findContent } from '@htn/content'
 import type { ContentEntry, ContentPack } from '@htn/content'
-import { loadPack } from './content'
+import { contentLogin, loadPack } from './content'
 import { download } from './download'
 import { Japanese } from './Japanese'
 import type { EntryMark, Workspace } from './workspace'
@@ -49,7 +50,7 @@ function KnowledgeCard({ entry, entries, version }: { entry: ContentEntry; entri
   </>
 }
 
-export function Explorer({ workspace, online }: { workspace: Workspace; online: boolean }) {
+export function Explorer({ workspace, online, owner }: { owner: OwnerSession | undefined; workspace: Workspace; online: boolean }) {
   const { '*': selected } = useParams()
   const [pack, setPack] = useState<ContentPack>()
   const [status, setStatus] = useState('Đang tải học liệu…')
@@ -64,15 +65,16 @@ export function Explorer({ workspace, online }: { workspace: Workspace; online: 
 
   useEffect(() => {
     if (!online) return
+    if (!owner) { setStatus(contentLogin); return }
     let current = true
     setStatus('Đang tải học liệu…')
-    loadPack().then((value) => {
+    loadPack(owner).then((value) => {
       if (!current) return
       setPack(value)
       setStatus(value ? '' : 'Chưa có bản học liệu được phát hành.')
     }, () => { if (current) setStatus('Chưa tải được học liệu. Thử lại khi có kết nối.') })
     return () => { current = false }
-  }, [refresh, online])
+  }, [refresh, online, owner])
 
   const visible = pack && online ? findContent(pack.entries, filter.query)
     .filter((entry) => (!filter.kind || entry.kind === filter.kind) && (!filter.level || entry.level === filter.level)) : []
