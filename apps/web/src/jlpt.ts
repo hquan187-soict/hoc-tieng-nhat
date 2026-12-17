@@ -5,8 +5,8 @@ import type { ContentSource } from '@htn/content'
 type Item = {
   skill: StudySkill
   prompt: string
-  options: [string, string, string]
-  correct: 0 | 1 | 2
+  options: [string, string] | [string, string, string] | [string, string, string, string]
+  correct: 0 | 1 | 2 | 3
   explanation: string
   passage?: string
   audio?: string

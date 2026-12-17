@@ -1,3 +1,4 @@
+import { validMockChoices } from './mock-choices.ts'
 import { verifyPack } from '@htn/content'
 import { checkFixtureBinding } from '../src/fixtureBinding.ts'
 import type { MockSet } from '../src/jlpt.ts'
@@ -26,6 +27,9 @@ export async function readWorkerSets(header: Header, load: (id: string) => Promi
     }
   }
   checkFixtureBinding(manifest, [...entries.values()])
+  for (const set of manifest.sets as Draft[]) {
+    if (!set.items.every(q => validMockChoices(q.options, q.correct))) throw new Error('INVALID_MOCK_ITEM')
+  }
   return (manifest.sets as Draft[]).map(({ id, revision, level, items }) => ({
     id, revision, level, items: items.map(({ id, skill, prompt, options, correct, explanation, passage, audio, trackId, entryId }) => ({
       id, skill, prompt, options, correct, explanation, passage, audio, trackId, source: entries.get(entryId).source,

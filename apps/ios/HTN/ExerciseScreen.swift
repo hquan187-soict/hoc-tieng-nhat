@@ -9,7 +9,8 @@ private extension SyncReviewEvent.Outcome {
         case .correctIndependent: "Đúng độc lập"
         case .correctAssisted: "Có trợ giúp"
         case .incorrect: "Chưa đúng"
-        case .skipped, .ungradable: "Chưa chấm"
+        case .skipped: "Đã bỏ qua"
+        case .ungradable: "Chưa chấm"
         }
     }
 }
@@ -36,15 +37,7 @@ struct ExerciseLibrary: View {
     let pack: KnowledgePack?
     @ObservedObject var model: OfflineModel
     let level: String
-    @State private var history: [Attempt] = []
-    @State private var historyError = ""
     @State private var kind: ExerciseQuestion.Kind?
-
-    private struct Attempt: Identifiable {
-        let event: SyncReviewEvent
-        var status = ""
-        var id: String { event.eventId }
-    }
 
     var body: some View {
         Section("Bài tập") {
@@ -82,58 +75,70 @@ struct ExerciseLibrary: View {
             if history.isEmpty { Text("Chưa có câu đã làm.") }
             ForEach(history) { row in
                 NavigationLink {
-                    ExerciseReview(event: row.event, status: row.status, content: model.content, owner: model.owner)
+                    ExerciseReview(attempt: row, content: model.content, owner: model.owner)
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(row.event.outcome.title + " · Bản \(row.event.contentVersion)")
+                        Text(row.outcome.title + " · Bản \(row.version)")
                         if !row.status.isEmpty { Text(row.status).foregroundStyle(.secondary) }
                     }
                 }
             }
-            if !historyError.isEmpty { Text(historyError) }
         }
-        .task(id: model.reviews?.pending.count) { refreshHistory() }
-        .onChange(of: model.reviews?.cursor) { _, _ in refreshHistory() }
     }
 
-    private func recorder() -> (SyncReviewEvent) async throws -> Void {
+    private func recorder() -> ExerciseRecorder {
         let scope = model.session
-        return { draft in
+        return { draft, choice in
             guard let scope else { throw SyncStoreError.inactiveSession }
-            try await model.saveExercise(draft, scope: scope)
-            refreshHistory()
+            try await model.saveExercise(draft, choice: choice, scope: scope)
         }
     }
 
-    private func refreshHistory() {
-        if let rows = model.reviews {
-            let invalidated = Set(rows.journal.compactMap { entry in
-                entry.change.type == "review.invalidated" ? entry.change.targetEventId?.lowercased() : nil
-            })
-            var attempts: [String: Attempt] = [:]
-            for item in rows.pending {
-                attempts[item.event.eventId.lowercased()] = Attempt(event: item.event,
-                    status: item.rejection == nil ? "Chờ đồng bộ" : "Máy chủ từ chối")
-            }
-            for entry in rows.journal {
-                if let event = entry.change.event {
-                    attempts[event.eventId.lowercased()] = Attempt(event: event,
-                        status: invalidated.contains(event.eventId.lowercased()) ? "Đã vô hiệu" : "")
-                }
-            }
-            if Task.isCancelled { return }
-            history = attempts.values.filter { $0.event.questionRevisionId?.hasPrefix("p06-") == true }
-                .sorted { $0.event.occurredAt > $1.event.occurredAt }
-            historyError = ""
-        } else {
-            history = []
+    private var history: [Attempt] {
+        guard let rows = model.reviews else { return [] }
+        let invalidated = Set(rows.journal.compactMap { entry in
+            entry.change.type == "review.invalidated" ? entry.change.targetEventId?.lowercased() : nil
+        })
+        var attempts: [String: Attempt] = [:]
+        // Also covers the gap between push acknowledgement and journal pull.
+        for (id, choice) in rows.examChoices ?? [:] where choice.eventID == id {
+            attempts[id] = Attempt(id: id, version: choice.version, revision: choice.revision,
+                occurredAt: choice.occurredAt, outcome: choice.outcome, status: "Trên máy", choice: choice)
         }
+        func add(_ event: SyncReviewEvent, _ status: String) {
+            guard let revision = event.questionRevisionId, revision.hasPrefix("p06-") else { return }
+            let id = event.eventId.lowercased()
+            let choice = rows.examChoices?[id]
+            attempts[id] = Attempt(id: id, version: event.contentVersion, revision: revision,
+                occurredAt: event.occurredAt, outcome: event.outcome, status: status,
+                choice: choice?.matches(event) == true ? choice : nil)
+        }
+        for item in rows.pending {
+            add(item.event, item.rejection == nil ? "Chờ đồng bộ" : "Máy chủ từ chối")
+        }
+        for entry in rows.journal {
+            if let event = entry.change.event {
+                add(event, invalidated.contains(event.eventId.lowercased()) ? "Đã vô hiệu" : "")
+            }
+        }
+        return attempts.values.sorted { $0.occurredAt > $1.occurredAt }
     }
 }
 
-private struct ExerciseReview: View {
-    let event: SyncReviewEvent
+private typealias ExerciseRecorder = (SyncReviewEvent, LocalExamChoice?) async throws -> Void
+
+private struct Attempt: Identifiable {
+    let id: String
+    let version: Int
+    let revision: String
+    let occurredAt: String
+    let outcome: SyncReviewEvent.Outcome
     let status: String
+    let choice: LocalExamChoice?
+}
+
+private struct ExerciseReview: View {
+    let attempt: Attempt
     let content: ContentPackStore?
     let owner: OwnerSession?
     @State private var item: Exercise?
@@ -142,26 +147,30 @@ private struct ExerciseReview: View {
 
     var body: some View {
         List {
-            Text("Bản \(event.contentVersion) · \(event.questionRevisionId ?? "")")
-            if invalid || status == "Đã vô hiệu" {
+            Text("Bản \(attempt.version) · \(attempt.revision)")
+            if invalid || attempt.status == "Đã vô hiệu" {
                 Text("Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.")
             }
             if let item {
                 Text(item.prompt)
-                ExerciseFeedback(exercise: item, outcome: event.outcome, answer: "")
+                let answer = attempt.choice?.answer(in: item)
+                if item.isTextChoice && attempt.outcome != .skipped && answer == nil {
+                    Text("Không có lựa chọn đã xác minh cho lượt này trên máy.")
+                }
+                ExerciseFeedback(exercise: item, outcome: attempt.outcome, answer: answer ?? "")
             } else {
                 Text(loading ? "Đang tải câu hỏi…" : owner == nil ? "Đăng nhập để tải câu hỏi đúng phiên bản." : "Chưa tải được câu hỏi đúng phiên bản.")
             }
         }
         .navigationTitle("Xem lại câu đã làm")
         .task {
-            let local = try? await content?.archived(version: event.contentVersion)
+            let local = try? await content?.archived(version: attempt.version)
             let pack: KnowledgePack?
             if let local { pack = local }
-            else if let owner { pack = try? await ContentPackClient(origin: htnAPIOrigin).archived(version: event.contentVersion, owner: owner) }
+            else if let owner { pack = try? await ContentPackClient(origin: htnAPIOrigin).archived(version: attempt.version, owner: owner) }
             else { pack = nil }
-            item = pack?.exercises(includeInvalid: true).first { $0.id == event.questionRevisionId }
-            invalid = pack?.invalidQuestionRevisions?.contains(event.questionRevisionId ?? "") == true
+            item = pack?.exercises(includeInvalid: true).first { $0.id == attempt.revision }
+            invalid = pack?.invalidQuestionRevisions?.contains(attempt.revision) == true
             loading = false
         }
     }
@@ -179,7 +188,7 @@ private struct ListeningSection: View {
     let store: ContentPackStore
     let level: String
     let model: OfflineModel
-    let record: (SyncReviewEvent) async throws -> Void
+    let record: ExerciseRecorder
     @State private var questions: [Exercise]?
     @State private var loadError = ""
 
@@ -205,7 +214,7 @@ private struct ExerciseSession: View {
     let questions: [Exercise]
     let exam: Bool
     @ObservedObject var model: OfflineModel
-    let record: (SyncReviewEvent) async throws -> Void
+    let record: ExerciseRecorder
     @State private var results: [ExerciseResult] = []
     @Environment(\.dismiss) private var dismiss
 
@@ -225,6 +234,8 @@ private struct ExerciseSession: View {
                     ForEach([SyncReviewEvent.Outcome.correctIndependent, .correctAssisted, .incorrect, .ungradable], id: \.self) { outcome in
                         Text("\(outcome.title) \(scored.filter { $0.outcome == outcome }.count)")
                     }
+                    let skipped = scored.filter { $0.outcome == .skipped }.count
+                    if skipped > 0 { Text("Đã bỏ qua \(skipped)") }
                     ForEach(results, id: \.exercise.id) { result in
                         DisclosureGroup(result.exercise.prompt + (invalid.contains(result.exercise.id) ? " · Đã vô hiệu" : "")) {
                             ExerciseFeedback(exercise: result.exercise, outcome: result.outcome, answer: result.answer)
@@ -261,7 +272,7 @@ private struct ExerciseFeedback: View {
 private struct ExerciseForm: View {
     let exercise: Exercise
     let exam: Bool
-    let record: (SyncReviewEvent) async throws -> Void
+    let record: ExerciseRecorder
     let next: (ExerciseResult) -> Void
 
     @State private var text = ""
@@ -347,6 +358,11 @@ private struct ExerciseForm: View {
             Button(pending == nil ? "Nộp" : "Thử lưu lại") { submit() }
                 .buttonStyle(.borderedProminent)
                 .disabled(busy || !canSubmit)
+            if exam && exercise.isTextChoice {
+                Button("Bỏ qua câu") { submit(.skipped, skipping: true) }
+                    .buttonStyle(.bordered)
+                    .disabled(busy || pending != nil)
+            }
             if !message.isEmpty { Text(message) }
         }
     }
@@ -376,7 +392,9 @@ private struct ExerciseForm: View {
         Task {
             defer { busy = false }
             do {
-                try await record(event)
+                let choice = exam && exercise.isTextChoice
+                    ? try LocalExamChoice(event: event, exercise: exercise, answer: result.answer) : nil
+                try await record(event, choice)
                 feedback = result
                 if exam { next(result) }
             } catch {

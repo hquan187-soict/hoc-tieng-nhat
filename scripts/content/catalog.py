@@ -55,16 +55,57 @@ def label_key(kind, text, reading):
     return key(text) if kind == 'kanji' else key(text) + '|' + key(reading)
 
 
+def evidence_digest(row):
+    evidence = dict(row['levelSource'])
+    evidence.pop('evidenceSha256', None)
+    data = [row[k] for k in ('id', 'kind', 'level', 'text', 'reading', 'meaningVi', 'source', 'readings')]
+    return hashlib.sha256(json.dumps([*data, evidence], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def sha256_ok(value):
+    return string(value) and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
+def supplement_ok(row, label):
+    src = row['source']
+    vocab = row['kind'] == 'vocabulary'
+    if (not sha256_ok(src.get('sha256'))
+            or src.get('status') not in ('FIXTURE', 'VERIFIED')
+            or label.get('dictionary') != ('jmdict' if vocab else 'kanjidic2')
+            or label.get('evidenceSha256') != evidence_digest(row)):
+        return False
+    if vocab:
+        if not (src['id'].isdecimal() and type(label.get('sense')) is int and label['sense'] > 0):
+            return False
+    elif src['id'] != row['text'] or label.get('ucs') != f"U+{ord(row['text']):04X}":
+        return False
+    if label.get('classification') == 'internal':
+        return (set(label) == {'classification', 'dictionary', 'id', 'version', 'sha256',
+                               'topic', 'reason', 'evidenceSha256', 'sense' if vocab else 'ucs'}
+                and label['id'] == row['id'] and all(string(label[k]) for k in ('topic', 'reason', 'version'))
+                and sha256_ok(label['sha256']))
+    number = label.get('rawRow')
+    return (vocab and type(number) is int and number > 0 and label.get('id') == f'row:{number}'
+            and label.get('raw') == dict(word=row['text'], reading='', level=row['level'])
+            and row['text'] == row['reading'] and label.get('readingSource') == 'jmdict')
+
+
 def label_ok(row):
     source = row.get('levelSource')
+    if not isinstance(source, dict):
+        return False
+    if source.get('classification') == 'internal':
+        return supplement_ok(row, source)
     group = 'kanji' if row['kind'] == 'kanji' else 'vocab'
-    return (isinstance(source, dict) and source_ok(source)
+    return (source_ok(source)
             and source.get('status') in ('VERIFIED', 'FIXTURE')
             and source['url'] == f"{OPENJLPT}/{group}/{row['level'].lower()}.json"
             and source['version'] == 'v0.2.0' and source['license'] == 'CC BY-SA 4.0'
-            and re.fullmatch('[0-9a-f]{64}', source.get('sha256', ''))
+            and sha256_ok(source.get('sha256'))
             and source.get('classification') == 'community'
-            and source['id'] == label_key(row['kind'], row['text'], row['reading']))
+            and (supplement_ok(row, source) if any(k in source for k in
+                 ('raw', 'rawRow', 'readingSource', 'evidenceSha256', 'dictionary', 'reason'))
+                 else source['id'] == label_key(row['kind'], row['text'], row['reading'])))
 
 
 def sentence_digest(sentence, source):
@@ -155,7 +196,7 @@ def identity(row):
 
 def stats(root):
     counts = {level: Counter() for level in LEVELS}
-    errors, seen = [], set()
+    errors, seen, sequences = [], set(), {}
     for path in sorted(root.rglob('*.json')):
         try:
             rows = json.loads(path.read_text())
@@ -178,6 +219,13 @@ def stats(root):
                 ids = [('id', key(row['id'])), identity(row)]
                 scope = row['id'] if row['kind'] == 'mock' else ''
                 ids.extend(('question', scope, key(q['prompt'])) for q in row.get('questions', []))
+                if row['kind'] == 'vocabulary':
+                    seq = row['source']['id']
+                    extra = 'evidenceSha256' in row['levelSource']
+                    if seq in sequences and (extra or sequences[seq]):
+                        errors.append(f'{path}[{i}]: duplicate ent_seq {seq}')
+                        continue
+                    sequences[seq] = extra
                 if seen.intersection(ids) or len(set(ids)) != len(ids):
                     issue = 'duplicate'
                 else:

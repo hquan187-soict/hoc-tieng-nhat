@@ -739,3 +739,97 @@ extension E08IdentityTests {
     }
 }
 #endif
+
+struct MockOptionsTests {
+    private func vectors() throws -> Object {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        return try #require(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Fixtures/MockOptions.json"))) as? Object)
+    }
+
+    // Non-listening vectors have no track or listening binding. Reuse the real fixture pack bytes.
+    private func snapshot(_ vector: Object, override: Object = [:]) throws -> E08FixtureStore.Snapshot {
+        var sample = try Sample()
+        let version = try #require(vector["version"] as? Int)
+        var refs = try #require(sample.manifest["packs"] as? [Object])
+        for i in sample.bodies.indices {
+            sample.bodies[i] = sample.bodies[i].replacingOccurrences(of: #""version":2"#, with: "\"version\":\(version)")
+            refs[i]["sha256"] = hash(Data(sample.bodies[i].utf8))
+        }
+        let source = try #require((sample.sets[0]["items"] as? [Object])?.first?["source"])
+        var items = try #require(vector["items"] as? [Object])
+        for i in items.indices {
+            let options = try #require(items[i]["options"] as? [String])
+            let correct = try #require(items[i]["correct"] as? Int)
+            let answer = items[i].removeValue(forKey: "answer") as? String
+            #expect(options[correct] == answer)
+            items[i]["entryId"] = "p14-synthetic-b"
+            items[i]["explanation"] = "fixture"
+        }
+        items[0].merge(override) { _, new in new }
+        var form: Object = ["id": vector["setId"]!, "revision": vector["setRevision"]!, "level": "N5", "items": items]
+        var manifest = sample.manifest
+        manifest["packs"] = refs
+        manifest["version"] = version
+        manifest["tracks"] = [Object]()
+        manifest["bindings"] = [Object]()
+        manifest["sets"] = [form]
+        form["items"] = items.map { item in
+            var projected = item
+            projected.removeValue(forKey: "entryId")
+            projected["source"] = source
+            return projected
+        }
+        let payload = try json(manifest)
+        let header: Object = ["version": version, "generation": version, "packCount": 2, "manifest": manifest,
+                              "manifestPayload": String(decoding: payload, as: UTF8.self), "sha256": hash(payload),
+                              "sets": [form], "invalidated": [String]()]
+        return try .init(response: json(header), packResponses: sample.snapshot().packResponses, audio: [:])
+    }
+
+    @Test func replayOptionsByExactRevision() throws {
+        let data = try vectors()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("fixture")
+        for vector in try #require(data["snapshots"] as? [Object]) {
+            let input = try snapshot(vector)
+            let form = try input.verified().sets[0]
+            #expect(form.items.map { $0.options.count } == [4, 3, 2])
+            #expect(form.items.map { $0.options[$0.correct] } == ["D", "C", "B"])
+            try E08FixtureStore(file: file).install(input)
+        }
+        let reopened = E08FixtureStore(file: file)
+        #expect(try reopened.active().release.version == 8)
+        for name in ["reopen", "reject"] {
+            for row in try #require(data[name] as? [Object]) {
+                let key = try #require(row["key"] as? String)
+                let version = try #require(Int(key.prefix(1)))
+                let selected = row["selected"] as? Int
+                if name == "reject" {
+                    #expect(throws: ContentPackError.self) {
+                        try reopened.archivedChoice(version: version, key: key, selected: selected)
+                    }
+                } else {
+                    let actual = try reopened.archivedChoice(version: version, key: key, selected: selected)
+                    #expect(actual == row["expect"] as? String)
+                }
+            }
+        }
+        try FileManager.default.removeItem(at: reopened.archiveURL(7))
+        #expect(throws: (any Error).self) {
+            try reopened.archivedChoice(version: 7, key: "7/demo/r2/four", selected: 3)
+        }
+        #expect(try reopened.active().release.version == 8)
+    }
+
+    @Test func invalidOptionCountsAndKeys() throws {
+        let vector = try #require((try vectors()["snapshots"] as? [Object])?.first)
+        for (options, correct) in [(["A"], 0), (["A","B","C","D","E"], 0), (["A"," Ａ "], 0),
+                                   (["A","B"], -1), (["A","B"], 2)] {
+            let bad = try snapshot(vector, override: ["options": options, "correct": correct])
+            #expect(throws: ContentPackError.self) { try bad.verified() }
+        }
+    }
+}

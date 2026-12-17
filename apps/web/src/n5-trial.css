@@ -1,0 +1,24 @@
+body { background:#f2f5f2; color:#172e2b; margin:0; font:16px/1.5 system-ui,sans-serif }
+main { max-width:560px; padding:24px 16px 56px; margin:auto }
+header,.meter { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+header b { font-size:20px }
+section { padding:24px; border:1px solid #d7e2db; background:white; border-radius:20px; margin:18px 0 }
+h1 { text-align:center; font-size:48px; margin:18px 0; line-height:1.35 }
+small,footer { display:block; color:#50665d; font-size:14px; overflow-wrap:anywhere }
+h1 small { font-size:21px; font-weight:400 }
+h2 { margin:0; font-size:18px }
+fieldset { margin:0; padding:0; border:0 }
+legend { font-weight:600; margin-bottom:4px }
+label { display:block; padding:11px; border:1px solid #ccd7d1; border-radius:10px; margin:8px 0; cursor:pointer }
+label:has(:checked),[role=status] { background:#e0f5eb; border-color:#076c53 }
+progress,input { accent-color:#076c53 }
+progress,button { width:100% }
+input { margin-right:12px }
+button { background:#07644e; color:white; cursor:pointer; border:0; padding:12px; border-radius:10px; font:inherit; font-weight:600; margin:8px 0 }
+button:disabled { background:#617770; cursor:default }
+summary { cursor:pointer; padding:10px 0 }
+[role=status] { padding:12px; border-radius:10px; margin-top:14px }
+nav { display:flex; gap:8px; margin-top:12px }
+nav button { border:1px solid #07644e }
+nav button[aria-pressed=false] { color:#07644e; background:white }
+h1.prompt { font-size:26px; overflow-wrap:anywhere }

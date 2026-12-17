@@ -177,9 +177,13 @@ final class OfflineModel: ObservableObject {
         await reloadLocal()
     }
 
-    func saveExercise(_ draft: SyncReviewEvent, scope: SyncSession) async throws {
+    func saveExercise(_ draft: SyncReviewEvent, choice: LocalExamChoice?, scope: SyncSession) async throws {
         guard let store = reviewStore, session == scope else { throw SyncStoreError.inactiveSession }
-        try await store.enqueue(draft, in: scope, usingCurrentScheduler: true)
+        if let choice {
+            try await store.saveExam(draft, choice: choice, in: scope)
+        } else {
+            try await store.enqueue(draft, in: scope, usingCurrentScheduler: true)
+        }
         await reloadLocal()
     }
 

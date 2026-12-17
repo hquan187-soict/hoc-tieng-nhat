@@ -25,11 +25,18 @@ def labels(folder, selected, meta):
         records = json.loads(data)
         if not isinstance(records, list):
             raise ValueError(f'HOLD: {name} must contain an array')
-        for rec in records:
+        for number, rec in enumerate(records, 1):
             if not isinstance(rec, dict):
                 raise ValueError(f'HOLD: invalid record in {name}')
             text = rec.get('character' if kind == 'kanji' else 'word')
             reading = rec.get('reading')
+            if (kind == 'vocabulary' and reading == '' and string(text)
+                    and rec.get('level') == level):
+                raw = dict(word=text, reading='', level=level)
+                result[level, kind, number] = dict(
+                    meta, id=f'row:{number}', url=f'{OPENJLPT}/{name}', sha256=digest,
+                    classification='community', raw=raw, rawRow=number)
+                continue
             if (rec.get('level') != level or not string(text)
                     or (kind == 'vocabulary' and not string(reading))):
                 raise ValueError(f'HOLD: invalid label in {name}')

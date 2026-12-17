@@ -16,6 +16,8 @@ public struct StoredReviews: Codable, Sendable {
     public internal(set) var pending: [PendingReview] = []
     public internal(set) var cursor: String?
     public internal(set) var journal: [SyncJournalEntry] = []
+    // Absent on databases written before local exam history.
+    public internal(set) var examChoices: [String: LocalExamChoice]?
     var nextSequence = 1
     public internal(set) var quickReview: QuickReview?
     public internal(set) var lastQuickCompletion: Date?
@@ -88,6 +90,8 @@ public actor SQLiteSyncStore {
                 } else {
                     account.cursor = nil
                     account.journal = []
+                    let pendingIDs = Set(account.pending.map { $0.event.eventId.lowercased() })
+                    account.examChoices = account.examChoices?.filter { pendingIDs.contains($0.key) }
                     try database.write(account, key: accountKey(session))
                 }
                 try database.delete(key: sessionKey)
@@ -103,6 +107,26 @@ public actor SQLiteSyncStore {
     public func enqueue(_ draft: SyncReviewEvent, in session: SyncSession, usingCurrentScheduler: Bool = false) throws -> SyncReviewEvent {
         try update(session) { account in
             try append(draft, into: &account, usingCurrentScheduler: usingCurrentScheduler)
+        }
+    }
+
+    public func saveExam(_ draft: SyncReviewEvent, choice: LocalExamChoice, in session: SyncSession) throws {
+        try update(session) { account in
+            guard choice.matches(draft) else { throw SyncStoreError.invalidEvent }
+            let id = choice.eventID
+            if let previous = account.examChoices?[id] {
+                guard previous == choice else { throw SyncStoreError.conflictingEvent }
+                return
+            }
+            guard !account.pending.contains(where: { $0.event.eventId.lowercased() == id }),
+                  !account.journal.contains(where: { $0.change.event?.eventId.lowercased() == id })
+            else { throw SyncStoreError.conflictingEvent }
+            // Recognition counts even unrated events. A skip belongs only to local history.
+            if choice.outcome != .skipped {
+                _ = try append(draft, into: &account, usingCurrentScheduler: true)
+            }
+            if account.examChoices == nil { account.examChoices = [:] }
+            account.examChoices?[id] = choice
         }
     }
 
@@ -224,12 +248,14 @@ public actor SQLiteSyncStore {
             }
             if let claimed = try database.read(StoredReviews.self, key: guestKey), !claimed.pending.isEmpty {
                 var transfer = claimed
+                transfer.examChoices = nil
                 transfer.quickReview = nil
                 transfer.lastQuickCompletion = nil
                 try database.write(transfer, key: key)
                 if claimed.quickReview != nil {
                     var saved = claimed
                     saved.pending = []
+                    saved.examChoices = saved.examChoices?.filter { $0.value.outcome == .skipped }
                     try database.write(saved, key: guestKey)
                 } else {
                     try database.delete(key: guestKey)

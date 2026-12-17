@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { answerKey, verifyPack } from '@htn/content'
+import { validMockChoices } from './mock-choices.ts'
+import { verifyPack } from '@htn/content'
 import type { ContentEntry } from '@htn/content'
 import { jlptSkills, mockQuestionRevision } from '../src/jlpt.ts'
 import type { MockRelease, MockSet } from '../src/jlpt.ts'
@@ -59,8 +60,7 @@ async function verify(candidate: Candidate) {
       const entry = entriesById.get(entryId)
       if (skill < 0 || skill < previousSkill || !Object.hasOwn(jlptSkills, item.skill) || !token.test(item.id) ||
           !entry || entry.level !== draft.level || !item.prompt.trim() || !item.explanation.trim() ||
-          item.options.length !== 3 || item.options.some((option) => !answerKey(option)) ||
-          !unique(item.options.map(answerKey)) || ![0, 1, 2].includes(item.correct) || 'recording' in item || 'source' in item ||
+          !validMockChoices(item.options, item.correct) || 'recording' in item || 'source' in item ||
           (item.skill === 'reading' && !item.passage?.trim()) ||
           (item.skill === 'listening' ? !item.audio?.trim() || !trackId || !tracks.has(trackId) || usedTracks.has(trackId)
             : trackId !== undefined || item.audio !== undefined)) throw new Error('INVALID_MOCK_ITEM')

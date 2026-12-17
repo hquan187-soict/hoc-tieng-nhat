@@ -1,0 +1,31 @@
+{
+  "syntheticOnly": true,
+  "snapshots": [
+    {"version":7,"setId":"demo","setRevision":"r2","items":[
+      {"id":"four","entryId":"stub-v","skill":"recall","prompt":"D","options":["A","B","C","D"],"answer":"D","correct":3},
+      {"id":"three","entryId":"stub-g","skill":"grammar","prompt":"C","options":["A","B","C"],"answer":"C","correct":2},
+      {"id":"two","entryId":"stub-r","skill":"reading","passage":"B","prompt":"B","options":["A","B"],"answer":"B","correct":1}
+    ]},
+    {"version":8,"setId":"demo","setRevision":"r3","items":[
+      {"id":"four","entryId":"stub-v","skill":"recall","prompt":"D","options":["D","A","B","C"],"answer":"D","correct":0},
+      {"id":"three","entryId":"stub-g","skill":"grammar","prompt":"C","options":["A","B","C"],"answer":"C","correct":2},
+      {"id":"two","entryId":"stub-r","skill":"reading","passage":"B","prompt":"B","options":["B","A"],"answer":"B","correct":0}
+    ]}
+  ],
+  "reopen":[
+    {"key":"7/demo/r2/four","selected":3,"expect":"D"},
+    {"key":"7/demo/r2/three","selected":null,"expect":null},
+    {"key":"7/demo/r2/two","selected":0,"expect":"A"},
+    {"key":"8/demo/r3/four","selected":0,"expect":"D"},
+    {"key":"8/demo/r3/two","selected":0,"expect":"B"}
+  ],
+  "reject":[
+    {"key":"7/demo/r2/two","selected":2},
+    {"key":"7/demo/r2/four","selected":-1},
+    {"key":"7/demo/r3/four","selected":0},
+    {"key":"8/demo/r2/four","selected":0},
+    {"key":"7/other/r2/two","selected":0},
+    {"key":"7/demo/r2/absent","selected":0}
+  ],
+  "invalidatedOnlyInRetirementCase":["7/demo/r2/four"]
+}

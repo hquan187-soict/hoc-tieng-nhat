@@ -1,10 +1,11 @@
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from catalog import check, stats
-from importer import build, write
+from importer import build, generate, write
 from tts import synthesize
 
 
@@ -25,6 +26,7 @@ class Pipeline(unittest.TestCase):
         <r_ele><reb>ねこ</reb></r_ele><r_ele><reb>べつ</reb><re_restr>別</re_restr></r_ele></entry>
         <entry><ent_seq>2</ent_seq><k_ele><keb>犬</keb></k_ele><r_ele><reb>いぬ</reb></r_ele></entry>
         </JMdict>""")
+        self.base_xml = (self.folder / 'jmdict.xml').read_text()
         (self.folder / 'kanjidic2.xml').write_text('<kanjidic2>' + ''.join(
             f'<character><literal>{k}</literal><reading_meaning><rmgroup>'
             f'<reading r_type="ja_kun">{v}</reading></rmgroup></reading_meaning></character>'
@@ -179,3 +181,157 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(check(row), 'cloze provenance mismatch')
         del row['levelSource']['sha256']
         self.assertEqual(check(row), 'levelSource')
+
+    def supplement(self, *, internal=True, extra_entry='', sense='<sense><gloss>tea</gloss></sense>'):
+        path = self.folder / 'jmdict.xml'
+        entry = '<entry><ent_seq>3</ent_seq><r_ele><reb>おちゃ</reb></r_ele>' + sense + '</entry>'
+        path.write_text(self.base_xml.replace('</JMdict>', entry + extra_entry + '</JMdict>'))
+        for name in ('jmdict', 'kanjidic2'):
+            data = (self.folder / (name + '.xml')).read_bytes()
+            self.sources[name]['sha256'] = hashlib.sha256(data).hexdigest()
+        self.manifest.write_text(json.dumps(self.sources))
+        path = self.folder / 'openjlpt/vocab/n5.json'
+        path.write_text(json.dumps([dict(word='おちゃ', reading='', level='N5')]))
+        table = self.folder / 'jlpt.tsv'
+        header = table.read_text().splitlines()[0].split('\tclassification')[0] + '\tclassification\trawRow\tsense\n'
+        table.write_text(header + 't\tN5\tvocabulary\t3\tおちゃ\tおちゃ\ttrà\t\tcommunity\t1\t1\n')
+        if internal:
+            with table.open('a') as output:
+                output.write('k\tN5\tkanji\t山\t山\tやま\tnúi\t\tinternal\t\t\n')
+        rec = dict(id='k', level='N5', kind='kanji', sourceId='山', text='山', reading='やま',
+                   meaningVi='núi', sense='', reason='basic signs', topic='travel', pool='shortlist')
+        return self.pin([rec])
+
+    def pin(self, items):
+        path = self.folder / 'internal.json'
+        path.write_text(json.dumps(dict(version='test1', items=items)))
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def test_two_routes(self):
+        rows, _ = build(self.folder, self.supplement())
+        a, b = rows
+        self.assertEqual(a['levelSource']['raw'], dict(word='おちゃ', reading='', level='N5'))
+        self.assertEqual(a['levelSource']['id'], 'row:1')
+        self.assertEqual(b['levelSource']['ucs'], 'U+5C71')
+        self.assertNotIn('url', b['levelSource'])
+        write(rows, self.root)
+        self.assertFalse(stats(self.root)[1])
+        for row, field in [(a, 'raw'), (a, 'readingSource'), (b, 'reason'), (b, 'sha256')]:
+            label = row['levelSource'].copy()
+            del label[field]
+            self.assertEqual(check(dict(row, levelSource=label)), 'levelSource')
+        for row in rows:
+            self.assertEqual(check(dict(row, level='N4')), 'levelSource')
+            self.assertEqual(check(dict(row, levelSource=dict(row['levelSource'],
+                             classification='official'))), 'levelSource')
+
+    def test_internal_vocab_without_openjlpt(self):
+        self.supplement()
+        del self.sources['jlpt']
+        self.manifest.write_text(json.dumps(self.sources))
+        table = self.folder / 'jlpt.tsv'
+        table.write_text(table.read_text().replace('community\t1\t1', 'internal\t\t1'))
+        items = json.loads((self.folder / 'internal.json').read_text())['items']
+        items.append(dict(items[0], id='t', kind='vocabulary', sourceId='3', text='おちゃ',
+                          reading='おちゃ', meaningVi='trà', sense='1'))
+        rows, _ = build(self.folder, self.pin(items))
+        self.assertEqual(rows[0]['levelSource']['sense'], 1)
+        for field, value in [('pool', 'reserve'), ('level', 'N4'), ('reason', ''), ('reading', 'ちゃ')]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                build(self.folder, self.pin([items[0], dict(items[1], **{field: value})]))
+
+    def test_missing_pins_and_duplicates(self):
+        digest = self.supplement()
+        with self.assertRaisesRegex(ValueError, 'ledger checksum'):
+            build(self.folder)
+        table = self.folder / 'jlpt.tsv'
+        original = table.read_text()
+        for change in [original + original.splitlines()[1] + '\n',
+                       original.replace('community', 'internal'),
+                       original.replace('community', 'unknown'),
+                       original.replace('おちゃ\tおちゃ', 'おちゃ\tおち'),
+                       original.replace('community\t1', 'community\t2'),
+                       original.replace('k\tN5', 't\tN5')]:
+            table.write_text(change)
+            with self.assertRaises(ValueError):
+                build(self.folder, digest)
+        table.write_text(original)
+        with (self.folder / 'jmdict.xml').open('a') as f:
+            f.write(' ')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            build(self.folder, digest)
+
+    def test_ambiguous_kana_outside_selection(self):
+        other = '<entry><ent_seq>4</ent_seq><r_ele><reb>おちゃ</reb></r_ele></entry>'
+        self.supplement(internal=False, extra_entry=other)
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            build(self.folder)
+
+    def test_sense_restrictions(self):
+        for tag in ('stagk', 'stagr'):
+            with self.subTest(tag=tag):
+                self.supplement(internal=False, sense=f'<sense><{tag}>別</{tag}><gloss>x</gloss></sense>')
+                with self.assertRaisesRegex(ValueError, 'HOLD: sense'):
+                    build(self.folder)
+
+    def test_raw_and_legacy_cross_level_collision(self):
+        self.supplement(internal=False)
+        rows, _ = build(self.folder)
+        write(rows, self.root)
+        old = dict(rows[0], id='old', text='お茶', level='N4')
+        legacy = dict(self.sources['jlpt'], id='お茶|おちゃ', classification='community',
+                      url='https://raw.githubusercontent.com/evanclan/OpenJLPT/v0.2.0/data/json/vocab/n4.json',
+                      sha256='1' * 64)
+        old['levelSource'] = legacy
+        self.assertIsNone(check(old))
+        write([old], self.root)
+        self.assertIn('duplicate ent_seq', stats(self.root)[1][0])
+
+    def test_raw_provenance_and_restriction(self):
+        self.supplement(internal=False)
+        raw = self.folder / 'openjlpt/vocab/n5.json'
+        for change in ['おちゃ ', 'おちゃ/茶']:
+            raw.write_text(json.dumps([dict(word=change, reading='', level='N5')]))
+            with self.assertRaises(ValueError):
+                build(self.folder)
+        self.supplement(internal=False)
+        xml = self.folder / 'jmdict.xml'
+        xml.write_text(xml.read_text().replace('<reb>おちゃ</reb>', '<reb>おちゃ</reb><re_restr>別</re_restr>'))
+        self.sources['jmdict']['sha256'] = hashlib.sha256(xml.read_bytes()).hexdigest()
+        self.manifest.write_text(json.dumps(self.sources))
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            build(self.folder)
+
+    def test_mixed_generation_and_legacy_reading(self):
+        self.supplement(internal=False)
+        path = self.folder / 'openjlpt/vocab/n5.json'
+        path.write_text(json.dumps(json.loads(path.read_text()) + [dict(word='犬', reading='いぬ', level='N5')]))
+        table = self.folder / 'jlpt.tsv'
+        with table.open('a') as f:
+            f.write('d\tN5\tvocabulary\t2\t犬\tいぬ\tchó\t\tcommunity\t\t\n')
+        rows, _ = build(self.folder)
+        self.assertEqual([q['kind'] for q in rows[0]['questions']], ['meaning'])
+        self.assertEqual(rows[0]['questions'][0]['prompt'], 'Từ おちゃ nghĩa là gì?')
+        self.assertEqual([q['kind'] for q in rows[1]['questions']], ['kana', 'meaning', 'writing'])
+        rows[0]['questions'][0]['answer'] = 'いぬ'
+        self.assertTrue(check(rows[0]))
+        table.write_text(table.read_text().replace('community\t1\t1', 'community\t\t1'))
+        with self.assertRaisesRegex(ValueError, 'no matching'):
+            build(self.folder)
+
+    def test_distractors_vary_and_replay(self):
+        base = build(self.folder)[0][0]
+
+        def make():
+            rows = [dict(base, id=f't{i}', text=word, reading=word, readings=[word],
+                         levelSource=dict(base['levelSource'], id=f'{word}|{word}'),
+                         meaningVi=f'mục {i}', questions=[])
+                    for i, word in enumerate('あいうえおかきくけこさし')]
+            generate(rows, {})
+            return [next(q for q in r['questions'] if q['kind'] == 'meaning') for r in rows]
+
+        questions = make()
+        self.assertEqual(questions, make())
+        wrong = [set(q['choices']) - {q['answer']} for q in questions]
+        self.assertTrue(all(len(options) == 3 for options in wrong))
+        self.assertGreater(len(set.union(*wrong)), 4)

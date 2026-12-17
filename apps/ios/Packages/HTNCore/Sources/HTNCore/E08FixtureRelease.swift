@@ -176,9 +176,9 @@ private extension E08FixtureRelease.Form {
             var q = items[i]
             guard let rank = skills.firstIndex(of: q.skill), rank >= previous,
                   let id = q.entryId, let entry = entries[id], entry.level == level,
-                  text(q.prompt, 500), text(q.explanation, 500), q.options.count == 3,
+                  text(q.prompt, 500), text(q.explanation, 500), (2...4).contains(q.options.count),
                   q.options.allSatisfy({ text($0, 500) }), q.options.indices.contains(q.correct),
-                  Set(q.options.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }).count == 3
+                  Set(q.options.map(ExerciseQuestion.answerKey)).count == q.options.count
             else { throw ContentPackError.invalidPack }
             previous = rank
             if q.skill == "reading" {

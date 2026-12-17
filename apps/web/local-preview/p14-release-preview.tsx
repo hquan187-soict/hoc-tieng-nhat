@@ -50,13 +50,18 @@ function Preview() {
   useEffect(() => { void refresh() }, [])
 
   async function openArchive(session: EvaluationSession) {
+    setArchive(undefined)
     setLoading(true)
     setError('')
     try {
       const identity = session.mock!
       const archived = await readRelease(identity.version)
       const set = archived.sets.find(({ id, revision }) => id === identity.setId && revision === identity.revision)
-      if (!set) throw new Error('Không tìm được revision.')
+      if (archived.version !== identity.version || !set || session.attempts.some(({ mockAnswer }) => {
+        const item = set.items.find(q => mockQuestionRevision(archived.version, set, q.id) === mockAnswer?.revision)
+        const index = mockAnswer?.selected
+        return !item || index === undefined || (index !== null && (!Number.isInteger(index) || index < 0 || index >= item.options.length))
+      })) throw new Error('Không tìm được revision.')
       setArchive({ session, set })
     } catch { setError('Chưa tải được đề trong lịch sử.') }
     finally { setLoading(false) }

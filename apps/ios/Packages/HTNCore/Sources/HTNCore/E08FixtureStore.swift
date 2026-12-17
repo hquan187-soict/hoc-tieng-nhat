@@ -45,6 +45,22 @@ struct E08FixtureStore {
         if event == nil { try digest.write(to: expected, options: .atomic) }
     }
 
+    // nil is a skipped answer. A missing revision or invalid selection must not become a skip.
+    func archivedChoice(version: Int, key: String, selected: Int?) throws -> String? {
+        let release = try E08FixtureStore(file: archiveURL(version)).active().release
+        guard release.version == version,
+              try Data(contentsOf: pin(version)) == Data(release.manifestDigest.utf8)
+        else { throw ContentPackError.invalidPack }
+        for form in release.sets {
+            for item in form.items where key == "\(version)/\(form.id)/\(form.revision)/\(item.id)" {
+                guard let selected else { return nil }
+                guard item.options.indices.contains(selected) else { throw ContentPackError.invalidPack }
+                return item.options[selected]
+            }
+        }
+        throw ContentPackError.invalidPack
+    }
+
     func restore(_ incoming: Snapshot, for event: SyncReviewEvent) throws {
         try archive(incoming, for: event)
     }
