@@ -31,7 +31,16 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     console.log(level, 'vocabulary, kanji and grammar found')
   }
   await nav('Học')
-  await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click({ timeout: 45000 })
+  const start = page.getByRole('button', { name: 'Bắt đầu luyện', exact: true })
+  await expect(start).toBeVisible({ timeout: 45000 })
+  const practice = page.getByRole('combobox', { name: 'Dạng câu luyện' })
+  const gap = async (above: typeof start, below: typeof start) => {
+    const a = await above.boundingBox()
+    const b = await below.boundingBox()
+    expect(b!.y - a!.y - a!.height).toBeGreaterThanOrEqual(12)
+  }
+  await gap(practice, start)
+  await start.click()
   const prompts = new Set(rows('N5', 'vocabulary').flatMap((r: { questions?: { prompt: string }[] }) =>
     r.questions?.map(q => q.prompt) ?? []))
   await expect.poll(async () => (await page.locator('main p').allTextContents()).some(text => prompts.has(text)),
@@ -41,13 +50,31 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
   await page.getByRole('link', { name: 'Luyện đọc, nghe, nói, viết' }).click()
   await page.getByRole('combobox', { name: 'Bài đọc', exact: true }).selectOption('n5-reading-001')
   await expect(page.getByText(rows('N5', 'reading')[0].content, { exact: true })).toBeVisible()
+  // Vite does not apply the Pages response headers during local tests.
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
+  const media = headers.match(/media-src [^;]+/)?.[0]
+  expect(media).toBe("media-src 'self' blob:")
+  await page.evaluate(policy => {
+    const meta = document.createElement('meta')
+    meta.httpEquiv = 'Content-Security-Policy'
+    meta.content = policy
+    document.head.append(meta)
+  }, media!)
   await page.getByRole('link', { name: 'Nghe', exact: true }).click()
-  await page.getByRole('combobox', { name: 'Bài nghe', exact: true }).selectOption('n5-listening-001')
-  await expect(page.getByRole('heading', { name: rows('N5', 'listening')[0].question })).toBeVisible()
-  const audio = page.locator('audio')
-  await audio.evaluate((el: HTMLAudioElement) => el.play())
-  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.25)
-  console.log('N5 reading and AAC playback passed')
+  const lesson = page.getByRole('combobox', { name: 'Bài nghe', exact: true })
+  for (const id of ['n5-listening-001', 'n3-listening-003']) {
+    await lesson.selectOption(id)
+    const item = rows(id.slice(0, 2), 'listening').find(row => row.id === id)
+    const question = page.getByRole('heading', { name: item.question, exact: true })
+    await expect(question).toBeVisible()
+    const audio = page.locator('audio')
+    await audio.evaluate((el: HTMLAudioElement) => el.play())
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.25)
+    await gap(lesson, audio)
+    await gap(audio, question)
+    await gap(question, page.getByRole('button', { name: item.choices[0], exact: true }))
+  }
+  console.log('N5 and N3 AAC playback under Pages media policy and control spacing passed')
   await nav('Luyện JLPT')
   for (const level of levels) {
     const exam = rows(level, 'mock')[0]

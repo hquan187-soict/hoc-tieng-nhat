@@ -59,7 +59,7 @@ export function Recording({ owner, release, id }: { owner: OwnerSession; release
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url) }
   }, [release, owner, id])
   return failed ? <p role="alert">Chưa tải được âm thanh.</p> : src
-    ? <audio controls src={src} aria-label="Bản thu câu nghe" /> : <p>Đang tải âm thanh…</p>
+    ? <audio controls onError={() => fail(true)} src={src} aria-label="Bản thu câu nghe" /> : <p>Đang tải âm thanh…</p>
 }
 
 export function Lessons({ owner, release, kind }: { owner: OwnerSession; release: Catalog; kind: Lesson['kind'] }) {
@@ -67,7 +67,7 @@ export function Lessons({ owner, release, kind }: { owner: OwnerSession; release
   const [id, select] = useState('')
   const [answer, choose] = useState('')
   const lesson = items.find(item => item.id === id) ?? items[0]
-  return <section className="panel knowledge-detail">
+  return <section className="panel knowledge-detail fields lesson-panel">
     <label className="field">{kind === 'reading' ? 'Bài đọc' : 'Bài nghe'}
       <select value={lesson.id} onChange={event => { select(event.target.value); choose('') }}>
         {items.map(item => <option key={item.id} value={item.id}>{item.level} · {item.id.split('-').at(-1)}</option>)}

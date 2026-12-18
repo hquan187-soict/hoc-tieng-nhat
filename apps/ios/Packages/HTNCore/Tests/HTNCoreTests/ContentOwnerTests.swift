@@ -50,3 +50,33 @@ private final class OwnerFixture: URLProtocol, @unchecked Sendable {
     }
 }
 #endif
+
+#if DEBUG
+private final class FakeRefreshStore: RefreshStore, @unchecked Sendable {
+    private var values: [UUID: String] = [:]
+    func read(_ id: UUID) -> String? { values[id] }
+    func write(_ value: String?, for id: UUID) { values[id] = value }
+}
+
+@Test func restoreRotatesAndClearsOnlyOnRejection() async throws {
+    let id = UUID()
+    let store = FakeRefreshStore()
+    store.write("first", for: id)
+    let origin = URL(string: "http://127.0.0.1")!
+    let offline = OwnerClient(origin: origin) { _ in throw URLError(.notConnectedToInternet) }
+    await #expect(throws: URLError.self) { try await offline.restore(id, store: store) }
+    #expect(store.read(id) == "first")
+    let client = OwnerClient(origin: origin) { request in
+        #expect(request.url?.query == nil)
+        let body = try JSONDecoder().decode([String:String].self, from: request.httpBody!)
+        guard body["refreshToken"] == "first" else { return (Data(), 401) }
+        return (try JSONEncoder().encode(["ownerId": id.uuidString, "accessToken": "fixture",
+                                          "access": "owner", "refreshToken": "second"]), 200)
+    }
+    let session = try await client.restore(id, store: store)
+    #expect(session?.ownerId == id)
+    #expect(store.read(id) == "second")
+    await #expect(throws: OwnerRequestError.self) { try await client.restore(id, store: store) }
+    #expect(store.read(id) == nil)
+}
+#endif

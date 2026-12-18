@@ -201,6 +201,7 @@ button:disabled { cursor: wait; opacity: .75; }
 .source-reference { overflow-wrap: anywhere; }
 
 .exercise-panel { max-width: 48rem; }
+.exercise-panel > .field + .actions { margin-top: 1rem; }
 .exercise-panel p { overflow-wrap: anywhere; }
 .exercise-panel fieldset { border: 0; margin: 0; padding: 0; }
 .exercise-option { align-items: center; display: flex; gap: 0.55rem; margin-block: 0.45rem; }
@@ -256,6 +257,8 @@ button:disabled { cursor: wait; opacity: .75; }
   overflow-wrap: anywhere;
 }
 
+.lesson-panel > :is(.field, p) { margin-block: 0; }
+.lesson-panel { grid-template-columns: minmax(0, 1fr); }
 .skills-workspace audio { max-width: 100%; }
 .skills-workspace .field textarea {
   min-width: 0;

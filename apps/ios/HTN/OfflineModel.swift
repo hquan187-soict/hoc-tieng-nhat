@@ -27,6 +27,8 @@ final class OfflineModel: ObservableObject {
     private var storageFolder: URL?
     private var reviewStore: SQLiteSyncStore?
     private let network = NWPathMonitor()
+    private var credentials = KeychainRefreshStore()
+    @Published private(set) var remembered = false
     private var started = false
     private var authenticatedSyncPending = false
     #if DEBUG && targetEnvironment(simulator)
@@ -46,6 +48,7 @@ final class OfflineModel: ObservableObject {
             if let index = arguments.firstIndex(of: "--htn-uitest"), arguments.indices.contains(index + 1),
                let id = UUID(uuidString: arguments[index + 1]) {
                 testID = id
+                credentials = KeychainRefreshStore(service: "htn.uitest." + id.uuidString)
                 useFixtureExam = arguments.contains("--htn-e08-fixture")
                 online = arguments.contains("--htn-uitest-loopback")
                 if let clock = arguments.firstIndex(of: "--htn-uitest-preview-ms"), arguments.indices.contains(clock + 1) {
@@ -62,6 +65,10 @@ final class OfflineModel: ObservableObject {
             reviewStore = store
             await selectSession(try await store.resumeLocal())
             await reloadLocal()
+            if let session, let id = UUID(uuidString: session.ownerId) {
+                remembered = (try? credentials.read(id)) != nil
+                if online && remembered { await synchronize() }
+            }
         } catch { studyStatus = "Chưa mở được kho dữ liệu trên máy." }
         if testID == nil {
             network.pathUpdateHandler = { [weak self] path in
@@ -130,10 +137,11 @@ final class OfflineModel: ObservableObject {
         defer { connecting = false }
         syncStatus = "Đang đăng nhập…"
         do {
-            let remote = try await api.login(email: email, password: password)
+            let remote = try await api.login(email: email, password: password, store: credentials)
             let next = try await store.activate(ownerId: remote.ownerId.uuidString)
             await selectSession(next)
             lastSync = nil
+            remembered = (try credentials.read(remote.ownerId)) != nil
             owner = remote
             await reloadLocal()
             await performSync(store: store, session: next, owner: remote)
@@ -146,6 +154,8 @@ final class OfflineModel: ObservableObject {
         defer { connecting = false }
         let previous = owner
         do {
+            if let id = UUID(uuidString: current.ownerId) { try credentials.write(nil, for: id) }
+            remembered = false
             try await store.logout(current)
             let guest = try await store.activateGuest()
             owner = nil
@@ -158,11 +168,12 @@ final class OfflineModel: ObservableObject {
     }
 
     func synchronize() async {
-        guard let owner, let session, let reviewStore else { return }
+        guard let session, let reviewStore, owner != nil || remembered else { return }
         if connecting { authenticatedSyncPending = true; return }
         guard online else { syncStatus = "Chờ kết nối. Lượt học đã được lưu."; return }
         connecting = true
-        await performSync(store: reviewStore, session: session, owner: owner)
+        if owner == nil { await restore(session) }
+        if let owner { await performSync(store: reviewStore, session: session, owner: owner) }
         connecting = false
         if authenticatedSyncPending {
             authenticatedSyncPending = false
@@ -170,7 +181,20 @@ final class OfflineModel: ObservableObject {
         }
     }
 
-    private func performSync(store: SQLiteSyncStore, session: SyncSession, owner: OwnerSession) async {
+    private func restore(_ session: SyncSession) async {
+        guard let id = UUID(uuidString: session.ownerId) else { return }
+        do {
+            owner = try await api.restore(id, store: credentials)
+            remembered = owner != nil
+        } catch let error as OwnerRequestError where error.status == 401 {
+            remembered = false
+            syncStatus = "Phiên đã hết hạn. Hãy đăng nhập lại."
+        } catch {
+            syncStatus = "Chưa kết nối được. Bạn vẫn có thể học ngoại tuyến."
+        }
+    }
+
+    private func performSync(store: SQLiteSyncStore, session: SyncSession, owner: OwnerSession, retry: Bool = true) async {
         syncStatus = "Đang đồng bộ…"
         do {
             try await api.importGuest(store: store, in: session, using: owner)
@@ -186,6 +210,15 @@ final class OfflineModel: ObservableObject {
                 ? "Có lượt máy chủ từ chối. Bản ghi vẫn được giữ." : "Đã cập nhật lịch sử."
         } catch let error as OwnerRequestError where error.status == 401 || error.status == 403 {
             self.owner = nil
+            if remembered && retry && error.status == 401 {
+                await restore(session)
+                if let renewed = self.owner {
+                    await performSync(store: store, session: session, owner: renewed, retry: false)
+                }
+                return
+            }
+            try? credentials.write(nil, for: owner.ownerId)
+            remembered = false
             syncStatus = "Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."
         } catch {
             syncStatus = "Chưa đồng bộ xong. Lượt học trên máy vẫn được giữ."

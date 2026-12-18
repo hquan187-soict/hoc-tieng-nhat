@@ -6,6 +6,7 @@ import FoundationNetworking
 public struct OwnerSession: Decodable, Sendable {
     public let ownerId: UUID
     public let accessToken: String
+    public internal(set) var email: String? = nil
 }
 
 public struct OwnerClient: Sendable {
@@ -25,14 +26,31 @@ public struct OwnerClient: Sendable {
         self.transport = transport
     }
 
-    public func login(email: String, password: String) async throws -> OwnerSession {
+    public func login(email: String, password: String, store: (any RefreshStore)? = nil) async throws -> OwnerSession {
         let data = try await post("auth/login", body: ["email": email, "password": password])
-        struct Permission: Decodable { let access: String }
-        let access = try JSONDecoder().decode(Permission.self, from: data).access
-        guard access == "owner" || access == "admin" else {
-            throw OwnerRequestError(status: 403, code: "FORBIDDEN")
+        return try accept(data, store: store)
+    }
+
+    public func restore(_ id: UUID, store: any RefreshStore) async throws -> OwnerSession? {
+        guard let token = try store.read(id) else { return nil }
+        do {
+            let data = try await post("auth/refresh", body: ["refreshToken": token])
+            return try accept(data, store: store, expected: id)
+        } catch let error as OwnerRequestError where error.status == 401 {
+            try store.write(nil, for: id)
+            throw error
         }
-        return try JSONDecoder().decode(OwnerSession.self, from: data)
+    }
+
+    private func accept(_ data: Data, store: (any RefreshStore)?, expected: UUID? = nil) throws -> OwnerSession {
+        struct Grant: Decodable { let access: String; let refreshToken: String? }
+        let grant = try JSONDecoder().decode(Grant.self, from: data)
+        let session = try JSONDecoder().decode(OwnerSession.self, from: data)
+        guard grant.access == "owner", expected == nil || (expected == session.ownerId && grant.refreshToken?.isEmpty == false) else {
+            throw OwnerRequestError(status: expected == nil ? 403 : 401, code: "FORBIDDEN")
+        }
+        try store?.write(grant.refreshToken, for: session.ownerId)
+        return session
     }
 
     public func logout(_ session: OwnerSession) async throws {

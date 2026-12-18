@@ -1,6 +1,24 @@
 import XCTest
 
 final class OfflineUITests: XCTestCase {
+    @MainActor
+    func testLoginAppearance() {
+        let app = XCUIApplication()
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--htn-uitest", UUID().uuidString, "-htn-theme", theme]
+            app.launch()
+            app.tabBars.buttons["Cá nhân"].tap()
+            XCTAssertTrue(app.secureTextFields["Mật khẩu"].waitForExistence(timeout: 5))
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "ios-" + theme
+            capture.lifetime = .keepAlways
+            add(capture)
+            app.buttons["Hiện mật khẩu"].tap()
+            XCTAssertTrue(app.textFields["Mật khẩu"].waitForExistence(timeout: 3))
+            app.terminate()
+        }
+    }
+
     private func enterFixtureEmail(_ field: XCUIElement) {
         let address = "p09@fixture.example.invalid"
         field.tap()
@@ -606,7 +624,7 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Ngoại tuyến"].waitForExistence(timeout: 8))
         account.tap()
         XCTAssertTrue(emptyQueue.exists)
-        XCTAssertTrue(app.staticTexts["Đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến."].exists)
+        XCTAssertTrue(app.buttons["Đồng bộ ngay"].exists)
         study.tap()
         let start = app.buttons["Bắt đầu luyện"]
         for _ in 0..<4 where !start.isHittable { app.swipeUp() }
@@ -641,7 +659,9 @@ final class OfflineUITests: XCTestCase {
         app.terminate()
         app.launchArguments = online
         app.launch()
-        login()
+        account.tap()
+        XCTAssertTrue(synced.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.textFields["Email"].exists)
         XCTAssertTrue(emptyQueue.waitForExistence(timeout: 8))
         let synchronized = try await reviewEvents(token: token)
         XCTAssertEqual(synchronized.count, 1)
@@ -656,6 +676,12 @@ final class OfflineUITests: XCTestCase {
         let repeated = try await reviewEvents(token: token)
         XCTAssertEqual(repeated.count, 1)
         XCTAssertEqual(repeated.first?["eventId"] as? String, try XCTUnwrap(event["eventId"] as? String))
+        app.terminate()
+        app.launch()
+        account.tap()
+        XCTAssertTrue(synced.waitForExistence(timeout: 12))
+        app.buttons["Đăng xuất"].tap()
+        XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout: 8))
     }
 
     func testRevokedSessionKeepsPendingReviewsAfterRelaunch() {

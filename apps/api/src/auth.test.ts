@@ -29,7 +29,7 @@ test('signs in only an allowlisted account and strips unneeded session data', as
   expect((await post(auth + '/login', form)).status).toBe(403)
   const signedIn = await post(auth + '/login', form)
   expect(signedIn.headers.get('Cache-Control')).toBe('no-store')
-  expect(await signedIn.json()).toEqual({ ownerId: owner, accessToken: 'fixture-session', access: 'owner' })
+  expect(await signedIn.json()).toEqual({ ownerId: owner, accessToken: 'fixture-session', access: 'owner', refreshToken: upstream.refresh_token })
   expect(fetcher.mock.calls[1]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer fixture-session' })
   expect((await post(auth + '/signup', form)).status).toBe(404)
 })
@@ -44,6 +44,7 @@ test('blocks an over-limit login before contacting GoTrue and leaves health avai
   expect(attempt.headers.get('Cache-Control')).toBe('no-store')
   expect(await attempt.json()).toEqual({ code: 'TRY_LATER' })
   expect(limit).toHaveBeenCalledExactlyOnceWith({ key: 'local' })
+  expect((await app.request(auth + '/refresh', { method: 'POST', headers, body: '{}' }, bindings)).status).toBe(429)
   expect((await app.request('/health', undefined, bindings)).status).toBe(200)
   expect(fetcher).not.toHaveBeenCalled()
 })
@@ -126,4 +127,28 @@ test('requests a fresh TOTP challenge and takes elevated access from the verifie
   expect(await verified.json()).toMatchObject({ access: 'admin' })
   expect(fetcher.mock.calls[1]?.[0]).toBe(env.SUPABASE_URL + '/auth/v1/factors/' + factor + '/challenge')
   expect(JSON.parse(String(fetcher.mock.calls[2]?.[1]?.body))).toEqual({ challenge_id: challenge, code: '123456' })
+})
+
+test('rotates through GoTrue and rejects reuse and invalid grants uniformly', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(upstream))
+    .mockResolvedValueOnce(Response.json('owner'))
+    .mockResolvedValueOnce(new Response(null, { status: 400 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+  vi.stubGlobal('fetch', fetcher)
+  const result = await post(auth + '/refresh', { refreshToken: 'old' })
+  expect(await result.json()).toMatchObject({ refreshToken: upstream.refresh_token, access: 'owner' })
+  expect(fetcher.mock.calls[0][0]).toBe(env.SUPABASE_URL + '/auth/v1/token?grant_type=refresh_token')
+  expect(fetcher.mock.calls[0][1]?.body).toBe(JSON.stringify({ refresh_token: 'old' }))
+  for (const refreshToken of ['old', 'invalid', '']) {
+    const denied = await post(auth + '/refresh', { refreshToken })
+    expect(denied.status).toBe(401)
+    expect(await denied.json()).toEqual({ code: 'AUTH_FAILED' })
+  }
+})
+
+test.each(['admin', 'needs_mfa'])('never issues a persistent %s session', async (access) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.includes('/rpc/') ? access : upstream)))
+  expect(await (await post(auth + '/login', form)).json()).not.toHaveProperty('refreshToken')
+  expect((await post(auth + '/refresh', { refreshToken: 'old' })).status).toBe(401)
 })

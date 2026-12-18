@@ -39,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 xcrun simctl bootstatus "$simulator_id" -b >/dev/null
 if ! xcodebuild -project apps/ios/HTN.xcodeproj -scheme HTN -destination "id=$simulator_id" \
-    -derivedDataPath build/ios-ui CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO \
+    -derivedDataPath build/ios-ui CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO \
     -resultBundlePath "$result_root/Tests.xcresult" "${selection[@]}" test > "$result_root/xcodebuild.log" 2>&1; then
     tail -90 "$result_root/xcodebuild.log"
     exit 1

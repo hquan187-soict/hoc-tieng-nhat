@@ -40,7 +40,8 @@ HTTP = build_opener(ProxyHandler({}))
 
 
 @contextmanager
-def upstream(container, web=False, invalidated_revision=None, revoked_events=None):
+def upstream(container, web=False, invalidated_revision=None, revoked_events=None, rotating=False):
+    grants = {}
     sessions = {FIXTURE_BEARER: (OWNER, NEW_SESSION)}
     empty_snapshot_sent = False
     revoked_read_session = False
@@ -66,6 +67,15 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 self.send_error(400)
                 return
             body = json.loads(self.rfile.read(size))
+            if rotating and self.path == "/auth/v1/token?grant_type=refresh_token":
+                grant = grants.pop(body.get("refresh_token"), None)
+                if not grant:
+                    self.send_error(401)
+                    return
+                grant["refresh_token"] = str(uuid4())
+                grants[grant["refresh_token"]] = grant
+                self.reply(encode(grant))
+                return
             if web and self.path == "/auth/v1/token?grant_type=password":
                 owner = {"p09@fixture.example.invalid": OWNER, "p09-other@fixture.example.invalid": OTHER,
                          "p09-content-admin@fixture.example.invalid": OUTSIDER,
@@ -79,7 +89,11 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                     sql(container, f"INSERT INTO auth.sessions(id,user_id) VALUES ('{session}','{owner}');")
                 bearer = fixture_bearer(owner, session)
                 sessions[bearer] = (owner, session)
-                self.reply(encode({"access_token": bearer.removeprefix("Bearer "), "user": {"id": owner}}))
+                grant = {"access_token": bearer.removeprefix("Bearer "), "user": {"id": owner}}
+                if rotating:
+                    grant["refresh_token"] = str(uuid4())
+                    grants[grant["refresh_token"]] = grant
+                self.reply(encode(grant))
                 return
             rpc = self.path.removeprefix("/rest/v1/rpc/")
             identity = sessions.get(self.headers.get("Authorization"))
@@ -391,7 +405,7 @@ def check_web(work, peers=False, ios=False, revoked=False, retention=False, reca
         sql(container, f"UPDATE htn_private.content_state SET active = {version}, generation = 1;")
         revision = f"p06-{version}-p09-ios-bad" if ios and not (revoked or retention or recall_modes or undo or offline_exercise) else None
         denied = [] if revoked else None
-        with upstream(container, web=True, invalidated_revision=revision, revoked_events=denied) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787) as url:
+        with upstream(container, web=True, invalidated_revision=revision, revoked_events=denied, rotating=offline_exercise) as upstream_url, worker(work, upstream_url, "ios" if ios else "web", port=8787) as url:
             if ios:
                 if offline_exercise:
                     test = "HTNUITests/OfflineUITests/testOfflineExerciseSyncsExactlyOnceAfterRelaunch"
@@ -401,9 +415,9 @@ def check_web(work, peers=False, ios=False, revoked=False, retention=False, reca
                     assert len(state["review_event"]) == 1
                     assert len(state["review_journal"]) == 1
                     log = (ROOT / "build/p09-worker-ios.log").read_text()
-                    assert log.count("GET /api/v1/sync/pull 200") >= 3, "expected successful manual Pull after both logins"
+                    assert log.count("GET /api/v1/sync/pull 200") >= 3, "expected successful manual Pull after automatic refresh"
                     assert log.count("POST /api/v1/sync/push 200") == 1, "expected exactly one successful Push"
-                    print("PASS two logins and manual resync keep one stored review, one journal entry and one Push")
+                    print("PASS login, refresh and manual resync keep one stored review, one journal entry and one Push")
                     return
                 if recall_modes or undo:
                     test_name = "testOrderedUndoAfterRelaunch" if undo else "testAssistedAndPassiveRecall"

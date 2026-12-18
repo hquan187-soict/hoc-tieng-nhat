@@ -75,7 +75,7 @@ async function access(c: AuthContext, bearer: string) {
   return upstream(c, '/rest/v1/rpc/htn_login_access', {}, bearer)
 }
 
-async function session(c: AuthContext, result: Awaited<ReturnType<typeof upstream>>) {
+async function session(c: AuthContext, result: Awaited<ReturnType<typeof upstream>>, refreshing = false) {
   if (result.status !== 200) return failure(c, result.status)
   const { data } = result
   if (!isObject(data) || typeof data.access_token !== 'string' ||
@@ -85,7 +85,11 @@ async function session(c: AuthContext, result: Awaited<ReturnType<typeof upstrea
   if (typeof permission.data !== 'string' || !accessLevels.includes(permission.data)) {
     return c.json({ code: 'FORBIDDEN' }, 403)
   }
-  return c.json({ ownerId: data.user.id, accessToken: data.access_token, access: permission.data })
+  const refreshToken = permission.data === 'owner' && typeof data.refresh_token === 'string'
+    ? data.refresh_token : undefined
+  if (refreshing && !refreshToken) return failure(c, 401)
+  const email = typeof data.user.email === 'string' ? data.user.email : undefined
+  return c.json({ ownerId: data.user.id, accessToken: data.access_token, access: permission.data, refreshToken, email })
 }
 
 auth.use('*', async (c, next) => {
@@ -93,7 +97,7 @@ auth.use('*', async (c, next) => {
   await next()
 })
 auth.use('*', async (c, next) => {
-  if (c.req.method !== 'POST' || !/\/(login|delete)\/?$/.test(c.req.path)) return next()
+  if (c.req.method !== 'POST' || !/\/(login|refresh|delete)\/?$/.test(c.req.path)) return next()
   // Read ingress metadata before body-limit middleware can reconstruct the Request.
   const key = loginRateKey(c)
   if (!key || !c.env.LOGIN_RATE_LIMIT) return failure(c, 503)
@@ -119,6 +123,14 @@ auth.post('/login', async (c) => {
   const input = credentials(await c.req.json().catch(() => null))
   if (!input) return c.json({ code: 'INVALID_REQUEST' }, 400)
   return session(c, await upstream(c, passwordGrant, input))
+})
+
+auth.post('/refresh', async (c) => {
+  const input: unknown = await c.req.json().catch(() => null)
+  if (!isObject(input) || typeof input.refreshToken !== 'string' || !input.refreshToken.trim()) return failure(c, 401)
+  const result = await upstream(c, '/auth/v1/token?grant_type=refresh_token', { refresh_token: input.refreshToken })
+  const response = await session(c, result, true)
+  return response.ok ? response : failure(c, 401)
 })
 
 auth.post('/register', (c) => c.json({ code: 'REGISTRATION_CLOSED' }, 403))
