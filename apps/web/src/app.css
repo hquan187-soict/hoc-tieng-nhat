@@ -402,3 +402,17 @@ main { padding: 0; min-width: 0; }
 @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .reverse { animation: fade-card .25s; } }
 @keyframes fade-card { from { opacity: 0; } }
+
+.postcard { width: min(100%, 38rem); margin: auto; background: var(--wash); padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); }
+.postcard h2 { text-align: center; font-size: 1.2rem; }
+.postcard input[type=range] { width: 100%; margin: .75rem 0 0; accent-color: var(--action); cursor: pointer; }
+.times { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9rem; }
+.transport, .switches { display: flex; justify-content: center; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.transport { margin-bottom: .8rem; }
+.transport .primary { width: 68px; min-width: 0; height: 68px; font-size: 1.55rem; }
+.transport select { background: var(--surface); color: var(--text); border: 1px solid var(--line); font: inherit; padding: 0 .6rem; min-height: 44px; }
+.switches { gap: 0 1rem; border-top: 1px solid var(--line); }
+.transcript { position: relative; overflow-y: auto; max-height: 13rem; }
+.transcript button { width: 100%; border: 0; border-radius: 15px; background: transparent; padding: .7rem; font-size: 1.1rem; font-weight: 450; line-height: 1.9; }
+.transcript button[aria-current=true], .transport button[aria-pressed=true] { background: var(--tint); color: var(--action); font-weight: 700; }
+.transcript button:focus-visible { outline-offset: -3px; }

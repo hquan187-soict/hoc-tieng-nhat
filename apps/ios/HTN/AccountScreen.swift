@@ -123,6 +123,7 @@ struct AccountScreen: View {
 }
 
 struct ActionStyle: ButtonStyle {
+    var round = false
     private var accent: Color { Color(rgb: (scheme == .dark ? Theme.dark : .light).action) }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -131,7 +132,7 @@ struct ActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed && !reduce
         configuration.label.font(.headline)
-            .frame(minWidth: 170, minHeight: 46)
+            .frame(minWidth: round ? 68 : 170, minHeight: round ? 68 : 46)
             .foregroundStyle(scheme == .dark ? Color.black : .white)
             .background(accent, in: Capsule())
             .background(Capsule().fill(accent.opacity(0.45)).offset(y: down ? 1 : 4))

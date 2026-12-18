@@ -1,10 +1,11 @@
+import { Postcard, type Segment } from './Postcard'
 import { useEffect, useState } from 'react'
 import { accountRequest, apiOrigin, clearLogin, type OwnerSession } from './auth'
 import type { MockRelease } from './jlpt'
 
 type Reference = { id: string; bytes: number; sha256: string }
 type Lesson = { id: string; kind: 'reading' | 'listening'; level: string; content: string; question: string
-  choices: string[]; answer: string; explanation: string }
+  segments?: Segment[]; choices: string[]; answer: string; explanation: string }
 export type Catalog = MockRelease & { generation: number; packs: Reference[]; tracks: Reference[]; lessons: Lesson[] }
 
 async function digest(data: ArrayBuffer) {
@@ -49,7 +50,7 @@ export async function recordingBlob(owner: OwnerSession, release: Catalog, id: s
   return new Blob([data], { type: 'audio/mp4' })
 }
 
-export function Recording({ owner, release, id }: { owner: OwnerSession; release: Catalog; id: string }) {
+export function Recording({ owner, release, id, lesson }: { lesson?: Lesson; owner: OwnerSession; release: Catalog; id: string }) {
   const [src, set] = useState('')
   const [failed, fail] = useState(false)
   useEffect(() => {
@@ -65,7 +66,7 @@ export function Recording({ owner, release, id }: { owner: OwnerSession; release
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url) }
   }, [release, owner, id])
   return failed ? <p role="alert">Chưa tải được âm thanh.</p> : src
-    ? <audio controls onError={() => fail(true)} src={src} aria-label="Bản thu câu nghe" /> : <p>Đang tải âm thanh…</p>
+    ? lesson ? <Postcard src={src} lesson={lesson} onError={() => fail(true)} /> : <audio controls onError={() => fail(true)} src={src} aria-label="Bản thu câu nghe" /> : <p>Đang tải âm thanh…</p>
 }
 
 export function Lessons({ owner, release, kind }: { owner: OwnerSession; release: Catalog; kind: Lesson['kind'] }) {
@@ -80,11 +81,10 @@ export function Lessons({ owner, release, kind }: { owner: OwnerSession; release
       </select>
     </label>
     {kind === 'reading' ? <p lang="ja">{lesson.content}</p> :
-      <Recording key={lesson.id} owner={owner} release={release} id={lesson.id} />}
+      <Recording lesson={lesson} key={lesson.id} owner={owner} release={release} id={lesson.id} />}
     <h2 lang="ja">{lesson.question}</h2>
     <div className="actions">{lesson.choices.map(option =>
-      <button key={option} aria-pressed={answer === option} onClick={() => choose(option)}>{option}</button>)}</div>
+      <button className={answer === option ? 'primary' : undefined} key={option} aria-pressed={answer === option} onClick={() => choose(option)}>{option}</button>)}</div>
     {answer && <p role="status">{answer === lesson.answer ? 'Đúng' : 'Chưa đúng'} · {lesson.explanation}</p>}
-    {answer && kind === 'listening' && <p lang="ja">{lesson.content}</p>}
   </section>
 }

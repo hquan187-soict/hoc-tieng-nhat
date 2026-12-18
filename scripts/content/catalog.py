@@ -126,9 +126,37 @@ def sentence_ok(source):
                     for k in ('author', 'modified')))
 
 
+def valid_segments(item):
+    if 'segments' not in item:
+        return True
+    segments = item['segments']
+    if not isinstance(segments, list) or not segments:
+        return False
+    end = 0
+    for part in segments:
+        if (not isinstance(part, dict) or not string(part.get('text'))
+                or any(type(part.get(k)) not in (float, int) for k in ('start', 'end'))
+                or part['start'] != end or not end < part['end'] < float('inf')):
+            return False
+        end = part['end']
+        if 'ruby' in part:
+            ruby = part['ruby']
+            if (not isinstance(ruby, list) or not all(isinstance(r, dict) and isinstance(r.get('text'), str)
+                    and ('reading' not in r or string(r['reading'])) for r in ruby)
+                    or ''.join(r['text'] for r in ruby) != part['text']):
+                return False
+    text = ''.join(s['text'] for s in segments)
+    audio = item.get('audio', {})
+    return (isinstance(audio, dict) and end == audio.get('durationSeconds')
+            and text == item.get('content', item.get('transcript', text))
+            and hashlib.sha256(text.encode()).hexdigest() == audio.get('transcriptSha256'))
+
+
 def check_question(q, row):
     if not isinstance(q, dict) or not all(string(q.get(k)) for k in ('prompt', 'answer')):
         return 'prompt/answer'
+    if not valid_segments(q):
+        return 'segments'
     options = q.get('choices')
     if not isinstance(options, list) or not 2 <= len(options) <= 8 or not all(map(string, options)):
         return 'choices'
@@ -163,6 +191,8 @@ def check(row):
             return field
     if not source_ok(row.get('source', 'original' if kind in DRAFTS else None)):
         return 'source'
+    if 'choices' not in row and not valid_segments(row):
+        return 'segments'
     if kind in DRAFTS and 'choices' in row:
         issue = check_question(dict(row, prompt=row['question']), row)
         if issue:

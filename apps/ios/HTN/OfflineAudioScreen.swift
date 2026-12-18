@@ -10,7 +10,49 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
     @Published private(set) var status = ""
     @Published private(set) var remaining: Int?
     @Published private(set) var loading = false
+    @Published private(set) var position = 0.0
+    @Published var speed: Float = 1 { didSet { player?.rate = speed; nowPlaying() } }
+    @Published var looping = false
+    private(set) var studyClip: VerifiedPlaylist.Clip?
+    var duration: Double { player?.duration ?? 0 }
     private var player: AVAudioPlayer?
+
+    func prepare(_ clip: VerifiedPlaylist.Clip, store: OfflineAudioStore) async {
+        stop()
+        let id = playbackID
+        do {
+            let bytes = try await store.clip(clip)
+            guard playbackID == id, !Task.isCancelled else { return }
+            let next = try AVAudioPlayer(data: bytes)
+            next.enableRate = true
+            next.delegate = self
+            guard next.prepareToPlay() else { throw ContentPackError.downloadFailed }
+            player = next
+            studyClip = clip
+            title = clip.label
+            status = ""
+            configureControls()
+            tick = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.follow() }
+            }
+        } catch {
+            if playbackID == id { status = "Không mở được bài nghe. Hãy tải lại học liệu." }
+        }
+    }
+
+    func seek(_ time: Double) {
+        position = max(0, min(time, duration))
+        player?.currentTime = position
+        nowPlaying()
+    }
+
+    private func follow() {
+        guard playing, let player, player.isPlaying else { return }
+        if looping, let line = studyClip?.lesson?.sentence(at: position), player.currentTime >= line.end {
+            seek(line.start)
+        } else { position = player.currentTime }
+    }
+
     private var playbackID = UUID()
     private var data: [(VerifiedPlaylist.Clip, Data)] = []
     private let synthesizer = AVSpeechSynthesizer()
@@ -121,8 +163,10 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
     func resume() {
         guard timer.permits(at: .now), player != nil || !speech.isEmpty else { updateClock(); return }
         do {
+            try audio.setCategory(.playback)
             try audio.setActive(true)
             if let player {
+                if position >= player.duration { seek(0) }
                 guard player.play() else { throw ContentPackError.downloadFailed }
             } else if synthesizer.isPaused {
                 guard synthesizer.continueSpeaking() else { throw ContentPackError.downloadFailed }
@@ -141,6 +185,10 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
         let wasActive = playing || player != nil || !speech.isEmpty
         player?.stop()
         player = nil
+        studyClip = nil
+        position = 0
+        looping = false
+        speed = 1
         data = []
         utteranceID = nil
         speech = []
@@ -174,7 +222,7 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyAlbumTitle: "Học Tiếng Nhật",
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1 : 0,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0,
         ]
         if let player {
             info[MPMediaItemPropertyPlaybackDuration] = player.duration
@@ -229,7 +277,14 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let identity = ObjectIdentifier(player)
         Task { @MainActor [weak self] in
-            guard let self, let current = self.player, ObjectIdentifier(current) == identity, !self.data.isEmpty else { return }
+            guard let self, let current = self.player, ObjectIdentifier(current) == identity else { return }
+            if let clip = self.studyClip {
+                self.playing = false
+                self.seek(self.looping ? clip.lesson?.segments?.last?.start ?? 0 : 0)
+                if flag && self.looping { self.resume() }
+                return
+            }
+            guard !self.data.isEmpty else { return }
             guard flag && self.timer.permits(at: .now) else { self.stop(); return }
             self.index = (self.index + 1) % self.data.count
             do { try self.playClip() } catch { self.stop() }
@@ -290,7 +345,13 @@ struct OfflineAudioScreen: View {
             Section("Tải để nghe") {
                 if let playlist {
                     Text(playlist.title).font(.headline)
-                    ForEach(playlist.clips) { track in LabeledContent(track.label, value: track.language) }
+                    ForEach(playlist.clips) { track in
+                        if let store = model.audioStore, track.transcript != nil {
+                            NavigationLink(track.label) {
+                                ListeningCard(player: player, clip: track, store: store)
+                            }
+                        } else { LabeledContent(track.label, value: track.language) }
+                    }
                     Text(playlist.id.hasPrefix("catalog-") ? "Đã xác minh âm thanh trên máy." : "Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(.secondary)
                 }
                 Button(playlist == nil ? "Tải playlist" : "Tải lại playlist") {
@@ -333,5 +394,114 @@ struct OfflineAudioScreen: View {
             status = "Đã lưu playlist trên iPhone."
         } catch is CancellationError { status = "Đã dừng tải. Có thể tiếp tục từ các đoạn đã xác minh." }
         catch { status = "Tải hoặc kiểm tra thất bại. Playlist trước vẫn được giữ." }
+    }
+}
+
+struct ListeningCard: View {
+    @ObservedObject var player: OfflinePlayer
+    let clip: VerifiedPlaylist.Clip
+    let store: OfflineAudioStore
+    @AppStorage("htn-hide-transcript") private var hidden = false
+    @AppStorage("htn-listen-ruby") private var ruby = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.colorScheme) private var scheme
+    @State private var answer = ""
+    private var accent: Color { Color(rgb: (scheme == .dark ? Theme.dark : .light).action) }
+    private var active: Double? { clip.lesson?.sentence(at: player.position)?.start }
+
+    private func clock(_ seconds: Double) -> String {
+        String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(clip.lesson?.level ?? String(clip.id.prefix(2)).uppercased())
+                            .bold().padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(accent.opacity(0.15), in: Capsule())
+                        Text("Bài nghe " + clip.id.suffix(3)).font(.headline)
+                    }
+                    if player.studyClip?.id == clip.id {
+                        controls
+                        Divider()
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 20) { switches.fixedSize() }
+                            VStack { switches }
+                        }
+                        if !hidden { transcript }
+                    } else if player.status.isEmpty { ProgressView() }
+                    else { Text(player.status) }
+                }.padding().background(ReviewSurface())
+                if let lesson = clip.lesson {
+                    Text(lesson.question).font(.headline)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))]) {
+                        ForEach(lesson.choices, id: \.self) { option in
+                            Button(option) { answer = option }
+                                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                                .tint(option == answer ? accent : accent.opacity(0.12))
+                                .foregroundStyle(option == answer ? (scheme == .dark ? Color.black : .white) : Color.primary)
+                        }
+                    }
+                    if !answer.isEmpty {
+                        Text((answer == lesson.answer ? "Đúng · " : "Chưa đúng · ") + lesson.explanation)
+                    }
+                }
+            }.padding()
+        }.studySurface().tint(accent).navigationTitle("Luyện nghe").navigationBarTitleDisplayMode(.inline)
+        .task(id: clip.id) { await player.prepare(clip, store: store) }
+        .onDisappear { if player.studyClip?.id == clip.id { player.stop() } }
+    }
+
+    @ViewBuilder private var switches: some View {
+        Toggle("Ẩn lời thoại", isOn: $hidden)
+        Toggle("Furigana", isOn: $ruby)
+    }
+
+    @ViewBuilder private var controls: some View {
+        Slider(value: Binding(get: { player.position }, set: player.seek), in: 0...max(player.duration, 0.01))
+            .accessibilityLabel("Vị trí phát")
+        HStack { Text(clock(player.position)); Spacer(); Text(clock(player.duration)) }
+            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        HStack(spacing: 28) {
+            Button("Lùi 5 giây", systemImage: "gobackward.5") { player.seek(player.position - 5) }
+            Button(player.playing ? "Tạm dừng" : "Phát", systemImage: player.playing ? "pause.fill" : "play.fill") {
+                if player.playing { player.pause() } else { player.resume() }
+            }.buttonStyle(ActionStyle(round: true))
+            Button("Tiến 5 giây", systemImage: "goforward.5") { player.seek(player.position + 5) }
+        }.labelStyle(.iconOnly).font(.title)
+        HStack {
+            Picker("Tốc độ", selection: $player.speed) {
+                Text("0.75×").tag(Float(0.75))
+                Text("1×").tag(Float(1))
+                Text("1.25×").tag(Float(1.25))
+            }
+            Toggle("Lặp câu", isOn: $player.looping).toggleStyle(.button)
+                .disabled(clip.lesson?.segments == nil)
+        }
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if let segments = clip.lesson?.segments {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(segments, id: \.start) { line in
+                            Button { player.seek(line.start) } label: {
+                                JapaneseText(line.ruby?.map { JapaneseSegment($0.text, reading: $0.reading) }
+                                    ?? [JapaneseSegment(line.text)], furigana: ruby)
+                                    .allowsHitTesting(false).padding(8).frame(maxWidth: .infinity)
+                                    .contentShape(Rectangle())
+                                    .background(accent.opacity(active == line.start ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 14))
+                            }.buttonStyle(.plain).accessibilityLabel(line.text).id(line.start)
+                        }
+                    }
+                }.frame(height: 180)
+                .onChange(of: active, initial: true) { _, start in
+                    if let start { withAnimation(reduce ? nil : .easeOut) { proxy.scrollTo(start, anchor: .center) } }
+                }
+            }
+        } else { Text(clip.transcript ?? "") }
     }
 }

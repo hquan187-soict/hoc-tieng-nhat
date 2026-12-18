@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 
@@ -47,6 +48,15 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     { timeout: 45000 }).toBe(true)
   console.log('Practice prompt matched N5 bank')
   await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  await page.route('**/api/v1/content-v2', async route => {
+    const response = await route.fetch()
+    const header = await response.json()
+    const manifest = JSON.parse(header.manifestPayload)
+    delete manifest.lessons.find((row: { id: string }) => row.id === 'n5-listening-002').segments
+    header.manifestPayload = JSON.stringify(manifest)
+    header.sha256 = createHash('sha256').update(header.manifestPayload).digest('hex')
+    await route.fulfill({ response, json: header })
+  })
   await page.getByRole('link', { name: 'Luyện đọc, nghe, nói, viết' }).click()
   await page.getByRole('combobox', { name: 'Bài đọc', exact: true }).selectOption('n5-reading-001')
   await expect(page.getByText(rows('N5', 'reading')[0].content, { exact: true })).toBeVisible()
@@ -70,10 +80,24 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     const audio = page.locator('audio')
     await audio.evaluate((el: HTMLAudioElement) => el.play())
     await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.25)
-    await gap(lesson, audio)
-    await gap(audio, question)
+    await click('Tạm dừng')
+    const lines = page.locator('.transcript button')
+    await lines.nth(1).click()
+    expect(await audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeCloseTo(item.segments[1].start, 2)
+    await expect(lines.nth(1)).toHaveAttribute('aria-current', 'true')
+    await expect(page.getByText(item.explanation, { exact: false })).toHaveCount(0)
+    await gap(lesson, page.locator('.postcard'))
+    await gap(page.locator('.postcard'), question)
     await gap(question, page.getByRole('button', { name: item.choices[0], exact: true }))
+    await click(item.choices[0])
+    await expect(page.getByText(item.explanation, { exact: false })).toBeVisible()
   }
+  await lesson.selectOption('n5-listening-002')
+  await click('Phát')
+  await expect.poll(() => page.locator('audio').evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.2)
+  await expect(page.locator('.transcript button')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Lặp câu/ })).toBeDisabled()
+  await page.unroute('**/api/v1/content-v2')
   console.log('N5 and N3 AAC playback under Pages media policy and control spacing passed')
   await nav('Luyện JLPT')
   for (const level of levels) {

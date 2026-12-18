@@ -6,10 +6,24 @@ from pathlib import Path
 
 from catalog import check, stats
 from importer import build, generate, write
-from tts import synthesize
+from tts import RATE, sentences, synthesize, timeline
+from catalog import valid_segments
 
 
 class Pipeline(unittest.TestCase):
+    def test_sentence_timeline(self):
+        parts = sentences('猫。犬！？鳥！魚')
+        self.assertEqual(parts, ['猫。', '犬！？', '鳥！', '魚'])
+        segments = timeline(zip(parts, [RATE, RATE // 2, RATE, RATE]))
+        self.assertEqual([(s['start'], s['end']) for s in segments], [(0, 1), (1, 1.5), (1.5, 2.5), (2.5, 3.5)])
+        text = ''.join(parts)
+        item = dict(content=text, audio=dict(durationSeconds=3.5, transcriptSha256=hashlib.sha256(text.encode()).hexdigest()))
+        self.assertTrue(valid_segments(item))
+        item['segments'] = segments
+        self.assertTrue(valid_segments(item))
+        segments[1]['start'] = 0.9
+        self.assertFalse(valid_segments(item))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

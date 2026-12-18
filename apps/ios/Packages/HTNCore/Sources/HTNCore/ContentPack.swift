@@ -262,10 +262,7 @@ private struct CatalogManifest: Decodable {
     let schemaVersion: Int
     let fixture: Bool
     let packs: [Part]
-    struct Lesson: Decodable {
-        let id, content: String
-    }
-    let lessons: [Lesson]?
+    let lessons: [ListeningLesson]?
     let tracks: [VerifiedPlaylist.Clip]
 }
 
@@ -324,9 +321,9 @@ public struct ContentPackClient: Sendable {
             if let audioStore {
                 await progress(downloaded, nil)
                 let clips = manifest.tracks.map { clip in
-                    let transcript = manifest.lessons?.first { $0.id == clip.id }?.content
+                    let lesson = manifest.lessons?.first { $0.id == clip.id }
                     return VerifiedPlaylist.Clip(id: clip.id, language: clip.language, label: clip.label,
-                        bytes: clip.bytes, sha256: clip.sha256, transcript: transcript)
+                        bytes: clip.bytes, sha256: clip.sha256, transcript: lesson?.content, lesson: lesson)
                 }
                 let playlist = VerifiedPlaylist(schemaVersion: 1, id: "catalog-\(manifest.version)",
                                                 title: "Bài nghe N5–N3", clips: clips)

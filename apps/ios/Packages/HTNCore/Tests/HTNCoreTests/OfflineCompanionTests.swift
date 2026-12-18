@@ -195,3 +195,19 @@ private actor OfflineSyncFixture {
     #expect(QuickReview.swipeRating(x: 0, y: -80) == 4)
     #expect(QuickReview.swipeRating(x: 60, y: 60) == nil)
 }
+
+@Test func listeningSentenceBoundariesAndLegacyLesson() throws {
+    let lesson = ListeningLesson(id: "sample", level: "N5", content: "猫。犬。", question: "何？",
+                                 answer: "猫", explanation: "A", choices: ["猫", "犬"], segments: [
+                                    .init(text: "猫。", start: 0, end: 1.5, ruby: nil),
+                                    .init(text: "犬。", start: 1.5, end: 3, ruby: nil)
+                                 ])
+    #expect(lesson.valid)
+    #expect(lesson.sentence(at: 1.49)?.text == "猫。")
+    #expect(lesson.sentence(at: 1.5)?.text == "犬。")
+    #expect(lesson.sentence(at: 3) == nil)
+    var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(lesson)) as? [String: Any])
+    old.removeValue(forKey: "segments")
+    let legacy = try JSONDecoder().decode(ListeningLesson.self, from: JSONSerialization.data(withJSONObject: old))
+    #expect(legacy.valid && legacy.sentence(at: 0) == nil)
+}
