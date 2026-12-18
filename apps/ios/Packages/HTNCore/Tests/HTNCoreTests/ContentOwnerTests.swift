@@ -39,4 +39,14 @@ private final class OwnerFixture: URLProtocol, @unchecked Sendable {
     #expect(manifest == Data("/api/v1/content/audio".utf8))
     #expect(audio == Data("/api/v1/content/audio/tone".utf8))
 }
+
+@Test func pendingMfaDoesNotActivateLocalOwner() async throws {
+    let client = OwnerClient(origin: URL(string: "http://127.0.0.1")!) { _ in
+        let data = try JSONEncoder().encode(["ownerId": UUID().uuidString, "accessToken": "fixture", "access": "needs_mfa"])
+        return (data, 200)
+    }
+    await #expect(throws: OwnerRequestError.self) {
+        try await client.login(email: "owner@example.invalid", password: "fixture")
+    }
+}
 #endif

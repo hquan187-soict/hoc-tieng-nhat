@@ -67,8 +67,10 @@ content.post('/admin/content', bodyLimit({
 
 const manifestActions = new Set([...contentActions, 'stage-pack', 'stage-audio', 'correct'])
 
-function localManifest(c: Context<Env>) {
-  const host = new URL(c.req.url).hostname
+function manifestEnabled(c: Context<Env>) {
+  const url = new URL(c.req.url)
+  if (c.env.APP_ENV === 'staging') return url.origin === 'https://worker.example.invalid'
+  const host = url.hostname
   return c.env.APP_ENV === 'local' && (host === '127.0.0.1' || host === 'localhost')
 }
 
@@ -76,13 +78,15 @@ content.post('/admin/content-v2', bodyLimit({
   maxSize: 2 * PACK_BYTES + 2048,
   onError: (c) => c.json({ code: 'PAYLOAD_TOO_LARGE' }, 413),
 }), async (c) => {
-  if (!localManifest(c)) return c.json({ code: 'NOT_FOUND' }, 404)
+  if (!manifestEnabled(c)) return c.json({ code: 'NOT_FOUND' }, 404)
   const bearer = bearerOf(c)
   if (!bearer) return c.json({ code: 'AUTH_REQUIRED' }, 401)
   const data: unknown = await c.req.json().catch(() => null)
   if (!isObject(data) || typeof data.action !== 'string' || !manifestActions.has(data.action)) {
     return c.json({ code: 'INVALID_ACTION' }, 400)
   }
+  if (c.env.APP_ENV === 'staging' && ['preview', 'import'].includes(data.action) &&
+      (!isObject(data.manifest) || data.manifest.fixture !== false)) return c.json({ code: 'INVALID_MANIFEST' }, 400)
   if (data.action === 'stage-pack') {
     if (typeof data.body !== 'string') return c.json({ code: 'INVALID_BLOB' }, 400)
     try {
@@ -96,7 +100,7 @@ content.post('/admin/content-v2', bodyLimit({
 })
 
 async function readManifest(c: Context<Env>) {
-  if (!localManifest(c)) return c.json({ code: 'NOT_FOUND' }, 404)
+  if (!manifestEnabled(c)) return c.json({ code: 'NOT_FOUND' }, 404)
   const { version, kind, id } = c.req.param()
   if (version && !/^[1-9][0-9]{0,8}$/.test(version)) return c.json({ code: 'INVALID_VERSION' }, 400)
   if (kind && (kind !== 'pack' && kind !== 'audio' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id))) return c.json({ code: 'NOT_FOUND' }, 404)

@@ -116,7 +116,7 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 argument = "" if version is None else str(version)
                 self.reply((sql(container, claims(f"public.htn_content_pack({argument})", owner, session)) or "null").encode())
                 return
-            if web and rpc in ("htn_account_access", "htn_admin_check", "htn_content_owner"):
+            if web and rpc in ("htn_login_access", "htn_admin_check", "htn_content_owner"):
                 # The local upstream models a verified AAL2 session for the content admin fixture.
                 aal = "aal2" if owner == OUTSIDER else "aal1"
                 result = sql(container, claims(f"to_jsonb(public.{rpc}())", owner, session, aal=aal))

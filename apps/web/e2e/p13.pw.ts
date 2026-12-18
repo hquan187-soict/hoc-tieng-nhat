@@ -180,3 +180,16 @@ test('account rights exports scoped data, withdraws consent and clears this brow
   await page.goto('/ca-nhan')
   await expect(page.getByText('Bạn đang dùng chế độ khách.', { exact: false })).toBeVisible()
 })
+
+test('pending MFA cannot open the account workspace', async ({ page }) => {
+  await page.route('http://127.0.0.1:8787/api/v1/**', route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    return route.fulfill({ headers: cors, json: { ownerId, accessToken: 'fixture', access: 'needs_mfa' } })
+  })
+  await page.goto('/ca-nhan')
+  await page.getByLabel('Email', { exact: true }).fill('admin@example.invalid')
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('synthetic-input')
+  await page.getByRole('button', { name: 'Đăng nhập' }).click()
+  await expect(page.getByText('Xác thực quản trị')).toBeVisible()
+  await expect(page.locator('#workspace-navigation')).toHaveCount(0)
+})

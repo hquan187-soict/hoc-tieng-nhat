@@ -98,24 +98,32 @@ export function useAccount() {
           : 'Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
         return
       }
-      try {
-        const previousGuest = guest.current
-        guest.current = undefined
-        if (previousGuest) await previousGuest.then(({ store }) => store.close(), () => {})
-        const store = await SyncStore.open()
-        try {
-          local.current = { store, session: await store.activate(session.ownerId) }
-        } catch (error) {
-          store.close()
-          throw error
-        }
-        setDeletionConfirmed(false)
+      if (session.access === 'needs_mfa') {
         setOwner(session)
-        await importFor(session)
+        return
+      }
+      try {
+        await activate(session)
       } catch {
         setStatus('Không mở được kho dữ liệu trên máy. Đăng xuất rồi thử lại.')
       }
     })
+  }
+
+  async function activate(session: OwnerSession) {
+    const previousGuest = guest.current
+    guest.current = undefined
+    if (previousGuest) await previousGuest.then(({ store }) => store.close(), () => {})
+    const store = await SyncStore.open()
+    try {
+      local.current = { store, session: await store.activate(session.ownerId) }
+    } catch (error) {
+      store.close()
+      throw error
+    }
+    setDeletionConfirmed(false)
+    setOwner(session)
+    await importFor(session)
   }
 
   async function signOut() {
@@ -143,7 +151,7 @@ export function useAccount() {
   }
 
   return {
-    owner, status, pending, retry, signIn, signOut, setOwner, confirmDeletion,
+    owner, status, pending, retry, signIn, signOut, activate, confirmDeletion,
     cleanupNeeded: Boolean(cleanupOwner), deletionConfirmed,
     retryDeletionCleanup: () => cleanupOwner ? eraseLocal(cleanupOwner) : Promise.resolve(),
     async localReviews() {

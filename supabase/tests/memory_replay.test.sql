@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(31);
+SELECT plan(32);
 
 INSERT INTO auth.users(id) VALUES ('61000000-0000-4000-8000-000000000001'), ('61000000-0000-4000-8000-000000000002');
 INSERT INTO auth.sessions(id, user_id) VALUES
@@ -50,6 +50,12 @@ SELECT is((SELECT count(*) FROM public.review_event), 3::bigint, 'Undo preserves
 SELECT is((SELECT count(*) FROM public.review_invalidation), 1::bigint, 'Undo appends exactly one invalidation');
 
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}';
+SELECT throws_ok($$SELECT public.htn_memory_invalidate_question('bad-q-v1')$$, '42501', 'Admin inaccessible',
+    'AAL1 admin cannot invalidate an item');
+SELECT throws_ok($$SELECT public.htn_memory_undo('63000000-0000-4000-8000-000000000001')$$,
+    '42501', 'Account inaccessible', 'Pending MFA cannot undo reviews');
+
+SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2"}';
 SELECT is((SELECT count(*) FROM public.scheduler_config), 0::bigint, 'Other learner cannot read owner config');
 SELECT is((SELECT count(*) FROM public.review_invalidation), 0::bigint, 'Other learner cannot read owner invalidation');
 SELECT is(public.htn_memory_undo('63000000-0000-4000-8000-000000000001')->>'code', 'NOT_LATEST_REVIEW',
@@ -57,13 +63,10 @@ SELECT is(public.htn_memory_undo('63000000-0000-4000-8000-000000000001')->>'code
 SELECT is(public.htn_sync_push('65000000-0000-4000-8000-000000000002', gen_random_uuid(), jsonb_build_array(
     pg_temp.memory_event(4, 1, '2026-01-04T00:00:00Z', '64000000-0000-4000-8000-000000000001')
 ))->'rejected'->0->>'code', 'INVALID_EVENT', 'A review cannot borrow the other account configuration');
-SELECT throws_ok($$SELECT public.htn_memory_invalidate_question('bad-q-v1')$$, '42501', 'Admin inaccessible',
-    'AAL1 admin cannot invalidate an item');
 SELECT is(public.htn_sync_push('65000000-0000-4000-8000-000000000002', gen_random_uuid(), jsonb_build_array(
     pg_temp.memory_event(4, 1, '2026-01-04T00:00:00Z', '00000000-0000-4000-8000-000000000006', '{"questionRevisionId":"bad-q-v1"}')
 ))->'accepted', '["63000000-0000-4000-8000-000000000004"]'::jsonb, 'Second learner can use its default scheduler');
 
-SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"61000000-0000-4000-8000-000000000002","session_id":"62000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2"}';
 SELECT is(public.htn_memory_invalidate_question('bad-q-v1')->'invalidated', '2'::jsonb,
     'AAL2 content invalidation marks the exact question revision in both owner journals');
 SELECT is(public.htn_memory_invalidate_question('bad-q-v1')->'invalidated', '0'::jsonb, 'Content invalidation retries are idempotent');

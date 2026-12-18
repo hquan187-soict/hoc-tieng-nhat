@@ -284,7 +284,7 @@ public struct ContentPackClient: Sendable {
         let path = version.map { "api/v1/content/\($0)" } ?? "api/v1/content"
         let data = try await receive(path, owner: owner, limit: 1_100_000, allowsCellular: allowsCellular, progress: progress)
         if data == Data("null".utf8) {
-            guard origin.host == "127.0.0.1" else { throw ContentPackError.noPack }
+            guard origin.host == "127.0.0.1" || origin.absoluteString == "https://worker.example.invalid" else { throw ContentPackError.noPack }
             let endpoint = "api/v1/content-v2"
             let headerData = try await receive(endpoint + (version.map { "/\($0)" } ?? ""), owner: owner,
                                                limit: 2_000_000, allowsCellular: allowsCellular)

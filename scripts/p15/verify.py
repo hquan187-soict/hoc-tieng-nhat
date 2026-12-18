@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 STEPS = (
-    ("scripts/p15/adr008_dry_run.py",),
+    ("scripts/p15/test_backup.py",),
     ("scripts/check_p15_joint.py",),
     ("scripts/check_p15_owner.py",),
     ("scripts/check_p15_owner.py", "--ios"),

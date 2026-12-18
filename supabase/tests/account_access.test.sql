@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(31);
+SELECT plan(37);
 
 CREATE FUNCTION pg_temp.access_with_claims(claim_overrides jsonb) RETURNS text
 LANGUAGE plpgsql AS $$
@@ -36,12 +36,20 @@ SELECT ok(NOT has_table_privilege('authenticated', 'htn_private.auth_config', 'I
 SELECT ok(NOT has_function_privilege('anon', 'public.htn_account_access()', 'EXECUTE'), 'Anonymous access check is blocked');
 SELECT ok(NOT has_function_privilege('anon', 'public.htn_admin_check()', 'EXECUTE'), 'Anonymous admin check is blocked');
 
+INSERT INTO public.sync_device (id,owner_id) VALUES
+    (gen_random_uuid(),'31000000-0000-4000-8000-000000000001');
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
-SELECT is(public.htn_account_access(), 'needs_mfa', 'Allowlisted administrator needs second factor');
+SELECT is(public.htn_login_access(), 'needs_mfa', 'Allowlisted administrator needs second factor');
+SELECT is(public.htn_account_access(), NULL::text, 'Pending MFA grants no data access');
+SELECT is((SELECT count(*) FROM public.sync_device), 0::bigint, 'RLS hides own devices before MFA');
+SELECT throws_ok($$SELECT public.htn_memory_configure(gen_random_uuid(),0.91)$$, '42501', NULL, 'No config before MFA');
+SELECT throws_ok($$SELECT public.htn_sync_read(NULL,true)$$, '42501', NULL, 'No snapshot before MFA');
+SELECT throws_ok($$SELECT public.htn_notebook_exchange(0,'[]')$$, '42501', NULL, 'No notebook before MFA');
 SELECT is(public.htn_admin_check(), false, 'AAL1 cannot access admin');
 SELECT throws_ok($$SELECT public.htn_content_pack()$$, '42501', NULL, 'Admin content requires MFA');
 SET LOCAL request.jwt.claims = '{"iss":"http://127.0.0.1:54321/auth/v1","aud":"authenticated","sub":"31000000-0000-4000-8000-000000000001","session_id":"32000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}';
+SELECT is((SELECT count(*) FROM public.sync_device), 1::bigint, 'Own device readable after MFA');
 SELECT is(public.htn_admin_check(), true, 'Allowlisted AAL2 can access admin');
 SELECT is(public.htn_content_owner(),false,'MFA admin without owner designation has no reading rights');
 SELECT throws_ok($$SELECT public.htn_content_v2_read()$$, '42501', NULL, 'Admin alone cannot read manifest');

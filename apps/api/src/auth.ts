@@ -72,7 +72,7 @@ function bearerOf(c: Context) {
 }
 
 async function access(c: AuthContext, bearer: string) {
-  return upstream(c, '/rest/v1/rpc/htn_account_access', {}, bearer)
+  return upstream(c, '/rest/v1/rpc/htn_login_access', {}, bearer)
 }
 
 async function session(c: AuthContext, result: Awaited<ReturnType<typeof upstream>>) {

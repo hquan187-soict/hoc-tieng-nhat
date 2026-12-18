@@ -8,7 +8,7 @@ export const contentLogin = 'Đăng nhập để tải học liệu.'
 export async function loadPack(owner: OwnerSession | undefined, version?: number) {
   if (!owner?.accessToken) throw new Error(contentLogin)
   const data = await accountRequest(version === undefined ? 'content' : `content/${version}`, owner)
-  if (data === null && ['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+  if (data === null) {
     const release = await catalog(owner, version)
     const packs = await Promise.all(release.packs.map(async ref => {
       const part = await accountRequest('content-v2/' + release.version + '/pack/' + ref.id, owner) as { body: string }

@@ -105,8 +105,8 @@ def advance(db):
 
 
 def marks(rows):
-    return dict(cursor=rows['public.review_journal'][-1]['cursor'],
-                notebook=rows['htn_private.notebook_operation'][-1]['sequence'],
+    return dict(cursor=(rows['public.review_journal'] or [{'cursor': None}])[-1]['cursor'],
+                notebook=(rows['htn_private.notebook_operation'] or [{'sequence': 0}])[-1]['sequence'],
                 tables={table: [len(rows[table]), digest(encode(rows[table]))] for table in SCOPE})
 
 

@@ -152,7 +152,7 @@ export function AdminScreen({ account }: { account: Account }) {
       if (verified.ownerId !== mfaOwner.ownerId || verified.access !== 'admin') throw new Error()
       await accountRequest('admin', verified)
       setSetupCode(undefined)
-      account.setOwner(verified)
+      await account.activate(verified)
       setGranted(true)
     })
   }
@@ -162,6 +162,7 @@ export function AdminScreen({ account }: { account: Account }) {
       <h1>Quản trị</h1>
       <section className="panel" aria-labelledby="mfa-heading">
         <h2 id="mfa-heading">Xác thực quản trị</h2>
+        {owner.access === 'needs_mfa' && <button type="button" disabled={busy} onClick={account.signOut}>Đăng xuất</button>}
         {!loaded && !granted && <button type="button" onClick={check} disabled={busy}>Kiểm tra quyền truy cập</button>}
         {loaded && !factorId && <button type="button" onClick={enroll} disabled={busy}>Thiết lập ứng dụng tạo mã</button>}
         {!granted && factorId && (

@@ -53,7 +53,7 @@ def sql(container, statement, role="postgres"):
 
 
 @contextmanager
-def database(label, migrations=MIGRATIONS, *, persistent=False):
+def database(label, migrations=MIGRATIONS, *, persistent=False, seed=True):
     name = f"htn-p09-{label}-{uuid4().hex[:10]}"
     storage = ["--rm", "--tmpfs", "/var/lib/postgresql/data"]
     if persistent:
@@ -82,7 +82,8 @@ $$;
 """, role="supabase_admin")
         for path in migrations:
             sql(name, path.read_text())
-        sql(name, SEED.decode())
+        if seed:
+            sql(name, SEED.decode())
         yield name
     finally:
         if not persistent:

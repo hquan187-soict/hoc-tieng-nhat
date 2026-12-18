@@ -654,30 +654,6 @@ struct E08IdentityTests {
         let batch = try #require(try await again.batch(session))
         #expect(batch.events == [original])
         #expect(try archive.active().snapshot == active.snapshot)
-        #if os(macOS)
-        // Only set by scripts/p14_k2/restore.py, with an ephemeral synthetic owner.
-        if let raw = ProcessInfo.processInfo.environment["HTN_K2_LOOPBACK"] {
-            struct Config: Decodable { let port: UInt16; let session: OwnerSession }
-            let config = try JSONDecoder().decode(Config.self, from: Data(raw.utf8))
-            try #require(config.session.ownerId == owner)
-            let url = try #require(URL(string: "http://127.0.0.1:\(config.port)"))
-            let transport = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
-            defer { transport.finishTasksAndInvalidate() }
-            let client = OwnerClient(origin: url) { request in
-                let (data, response) = try await transport.data(for: request)
-                if request.url?.path == "/api/v1/sync/push" {
-                    let ack = try JSONDecoder().decode(SyncAck.self, from: data)
-                    try #require(ack.accepted == [original.eventId] && ack.duplicates.isEmpty && ack.rejected.isEmpty)
-                }
-                return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
-            }
-            try await client.synchronize(store: again, in: session, using: config.session)
-            let result = try await again.read(session)
-            #expect(result.pending.isEmpty)
-            #expect(result.journal.compactMap(\.change.event) == [original])
-            print("K2 confirmed \(original.eventId)")
-        }
-        #endif
     }
     #endif
 

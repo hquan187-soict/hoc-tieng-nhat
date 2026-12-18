@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
-export const ledgerPath = new URL('../docs/packages/P14-N5-drafts.md', import.meta.url)
+export const ledgerPath = new URL('../docs/archive/2026-12-16-p14-micro/P14-N5-drafts.md', import.meta.url)
 
 const sections = [
   ['Từ vựng · 30 mục', 'V', 30, 4],

@@ -92,3 +92,19 @@ test('serves the exact fixture audio bytes identified by the owner manifest', as
   }
   expect((await app.request('/api/v1/content/audio/missing', owner, env)).status).toBe(404)
 })
+
+test('fixed Worker serves v2 through owner and admin RPCs and rejects fixture imports', async () => {
+  const bindings = { ...env, APP_ENV: 'staging' as const }
+  const base = 'https://worker.example.invalid/api/v1/'
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(true))
+    .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}, { status: 403 }))
+  vi.stubGlobal('fetch', fetcher)
+  expect((await app.request(base + 'content-v2', {}, bindings)).status).toBe(401)
+  expect((await app.request(base + 'content-v2', owner, bindings)).status).toBe(200)
+  const preview = (fixture: boolean) => app.request(base + 'admin/content-v2', {
+    ...owner, method: 'POST', body: JSON.stringify({ action: 'preview', manifest: { fixture } }),
+  }, bindings)
+  expect((await preview(true)).status).toBe(400)
+  expect((await preview(false)).status).toBe(403)
+  expect(fetcher.mock.calls[2]?.[0]).toBe(env.SUPABASE_URL + '/rest/v1/rpc/htn_content_v2_admin')
+})

@@ -24,6 +24,7 @@ final class OfflineModel: ObservableObject {
 
     let api = OwnerClient(origin: htnAPIOrigin)
     let downloads = ContentPackClient(origin: htnAPIOrigin)
+    private var storageFolder: URL?
     private var reviewStore: SQLiteSyncStore?
     private let network = NWPathMonitor()
     private var started = false
@@ -56,19 +57,10 @@ final class OfflineModel: ObservableObject {
             }
             #endif
             let database = folder.appendingPathComponent("review-sync.sqlite")
-            let catalog = folder.appendingPathComponent("active-content.json")
-            #if DEBUG && targetEnvironment(simulator)
-            let store = try SQLiteSyncStore(url: database, fixtureCatalog: catalog)
-            #else
+            storageFolder = folder
             let store = try SQLiteSyncStore(url: database)
-            #endif
-            let cached = ContentPackStore(file: catalog)
             reviewStore = store
-            content = cached
-            audioStore = OfflineAudioStore(directory: folder.appendingPathComponent("offline-audio", isDirectory: true))
-            session = try await store.resumeLocal()
-            do { pack = try await cached.active() }
-            catch { packStatus = "Không đọc được gói trên máy. Tải lại để tiếp tục." }
+            await selectSession(try await store.resumeLocal())
             await reloadLocal()
         } catch { studyStatus = "Chưa mở được kho dữ liệu trên máy." }
         if testID == nil {
@@ -81,6 +73,30 @@ final class OfflineModel: ObservableObject {
             }
             network.start(queue: DispatchQueue(label: "htn.network"))
         }
+    }
+
+    private func selectSession(_ next: SyncSession) async {
+        guard let folder = storageFolder else { return }
+        session = next
+        reviews = nil
+        projection = nil
+        quick = nil
+        exercise = nil
+        pack = nil
+        packStatus = ""
+        studyStatus = ""
+        // Old shared downloads have no trustworthy owner. Leave them untouched.
+        let catalog = folder.appendingPathComponent("active-content-\(next.ownerId).json")
+        let cached = ContentPackStore(file: catalog)
+        content = cached
+        audioStore = OfflineAudioStore(directory: folder.appendingPathComponent("offline-audio-\(next.ownerId)", isDirectory: true))
+        #if DEBUG && targetEnvironment(simulator)
+        await reviewStore?.bindFixtureCatalog(catalog)
+        #endif
+        do {
+            let saved = try await cached.active()
+            if session == next { pack = saved }
+        } catch { packStatus = "Không đọc được gói trên máy. Tải lại để tiếp tục." }
     }
 
     func reloadLocal() async {
@@ -116,7 +132,7 @@ final class OfflineModel: ObservableObject {
         do {
             let remote = try await api.login(email: email, password: password)
             let next = try await store.activate(ownerId: remote.ownerId.uuidString)
-            session = next
+            await selectSession(next)
             lastSync = nil
             owner = remote
             await reloadLocal()
@@ -133,7 +149,7 @@ final class OfflineModel: ObservableObject {
             try await store.logout(current)
             let guest = try await store.activateGuest()
             owner = nil
-            session = guest
+            await selectSession(guest)
             lastSync = nil
             syncStatus = "Đã thoát trên máy."
             await reloadLocal()
@@ -239,7 +255,7 @@ final class OfflineModel: ObservableObject {
 
     func downloadPack(allowsCellular: Bool) async {
         guard let content, !downloading else { return }
-        guard quick?.finished != false else {
+        guard pack == nil || quick?.finished != false else {
             packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
             return
         }
@@ -259,7 +275,9 @@ final class OfflineModel: ObservableObject {
             let data = try await downloads.download(owner: owner, allowsCellular: allowsCellular, audioStore: audioStore) { [weak self] total, expected in
                 await self?.receivedPackBytes(total, expected: expected)
             }
-            pack = try await content.install(data)
+            let installed = try await content.install(data)
+            guard self.content === content else { return }
+            pack = installed
             packStatus = "Đã xác minh gói và lưu trên iPhone."
             await reloadLocal()
         } catch ContentPackError.noPack { packStatus = "Chưa có gói được phát hành." }
@@ -278,7 +296,9 @@ final class OfflineModel: ObservableObject {
             return
         }
         do {
-            if let prior = try await content.rollback() { pack = prior; packStatus = "Đã khôi phục bản trước." }
+            let previous = try await content.rollback()
+            guard self.content === content else { return }
+            if let prior = previous { pack = prior; packStatus = "Đã khôi phục bản trước." }
             else { packStatus = "Chưa có bản trước." }
         } catch { packStatus = "Chưa khôi phục được. Gói đang dùng vẫn được giữ." }
         await reloadLocal()
@@ -288,7 +308,9 @@ final class OfflineModel: ObservableObject {
     func installSample() async {
         guard let content, pack == nil, let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "OfflineFixture") else { return }
         do {
-            pack = try await content.install(Data(contentsOf: url))
+            let installed = try await content.install(Data(contentsOf: url))
+            guard self.content === content else { return }
+            pack = installed
             packStatus = "Đã cài gói giả trên máy."
             await reloadLocal()
         } catch { packStatus = "Gói thử thất bại khi xác minh." }

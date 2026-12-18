@@ -27,6 +27,11 @@ public struct OwnerClient: Sendable {
 
     public func login(email: String, password: String) async throws -> OwnerSession {
         let data = try await post("auth/login", body: ["email": email, "password": password])
+        struct Permission: Decodable { let access: String }
+        let access = try JSONDecoder().decode(Permission.self, from: data).access
+        guard access == "owner" || access == "admin" else {
+            throw OwnerRequestError(status: 403, code: "FORBIDDEN")
+        }
         return try JSONDecoder().decode(OwnerSession.self, from: data)
     }
 

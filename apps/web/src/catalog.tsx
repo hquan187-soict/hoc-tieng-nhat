@@ -25,10 +25,10 @@ export async function catalog(owner: OwnerSession, version?: number) {
 
 export function useCatalog(owner?: OwnerSession) {
   const [result, set] = useState<Catalog | null | false | undefined>(() =>
-    owner && ['localhost', '127.0.0.1'].includes(location.hostname) ? false : undefined)
+    owner ? false : undefined)
   useEffect(() => {
     let live = true
-    if (owner && ['localhost', '127.0.0.1'].includes(location.hostname)) {
+    if (owner) {
       accountRequest('content', owner).then(value => value === null ? catalog(owner) : undefined)
         .then(value => { if (live) set(value) }, () => { if (live) set(null) })
     }

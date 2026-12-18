@@ -74,8 +74,8 @@ private struct LearningTabs: View {
                 }.navigationTitle("Hôm nay")
             }
             .tabItem { Label("Hôm nay", systemImage: "calendar") }.tag(Tab.today)
-            KnowledgeScreen(model: model, player: player).tabItem { Label("Học", systemImage: "book") }.tag(Tab.study)
-            MemoryScreen(model: model, open: openQuick).tabItem { Label("Ôn tập", systemImage: "rectangle.on.rectangle") }.tag(Tab.review)
+            KnowledgeScreen(model: model, player: player).id(model.session?.ownerId).tabItem { Label("Học", systemImage: "book") }.tag(Tab.study)
+            MemoryScreen(model: model, open: openQuick).id(model.session?.ownerId).tabItem { Label("Ôn tập", systemImage: "rectangle.on.rectangle") }.tag(Tab.review)
             AccountScreen(theme: $deviceTheme, model: model, reminders: reminders)
                 .tabItem { Label("Cá nhân", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
@@ -95,6 +95,7 @@ private struct LearningTabs: View {
             }
         }
         .onChange(of: model.reviews?.lastQuickCompletion) { _, value in reminders.refresh(completion: value) }
+        .onChange(of: model.session?.ownerId) { _, _ in player.stop() }
         .onChange(of: model.pack?.version) { _, _ in prepareBedtime() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             reminders.refresh(completion: model.reviews?.lastQuickCompletion)

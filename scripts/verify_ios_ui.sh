@@ -32,13 +32,12 @@ cleanup() {
         tests="$app_data/Library/Application Support/HTN-P08-UITest"
         if [[ -d "$tests" ]]; then trash "$tests" || status=1; fi
     fi
-    if xcrun simctl get_app_container "$simulator_id" dev.hoctiengnhat.app.uitests.xctrunner app >/dev/null 2>&1; then
-        xcrun simctl uninstall "$simulator_id" dev.hoctiengnhat.app.uitests.xctrunner || status=1
-    fi
+    # Reuse XCTest's runner. Uninstalling it between cases can leave a stale bundle path.
     xcrun simctl shutdown all || status=1
     exit "$status"
 }
 trap cleanup EXIT
+xcrun simctl bootstatus "$simulator_id" -b >/dev/null
 if ! xcodebuild -project apps/ios/HTN.xcodeproj -scheme HTN -destination "id=$simulator_id" \
     -derivedDataPath build/ios-ui CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO \
     -resultBundlePath "$result_root/Tests.xcresult" "${selection[@]}" test > "$result_root/xcodebuild.log" 2>&1; then

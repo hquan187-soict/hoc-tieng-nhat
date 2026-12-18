@@ -861,6 +861,16 @@ final class OfflineUITests: XCTestCase {
         app.buttons["Lật thẻ"].tap()
         app.buttons["Nhớ"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Thẻ 2 /")).firstMatch.waitForExistence(timeout: 10))
+        app.buttons["Để sau"].tap()
+        tabs["Cá nhân"].tap()
+        app.buttons["Đăng xuất"].tap()
+        XCTAssertTrue(app.staticTexts["Đã thoát trên máy."].waitForExistence(timeout: 10))
+        tabs["Học"].tap()
+        XCTAssertTrue(app.staticTexts["Chưa tải học liệu."].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Xuất gói ra Tệp"].exists)
+        app.buttons["Playlist ngoại tuyến"].tap()
+        XCTAssertTrue(app.buttons["Tải playlist"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Phát"].exists)
     }
 
     func testOfflineQuickSessionSurvivesRelaunch() {

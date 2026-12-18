@@ -42,6 +42,10 @@ public actor SQLiteSyncStore {
     #if DEBUG
     private var fixtureStore: E08FixtureStore?
 
+    public func bindFixtureCatalog(_ file: URL) {
+        fixtureStore = E08FixtureStore(file: file.appendingPathExtension("e08"))
+    }
+
     public init(url: URL, fixtureCatalog: URL) throws {
         self.database = try ReviewDatabase(url: url)
         fixtureStore = E08FixtureStore(file: fixtureCatalog.appendingPathExtension("e08"))

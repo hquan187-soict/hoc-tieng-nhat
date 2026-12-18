@@ -112,6 +112,11 @@ function SearchPalette({ online, trigger, onClose, owner }: { owner: ReturnType<
 export function App() {
   const account = useAccount()
   const theme = useTheme()
+  if (account.owner?.access === 'needs_mfa') {
+    return <main id="main">
+      <AdminScreen account={account} />
+    </main>
+  }
   return <WorkspaceShell key={account.owner?.ownerId ?? 'guest'} account={account} theme={theme} />
 }
 

@@ -34,7 +34,7 @@ def fixture_rpc(db, hits):
                 if self.headers.get('Authorization') != FIXTURE_BEARER:
                     return self.send_error(401)
                 rpc = self.path.removeprefix('/rest/v1/rpc/')
-                if rpc in ('htn_content_owner', 'htn_account_access'):
+                if rpc in ('htn_content_owner', 'htn_login_access'):
                     expression = f'to_jsonb(public.{rpc}())'
                 elif rpc == 'htn_content_pack':
                     version = body.get('p_version')
@@ -139,7 +139,7 @@ def main():
                 subprocess.run(['node', 'e2e/p15-owner.mjs', str(version), str(len(entries)), pack['sha256']],
                                cwd=ROOT / 'apps/web', timeout=70, check=True)
         print('Successful SQL calls', dict(hits))
-        assert hits['htn_account_access'] and hits['htn_content_pack'] >= 1
+        assert hits['htn_login_access'] and hits['htn_content_pack'] >= 1
         assert hits['htn_content_owner'] >= hits['htn_content_pack'] + 3
     print('PASS local owner downloads, temporary services stopped')
 

@@ -11,6 +11,7 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
     @Published private(set) var remaining: Int?
     @Published private(set) var loading = false
     private var player: AVAudioPlayer?
+    private var playbackID = UUID()
     private var data: [(VerifiedPlaylist.Clip, Data)] = []
     private let synthesizer = AVSpeechSynthesizer()
     private var speech: [(String, AVSpeechSynthesisVoice)] = []
@@ -25,14 +26,23 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
 
     func start(store: OfflineAudioStore, playlist: VerifiedPlaylist, minutes: Int) async {
         guard !loading else { return }
-        loading = true
-        defer { loading = false }
         stop()
+        let id = playbackID
+        loading = true
+        defer { if playbackID == id { loading = false } }
         do {
-            for track in playlist.clips { data.append((track, try await store.clip(track))) }
+            for track in playlist.clips {
+                let clip = try await store.clip(track)
+                guard playbackID == id else { return }
+                data.append((track, clip))
+            }
             startControls(minutes: minutes)
             try playClip()
-        } catch { stop(); status = "Chưa phát được. Hãy tải lại playlist để kiểm tra tệp." }
+        } catch {
+            guard playbackID == id else { return }
+            stop()
+            status = "Chưa phát được. Hãy tải lại playlist để kiểm tra tệp."
+        }
     }
 
     func startSpeech(entries: [KnowledgeEntry], minutes: Int) {
@@ -126,6 +136,8 @@ final class OfflinePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AV
     }
 
     func stop() {
+        playbackID = UUID()
+        loading = false
         let wasActive = playing || player != nil || !speech.isEmpty
         player?.stop()
         player = nil
