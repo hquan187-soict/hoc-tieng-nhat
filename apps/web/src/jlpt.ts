@@ -10,6 +10,7 @@ type Item = {
   explanation: string
   passage?: string
   audio?: string
+  trackId?: string
   recording?: string
   source?: ContentSource
 }

@@ -62,7 +62,7 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 self.send_error(401)
                 return
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 131_072:
+            if not 0 < size <= (1_060_000 if web and self.path.endswith('/htn_content_v2_admin') else 131_072):
                 self.send_error(400)
                 return
             body = json.loads(self.rfile.read(size))
@@ -105,11 +105,16 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
             if not session_active and rpc != "htn_sync_read":
                 self.send_error(401)
                 return
+            if web and rpc == "htn_content_v2_read":
+                call = ("public.htn_content_v2_read((p->>'p_version')::int,p->>'p_kind',p->>'p_id') "
+                        f"FROM (SELECT {sql_json(body)} AS p) args")
+                self.reply((sql(container, claims(call, owner, session)) or "null").encode())
+                return
             if web and rpc == "htn_content_pack":
                 version = body.get("p_version") if isinstance(body, dict) else None
                 assert version is None or type(version) is int
                 argument = "" if version is None else str(version)
-                self.reply(sql(container, claims(f"public.htn_content_pack({argument})", owner, session)).encode())
+                self.reply((sql(container, claims(f"public.htn_content_pack({argument})", owner, session)) or "null").encode())
                 return
             if web and rpc in ("htn_account_access", "htn_admin_check", "htn_content_owner"):
                 # The local upstream models a verified AAL2 session for the content admin fixture.
@@ -117,12 +122,12 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 result = sql(container, claims(f"to_jsonb(public.{rpc}())", owner, session, aal=aal))
                 self.reply(result.encode())
                 return
-            if web and rpc in ("htn_content_admin", "htn_memory_invalidate_question"):
+            if web and rpc in ("htn_content_admin", "htn_content_v2_admin", "htn_memory_invalidate_question"):
                 if owner != OUTSIDER:
                     self.send_error(403)
                     return
-                if rpc == "htn_content_admin":
-                    call = f"public.htn_content_admin({sql_json(body['p_request'])})"
+                if rpc in ("htn_content_admin", "htn_content_v2_admin"):
+                    call = f"public.{rpc}({sql_json(body['p_request'])})"
                     # Load the hosted write guard before assuming the ordinary fixture database roles.
                     result = sql(container, "LOAD 'safeupdate'; SET safeupdate.enabled = on; "
                                  "SET SESSION AUTHORIZATION postgres; " + claims(call, owner, session, aal="aal2"),

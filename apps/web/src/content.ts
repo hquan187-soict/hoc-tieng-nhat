@@ -1,5 +1,6 @@
 import { findContent, searchKey, verifyPack } from '@htn/content'
 import type { ContentEntry } from '@htn/content'
+import { catalog } from './catalog'
 import { accountRequest, type OwnerSession } from './auth'
 
 export const contentLogin = 'Đăng nhập để tải học liệu.'
@@ -7,6 +8,15 @@ export const contentLogin = 'Đăng nhập để tải học liệu.'
 export async function loadPack(owner: OwnerSession | undefined, version?: number) {
   if (!owner?.accessToken) throw new Error(contentLogin)
   const data = await accountRequest(version === undefined ? 'content' : `content/${version}`, owner)
+  if (data === null && ['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+    const release = await catalog(owner, version)
+    const packs = await Promise.all(release.packs.map(async ref => {
+      const part = await accountRequest('content-v2/' + release.version + '/pack/' + ref.id, owner) as { body: string }
+      return (await verifyPack({ ...ref, schemaVersion: 1, generation: release.generation,
+        version: release.version, payload: part.body })).pack
+    }))
+    return { ...packs[0], entries: packs.flatMap(pack => pack.entries) }
+  }
   return data === null ? undefined : (await verifyPack(data)).pack
 }
 

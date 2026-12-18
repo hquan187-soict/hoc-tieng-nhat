@@ -84,7 +84,8 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
   }, [version, online, pack?.version, refresh, account.owner])
   const source = version === pack?.version ? pack : version === archive?.version ? archive : undefined
   const catalog = source ? exercises(source, true) : []
-  const ordered = activeDraft?.questionIds.map((id) => catalog.find((question) => question.revisionId === id)) ?? []
+  const revisions = new Map(catalog.map(question => [question.revisionId, question]))
+  const ordered = activeDraft?.questionIds.map(id => revisions.get(id)) ?? []
   const invalidRevisions = new Set(source?.invalidQuestionRevisions ?? [])
   for (const { event, invalidatedReason } of history) {
     if (invalidatedReason === 'content_error' && event.questionRevisionId) invalidRevisions.add(event.questionRevisionId)

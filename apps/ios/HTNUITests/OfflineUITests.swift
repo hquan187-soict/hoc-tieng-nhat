@@ -823,6 +823,46 @@ final class OfflineUITests: XCTestCase {
         reminder.tap()
     }
 
+    func testPublishedCatalogOffline() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let offline = ["--htn-uitest", UUID().uuidString]
+        app.launchArguments = offline + ["--htn-uitest-loopback"]
+        app.launch()
+        let tabs = app.tabBars.buttons
+        tabs["Cá nhân"].tap()
+        let email = app.textFields["Email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        enterFixtureEmail(email)
+        let password = app.secureTextFields["Mật khẩu"]
+        password.tap()
+        password.typeText("fixture-only")
+        app.buttons["Đăng nhập"].tap()
+        XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 15))
+        tabs["Học"].tap()
+        app.buttons["Tải bản học liệu mới nhất"].tap()
+        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 240))
+        app.terminate()
+        app.launchArguments = offline
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Ngoại tuyến"].waitForExistence(timeout: 15))
+        tabs["Học"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "4820 mục")).firstMatch.waitForExistence(timeout: 15))
+        app.buttons["Playlist ngoại tuyến"].tap()
+        let play = app.buttons["Phát"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        play.tap()
+        XCTAssertTrue(app.staticTexts["Đang phát ngoại tuyến"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "-listening-")).firstMatch.exists)
+        app.buttons["Dừng"].tap()
+        tabs["Ôn tập"].tap()
+        app.buttons["3 phút"].tap()
+        XCTAssertTrue(app.buttons["Lật thẻ"].waitForExistence(timeout: 10))
+        app.buttons["Lật thẻ"].tap()
+        app.buttons["Nhớ"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Thẻ 2 /")).firstMatch.waitForExistence(timeout: 10))
+    }
+
     func testOfflineQuickSessionSurvivesRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

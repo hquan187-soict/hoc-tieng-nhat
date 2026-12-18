@@ -1,0 +1,68 @@
+import { test, expect } from '@playwright/test'
+import { readFileSync, readdirSync } from 'node:fs'
+
+function rows(level: string, kind: string) {
+  const dir = new URL('../../../content/' + level.toLowerCase() + '/' + kind + '/', import.meta.url)
+  return readdirSync(dir).filter(file => file.endsWith('.json')).sort().flatMap(file =>
+    JSON.parse(readFileSync(new URL(file, dir), 'utf8')))
+}
+
+test('owner studies the published N5–N3 catalog and completes three full mocks', async ({ page }) => {
+  test.setTimeout(240_000)
+  page.setDefaultTimeout(20000)
+  const nav = (name: string) => page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name, exact: true }).click()
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const levels = ['N5', 'N4', 'N3']
+  await page.goto('/ca-nhan')
+  await page.getByLabel('Email', { exact: true }).fill('p09@fixture.example.invalid')
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
+  await click('Đăng nhập')
+  await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
+  await nav('Khám phá')
+  await expect(page.getByText(/4820 kết quả/)).toBeVisible({ timeout: 45000 })
+  for (const level of levels) {
+    await page.getByLabel('Cấp độ').selectOption(level)
+    for (const kind of ['vocabulary', 'kanji', 'grammar']) {
+      const entry = rows(level, kind)[0]
+      await page.getByLabel('Loại học liệu').selectOption(kind)
+      await page.getByPlaceholder('Kana, romaji hoặc tiếng Việt').fill(entry.text ?? entry.point)
+      await expect(page.locator('.explorer-grid a[href="/kham-pha/' + entry.id + '"]')).toBeVisible()
+    }
+    console.log(level, 'vocabulary, kanji and grammar found')
+  }
+  await nav('Học')
+  await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click({ timeout: 45000 })
+  const prompts = new Set(rows('N5', 'vocabulary').flatMap((r: { questions?: { prompt: string }[] }) =>
+    r.questions?.map(q => q.prompt) ?? []))
+  await expect.poll(async () => (await page.locator('main p').allTextContents()).some(text => prompts.has(text)),
+    { timeout: 45000 }).toBe(true)
+  console.log('Practice prompt matched N5 bank')
+  await page.getByRole('link', { name: 'Tạm dừng' }).click()
+  await page.getByRole('link', { name: 'Luyện đọc, nghe, nói, viết' }).click()
+  await page.getByRole('combobox', { name: 'Bài đọc', exact: true }).selectOption('n5-reading-001')
+  await expect(page.getByText(rows('N5', 'reading')[0].content, { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Nghe', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Bài nghe', exact: true }).selectOption('n5-listening-001')
+  await expect(page.getByRole('heading', { name: rows('N5', 'listening')[0].question })).toBeVisible()
+  const audio = page.locator('audio')
+  await audio.evaluate((el: HTMLAudioElement) => el.play())
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.25)
+  console.log('N5 reading and AAC playback passed')
+  await nav('Luyện JLPT')
+  for (const level of levels) {
+    const exam = rows(level, 'mock')[0]
+    await page.getByLabel('Cấp độ').selectOption(level)
+    await page.getByRole('combobox', { name: 'Đề', exact: true }).selectOption(exam.id)
+    await page.getByRole('combobox', { name: 'Chế độ', exact: true }).selectOption('full')
+    await click('Bắt đầu')
+    for (const [i, question] of exam.questions.entries()) {
+      await expect(page.getByText(question.prompt, { exact: true }).first()).toBeVisible()
+      await page.getByRole('radio').nth(question.choices.indexOf(question.answer)).check()
+      await click(i + 1 === exam.questions.length ? 'Nộp bài' : 'Lưu và tiếp tục')
+    }
+    const score = exam.questions.length + '/' + exam.questions.length + ' câu đúng'
+    await expect(page.getByText(score, { exact: true })).toBeVisible()
+    console.log(exam.id, score)
+    await click('Chọn đề khác')
+  }
+})

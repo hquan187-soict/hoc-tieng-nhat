@@ -6,7 +6,7 @@ export const PACK_BYTES = 512 * 1024
 export const ENTRY_LIMIT = 200
 
 export type ContentSense = { id: string; unitId: string; meaningKey: string; meaning: string }
-export type ContentSource = { url: string; license: 'FIXTURE'; attribution: string }
+export type ContentSource = { url: string; license: 'FIXTURE' | 'CC BY-SA 4.0' | 'ORIGINAL'; attribution: string }
 export type ContentEntry = {
   id: string
   kind: 'vocabulary' | 'kanji' | 'grammar'
@@ -46,8 +46,11 @@ function list(value: unknown, limit: number, item: (value: unknown) => boolean) 
 
 function isSource(value: unknown): value is ContentSource {
   return object(value) && fields(value, ['url', 'license', 'attribution']) &&
-    value.license === 'FIXTURE' && text(value.attribution, 200) && text(value.url, 300) &&
-    /^https:\/\/fixtures\.example\.invalid\/[A-Za-z0-9/_-]+$/.test(value.url)
+    text(value.attribution, 200) && text(value.url, 300) &&
+    ((value.license === 'ORIGINAL' && value.url === 'content/grammar') ||
+      (value.license === 'CC BY-SA 4.0' && ['https://www.edrdg.org/pub/Nihongo/JMdict_e.gz',
+        'https://www.edrdg.org/pub/Nihongo/kanjidic2.xml.gz'].includes(value.url)) ||
+      (value.license === 'FIXTURE' && /^https:\/\/fixtures\.example\.invalid\/[A-Za-z0-9/_-]+$/.test(value.url)))
 }
 
 function isSense(value: unknown): value is ContentSense {
@@ -61,7 +64,7 @@ function isEntry(value: unknown): value is ContentEntry {
     (value.kind === 'vocabulary' || value.kind === 'kanji' || value.kind === 'grammar') &&
     value.visibility === 'public' && (value.level === 'N5' || value.level === 'N4' || value.level === 'N3') &&
     text(value.text, 120) && text(value.formation, 400, true) &&
-    list(value.readings, 8, (reading) => text(reading, 80)) && list(value.romaji, 8, (reading) => text(reading, 80)) &&
+    list(value.readings, 16, (reading) => text(reading, 80)) && list(value.romaji, 8, (reading) => text(reading, 80)) &&
     list(value.relatedIds, 12, id) && isSource(value.source) &&
     Array.isArray(value.senses) && value.senses.length > 0 && list(value.senses, 8, isSense)
 }

@@ -1,0 +1,84 @@
+import { useEffect, useState } from 'react'
+import { accountRequest, apiOrigin, type OwnerSession } from './auth'
+import type { MockRelease } from './jlpt'
+
+type Reference = { id: string; bytes: number; sha256: string }
+type Lesson = { id: string; kind: 'reading' | 'listening'; level: string; content: string; question: string
+  choices: string[]; answer: string; explanation: string }
+export type Catalog = MockRelease & { generation: number; packs: Reference[]; tracks: Reference[]; lessons: Lesson[] }
+
+async function digest(data: ArrayBuffer) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
+    byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export async function catalog(owner: OwnerSession, version?: number) {
+  const value = await accountRequest(version ? 'content-v2/' + version : 'content-v2', owner) as {
+    manifestPayload: string; sha256: string; generation: number; invalidated: string[]
+  }
+  if (await digest(new TextEncoder().encode(value.manifestPayload).buffer) !== value.sha256) throw Error('INVALID_MANIFEST')
+  const release = JSON.parse(value.manifestPayload) as Catalog & { fixture: boolean; schemaVersion: number }
+  if (release.fixture !== false || release.schemaVersion !== 2 || (version && release.version !== version) ||
+      !release.packs.length || release.packs.length > 64) throw Error('INVALID_RELEASE')
+  return { ...release, invalidated: value.invalidated, generation: value.generation }
+}
+
+export function useCatalog(owner?: OwnerSession) {
+  const [result, set] = useState<Catalog | null | false | undefined>(() =>
+    owner && ['localhost', '127.0.0.1'].includes(location.hostname) ? false : undefined)
+  useEffect(() => {
+    let live = true
+    if (owner && ['localhost', '127.0.0.1'].includes(location.hostname)) {
+      accountRequest('content', owner).then(value => value === null ? catalog(owner) : undefined)
+        .then(value => { if (live) set(value) }, () => { if (live) set(null) })
+    }
+    return () => { live = false }
+  }, [owner])
+  return result
+}
+
+export function Recording({ owner, release, id }: { owner: OwnerSession; release: Catalog; id: string }) {
+  const [src, set] = useState('')
+  const [failed, fail] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    let url = ''
+    async function load() {
+      const ref = release.tracks.find(t => t.id === id)
+      if (!ref || !/^[a-z0-9-]+$/.test(id)) throw Error('INVALID_TRACK')
+      const response = await fetch(apiOrigin() + '/api/v1/content-v2/' + release.version + '/audio/' + id, {
+        headers: { Authorization: 'Bearer ' + owner.accessToken }, redirect: 'error', cache: 'no-store', signal: controller.signal,
+      })
+      const data = await response.arrayBuffer()
+      if (!response.ok || data.byteLength !== ref.bytes || await digest(data) !== ref.sha256) throw Error('INVALID_AUDIO')
+      if (controller.signal.aborted) return
+      url = URL.createObjectURL(new Blob([data], { type: 'audio/mp4' }))
+      set(url)
+    }
+    load().catch(() => { if (!controller.signal.aborted) fail(true) })
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url) }
+  }, [release, owner, id])
+  return failed ? <p role="alert">Chưa tải được âm thanh.</p> : src
+    ? <audio controls src={src} aria-label="Bản thu câu nghe" /> : <p>Đang tải âm thanh…</p>
+}
+
+export function Lessons({ owner, release, kind }: { owner: OwnerSession; release: Catalog; kind: Lesson['kind'] }) {
+  const items = release.lessons.filter(item => item.kind === kind)
+  const [id, select] = useState('')
+  const [answer, choose] = useState('')
+  const lesson = items.find(item => item.id === id) ?? items[0]
+  return <section className="panel knowledge-detail">
+    <label className="field">{kind === 'reading' ? 'Bài đọc' : 'Bài nghe'}
+      <select value={lesson.id} onChange={event => { select(event.target.value); choose('') }}>
+        {items.map(item => <option key={item.id} value={item.id}>{item.level} · {item.id.split('-').at(-1)}</option>)}
+      </select>
+    </label>
+    {kind === 'reading' ? <p lang="ja">{lesson.content}</p> :
+      <Recording key={lesson.id} owner={owner} release={release} id={lesson.id} />}
+    <h2 lang="ja">{lesson.question}</h2>
+    <div className="actions">{lesson.choices.map(option =>
+      <button key={option} aria-pressed={answer === option} onClick={() => choose(option)}>{option}</button>)}</div>
+    {answer && <p role="status">{answer === lesson.answer ? 'Đúng' : 'Chưa đúng'} · {lesson.explanation}</p>}
+    {answer && kind === 'listening' && <p lang="ja">{lesson.content}</p>}
+  </section>
+}

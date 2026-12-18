@@ -104,7 +104,9 @@ async function readManifest(c: Context<Env>) {
     p_kind: kind ?? null, p_id: id ?? null }, bearerOf(c))
   if (result.status === 200 && result.data === null) return c.json({ code: 'NOT_FOUND' }, 404)
   if (kind === 'audio' && result.status === 200 && isObject(result.data) && typeof result.data.body === 'string') {
-    return c.body(Uint8Array.from(atob(result.data.body), (ch) => ch.charCodeAt(0)), 200, { 'Content-Type': 'audio/wav' })
+    const audio = atob(result.data.body)
+    return c.body(Uint8Array.from(audio, (ch) => ch.charCodeAt(0)), 200,
+      { 'Content-Type': audio.slice(4, 8) === 'ftyp' ? 'audio/mp4' : 'audio/wav' })
   }
   return contentResponse(c, result)
 }

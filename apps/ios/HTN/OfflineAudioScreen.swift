@@ -279,7 +279,7 @@ struct OfflineAudioScreen: View {
                 if let playlist {
                     Text(playlist.title).font(.headline)
                     ForEach(playlist.clips) { track in LabeledContent(track.label, value: track.language) }
-                    Text("Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(.secondary)
+                    Text(playlist.id.hasPrefix("catalog-") ? "Đã xác minh âm thanh trên máy." : "Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(.secondary)
                 }
                 Button(playlist == nil ? "Tải playlist" : "Tải lại playlist") {
                     download = Task { await install() }

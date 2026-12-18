@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 pnpm check
 pnpm lint
 pnpm test
+pnpm content:test
+pnpm content:stats
 python3 scripts/test_g3_content_identity.py
 python3 scripts/test_g3_sync_contract.py
 bash scripts/check_g3_content_catalog.sh
@@ -49,3 +51,4 @@ python3 -B scripts/check_p09_restore_http.py --ios-retention
 python3 -B scripts/check_p09_restore_http.py --ios-recall-modes
 python3 -B scripts/check_p09_restore_http.py --ios-undo
 python3 -B scripts/check_p09_restore_http.py --ios-offline-exercise
+python3 -Bu scripts/release_local.py --test

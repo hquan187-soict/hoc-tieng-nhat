@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { Recording, useCatalog } from './catalog'
+import type { OwnerSession } from './auth'
 import { Link } from 'react-router'
 import { levels } from './curriculum-model'
 import type { Level } from './curriculum-model'
@@ -49,7 +51,9 @@ function resumeDemo(state: WorkspaceState, key: string, version: number, set: Mo
   return { id: d.id, mode: d.mode as JLPTMode, skill, answers, selected }
 }
 
-export function JLPTScreen({ workspace, release, draftKey }: { workspace: Workspace; release?: MockRelease; draftKey?: string }) {
+export function JLPTScreen({ workspace, release: supplied, draftKey: suppliedKey, owner }: { owner?: OwnerSession; workspace: Workspace; release?: MockRelease; draftKey?: string }) {
+  const published = useCatalog(owner)
+  const release = published || supplied
   const [level, setLevel] = useState<Level>('N5')
   const [mode, setMode] = useState<JLPTMode>('mini')
   const [skill, setSkill] = useState<StudySkill>('recall')
@@ -67,6 +71,8 @@ export function JLPTScreen({ workspace, release, draftKey }: { workspace: Worksp
   const currentSet = available.find((set) => set.id === setId) ?? available[0]
   const selectable = release && currentSet ? { ...currentSet, items: currentSet.items.filter(({ id }) =>
     !release.invalidated.includes(mockQuestionRevision(release.version, currentSet, id))) } : undefined
+  const draftKey = published && owner && currentSet
+    ? JSON.stringify([owner.ownerId, published.version, currentSet.id, currentSet.revision]) : suppliedKey
   const questions = release && !session && !selectable ? [] : jlptQuestions(level, mode, skill, run?.set ?? selectable)
   const index = answers.length - Number(reviewing)
   const question = questions[index]
@@ -146,6 +152,8 @@ export function JLPTScreen({ workspace, release, draftKey }: { workspace: Worksp
     return items.length ? [{ key, total: items.length, correct: items.filter(({ item, answered }) => item.correct === answered).length,
       skipped: items.filter(({ answered }) => answered === null).length }] : []
   })
+  if (published === false) return <p>Đang tải đề…</p>
+  if (published === null) return <p>Chưa tải được đề.</p>
   return <>
     <h1>Luyện đề JLPT</h1>
     <p>Đề mẫu tự soạn N5–N3 để luyện tập. Kết quả là số câu đúng trong đề mẫu, không quy đổi thành điểm JLPT chính thức.</p>
@@ -170,8 +178,10 @@ export function JLPTScreen({ workspace, release, draftKey }: { workspace: Worksp
       <h2 ref={heading} id="jlpt-question" tabIndex={-1}>{question.section} · Câu {index + 1}/{questions.length}</h2>
       {session.mock && <p>{session.mock.setId} · {session.mock.revision} · Bản {session.mock.version}</p>}
       {question.passage && <p lang="ja">{question.passage}</p>}
+      {question.trackId && published && owner && !reviewing &&
+        <Recording key={question.trackId} id={question.trackId} owner={owner} release={published} />}
       {question.recording && !reviewing && <audio aria-label="Bản thu câu nghe" controls preload="none" src={question.recording} />}
-      {question.audio && !question.recording && !reviewing && <>
+      {question.audio && !question.trackId && !question.recording && !reviewing && <>
         <button type="button" onClick={() => {
           setAudioError('')
           const unavailable = () => setAudioError('Thiết bị chưa phát được giọng Nhật. Bạn có thể bỏ qua câu nghe.')

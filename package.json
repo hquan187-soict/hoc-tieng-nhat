@@ -5,7 +5,7 @@
   "scripts": {
     "check": "pnpm -r check",
     "lint": "oxlint apps packages --deny-warnings",
-    "test": "pnpm -r test && node --test scripts/check_p14_n5_review.test.mjs && pnpm content:test",
+    "test": "pnpm -r test && node --test scripts/check_p14_n5_review.test.mjs",
     "build": "pnpm -r build",
     "verify": "bash scripts/verify.sh",
     "verify:p15": "python3 -Bu scripts/p15/verify.py",
@@ -13,6 +13,7 @@
     "content:stats": "python3 -B scripts/content/catalog.py",
     "content:test": "python3 -B -m unittest discover -s scripts/content",
     "content:import": "python3 -B scripts/content/importer.py",
+    "content:release:local": "python3 -Bu scripts/release_local.py",
     "content:tts": "python3 -B scripts/content/tts.py"
   },
   "devDependencies": {

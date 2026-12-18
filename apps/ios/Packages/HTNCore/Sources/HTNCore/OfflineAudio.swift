@@ -4,8 +4,8 @@ import Foundation
 import FoundationNetworking
 #endif
 
-public struct VerifiedPlaylist: Decodable, Sendable {
-    public struct Clip: Decodable, Sendable, Identifiable {
+public struct VerifiedPlaylist: Codable, Sendable {
+    public struct Clip: Codable, Sendable, Identifiable {
         public let id: String
         public let language: String
         public let label: String
@@ -28,7 +28,7 @@ public struct VerifiedPlaylist: Decodable, Sendable {
             id.range(of: #"^[a-z0-9][a-z0-9-]{0,63}$"#, options: .regularExpression) != nil
         }
         guard value.schemaVersion == 1, token(value.id), (1...100).contains(value.title.count),
-              !value.clips.isEmpty, value.clips.count <= 12,
+              !value.clips.isEmpty, value.clips.count <= (value.id.hasPrefix("catalog-") ? 180 : 12),
               Set(value.clips.map(\.id)).count == value.clips.count,
               value.clips.reduce(0, { $0 + min(max(0, $1.bytes), 2_000_001) }) <= 12_000_000,
               value.clips.allSatisfy({

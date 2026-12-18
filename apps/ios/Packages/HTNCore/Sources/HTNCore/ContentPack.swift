@@ -72,6 +72,18 @@ struct PackEnvelope: Codable {
 
     func verified() throws -> KnowledgePack {
         let data = Data(payload.utf8)
+        if schemaVersion == 2 {
+            guard generation > 0, version > 0, bytes == data.count, bytes <= 40_000_000,
+                  catalogDigest(data) == sha256 else { throw ContentPackError.invalidPack }
+            guard let parts = try? JSONDecoder().decode([PackEnvelope].self, from: data),
+                  (1...64).contains(parts.count), parts.allSatisfy({
+                $0.schemaVersion == 1 && $0.version == version && $0.generation == generation
+            }) else { throw ContentPackError.invalidPack }
+            let entries = try parts.flatMap { try $0.verified().entries }
+            guard Set(entries.map(\.id)).count == entries.count else { throw ContentPackError.invalidPack }
+            return KnowledgePack(schemaVersion: 2, version: version, entries: entries,
+                                 invalidQuestionRevisions: invalidQuestionRevisions)
+        }
         guard schemaVersion == 1, generation > 0, version > 0, bytes == data.count,
               (1...524_288).contains(bytes),
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
@@ -82,8 +94,13 @@ struct PackEnvelope: Codable {
         guard pack.schemaVersion == schemaVersion, pack.version == version, (1...200).contains(pack.entries.count),
               ids.count == pack.entries.count,
               pack.entries.allSatisfy({ entry in
-                  entry.visibility == "public" && entry.source.license == "FIXTURE"
-                      && entry.source.url.hasPrefix("https://fixtures.example.invalid/")
+                  entry.visibility == "public" && (
+                      (entry.source.license == "FIXTURE" && entry.source.url.hasPrefix("https://fixtures.example.invalid/")) ||
+                      (entry.source.license == "ORIGINAL" && entry.source.url == "content/grammar") ||
+                      (entry.source.license == "CC BY-SA 4.0" && [
+                        "https://www.edrdg.org/pub/Nihongo/JMdict_e.gz",
+                        "https://www.edrdg.org/pub/Nihongo/kanjidic2.xml.gz"
+                      ].contains(entry.source.url)))
                       && !entry.source.attribution.isEmpty && !entry.text.isEmpty && !entry.senses.isEmpty
                       && ["N5", "N4", "N3"].contains(entry.level)
                       && ["vocabulary", "kanji", "grammar"].contains(entry.kind)
@@ -225,6 +242,29 @@ public actor ContentPackStore {
     }
 }
 
+private func catalogDigest(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private struct CatalogHeader: Decodable {
+    let generation: Int
+    let manifestPayload: String
+    let sha256: String
+}
+
+private struct CatalogManifest: Decodable {
+    struct Part: Decodable {
+        let id: String
+        let bytes: Int
+        let sha256: String
+    }
+    let version: Int
+    let schemaVersion: Int
+    let fixture: Bool
+    let packs: [Part]
+    let tracks: [VerifiedPlaylist.Clip]
+}
+
 public struct ContentPackClient: Sendable {
     private let origin: URL
 
@@ -238,11 +278,56 @@ public struct ContentPackClient: Sendable {
 
     public func download(
         owner: OwnerSession, version: Int? = nil, allowsCellular: Bool = true,
+        audioStore: OfflineAudioStore? = nil,
         progress: @Sendable (Int, Int?) async -> Void = { _, _ in }
     ) async throws -> Data {
         let path = version.map { "api/v1/content/\($0)" } ?? "api/v1/content"
         let data = try await receive(path, owner: owner, limit: 1_100_000, allowsCellular: allowsCellular, progress: progress)
-        if data == Data("null".utf8) { throw ContentPackError.noPack }
+        if data == Data("null".utf8) {
+            guard origin.host == "127.0.0.1" else { throw ContentPackError.noPack }
+            let endpoint = "api/v1/content-v2"
+            let headerData = try await receive(endpoint + (version.map { "/\($0)" } ?? ""), owner: owner,
+                                               limit: 2_000_000, allowsCellular: allowsCellular)
+            let header = try JSONDecoder().decode(CatalogHeader.self, from: headerData)
+            let bytes = Data(header.manifestPayload.utf8)
+            guard catalogDigest(bytes) == header.sha256 else { throw ContentPackError.invalidPack }
+            let manifest = try JSONDecoder().decode(CatalogManifest.self, from: bytes)
+            guard manifest.schemaVersion == 2, !manifest.fixture, (1...64).contains(manifest.packs.count),
+                  manifest.version > 0, version == nil || version == manifest.version else { throw ContentPackError.invalidPack }
+            let base = endpoint + "/\(manifest.version)"
+            var parts: [PackEnvelope] = []
+            struct Blob: Decodable { let body: String }
+            var downloaded = 0
+            let total = manifest.packs.reduce(0) { $0 + min(524_288, max(0, $1.bytes)) }
+            for ref in manifest.packs {
+                guard ref.id.range(of: #"^pack-[0-9]+$"#, options: .regularExpression) != nil else {
+                    throw ContentPackError.invalidPack
+                }
+                let blob = try await receive(base + "/pack/" + ref.id, owner: owner,
+                                             limit: 1_100_000, allowsCellular: allowsCellular)
+                let payload = try JSONDecoder().decode(Blob.self, from: blob).body
+                let part = PackEnvelope(schemaVersion: 1, generation: header.generation, version: manifest.version,
+                                        bytes: ref.bytes, sha256: ref.sha256, payload: payload, invalidQuestionRevisions: [])
+                _ = try part.verified()
+                parts.append(part)
+                downloaded += ref.bytes
+                await progress(downloaded, total)
+            }
+            let payload = try JSONEncoder().encode(parts)
+            let envelope = PackEnvelope(schemaVersion: 2, generation: header.generation, version: manifest.version,
+                                        bytes: payload.count, sha256: catalogDigest(payload),
+                                        payload: String(decoding: payload, as: UTF8.self), invalidQuestionRevisions: [])
+            if let audioStore {
+                await progress(downloaded, nil)
+                let playlist = VerifiedPlaylist(schemaVersion: 1, id: "catalog-\(manifest.version)",
+                                                title: "Bài nghe N5–N3", clips: manifest.tracks)
+                try await audioStore.install(JSONEncoder().encode(playlist)) { clip in
+                    try await receive(base + "/audio/" + clip.id, owner: owner,
+                                      limit: clip.bytes, allowsCellular: allowsCellular)
+                }
+            }
+            return try JSONEncoder().encode(envelope)
+        }
         return data
     }
 

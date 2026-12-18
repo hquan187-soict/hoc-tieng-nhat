@@ -98,7 +98,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(len(errors), 3)
 
     def test_tts_guards(self):
-        path = self.folder / 'test.aiff'
+        path = self.folder / 'test.m4a'
         with self.assertRaises(ValueError):
             synthesize(' ', path)
         path.write_bytes(b'existing')

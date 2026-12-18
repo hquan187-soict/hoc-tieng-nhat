@@ -56,6 +56,7 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
   const [status, setStatus] = useState('Đang tải học liệu…')
   const [announce, setAnnounce] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [limit, show] = useState(60)
   const [selection, setSelection] = useState<string[]>([])
   const [comparison, setComparison] = useState<ContentEntry[]>([])
   const [tag, setTag] = useState('')
@@ -85,6 +86,7 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
   const entry = online && pack?.entries.find(({ id }) => id === selected)
 
   function setFilter(part: Partial<typeof filter>) {
+    show(60)
     setSelection([])
     setComparison([])
     apply((prior) => ({ ...prior, filter: { ...prior.filter, ...part } }))
@@ -192,7 +194,7 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
       </div>
     </section>}
     <ul className="explorer-grid">
-      {visible.map((item) => <li className="panel" key={item.id}>
+      {visible.slice(0, limit).map((item) => <li className="panel" key={item.id}>
         <label className="check"><input type="checkbox" checked={selection.includes(item.id)} onChange={(event) =>
           setSelection(event.target.checked ? [...selection, item.id] : selection.filter((id) => id !== item.id))} />
           Chọn <bdi lang="ja">{item.text}</bdi></label>
@@ -204,6 +206,7 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
         {marks[item.id]?.deck && <p>Bộ từ {marks[item.id].deck}</p>}
       </li>)}
     </ul>
+    {visible.length > limit && <button onClick={() => show(limit + 60)}>Xem thêm</button>}
     {online && <section className="panel knowledge-detail" aria-labelledby="download-title">
       <h2 id="download-title">Xuất dữ liệu</h2>
       <div className="actions">

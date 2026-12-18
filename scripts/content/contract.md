@@ -17,7 +17,7 @@ Mẫu tự soạn cho `grammar/items.json`
 - `sources.json` ánh xạ jlpt, jmdict, kanjidic2, tatoeba sang metadata. Chỉ đặt VERIFIED sau khi xác minh publisher, url, version, license, licenseUrl. Nguồn chưa rõ giữ HOLD. FIXTURE chỉ dùng cho dữ liệu thử.
 - `jlpt.tsv` có tiêu đề id, level, kind, sourceId, text, reading, meaningVi, sentenceId cách nhau bằng tab. Dùng mã ent_seq trong `jmdict.xml` cho vocabulary và chính ký tự trong `kanjidic2.xml` cho kanji. Nghĩa Việt và cách đọc mục tiêu do người nhập chọn.
 - Để trống sentenceId nếu không dùng câu điền từ. Cần ít nhất hai mục phân biệt cùng loại cùng cấp để sinh lựa chọn.
-- `printf '%s' '猫です。' | pnpm content:tts sample.aiff` dùng giọng Kyoko trên macOS. Kiểm bằng `pnpm content:test`.
+- `printf '%s' '猫です。' | pnpm content:tts sample.m4a` dùng giọng Kyoko trên macOS. Kiểm bằng `pnpm content:test`.
 
 ## Một lệnh cho từng làn
 

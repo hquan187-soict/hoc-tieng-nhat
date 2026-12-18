@@ -256,7 +256,7 @@ final class OfflineModel: ObservableObject {
                 return
             }
             #endif
-            let data = try await downloads.download(owner: owner, allowsCellular: allowsCellular) { [weak self] total, expected in
+            let data = try await downloads.download(owner: owner, allowsCellular: allowsCellular, audioStore: audioStore) { [weak self] total, expected in
                 await self?.receivedPackBytes(total, expected: expected)
             }
             pack = try await content.install(data)

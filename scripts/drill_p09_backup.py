@@ -53,10 +53,20 @@ def sql(container, statement, role="postgres"):
 
 
 @contextmanager
-def database(label, migrations=MIGRATIONS):
+def database(label, migrations=MIGRATIONS, *, persistent=False):
     name = f"htn-p09-{label}-{uuid4().hex[:10]}"
-    run("docker", "run", "--detach", "--rm", "--pull=never", "--network=none", "--name", name,
-        "--tmpfs", "/var/lib/postgresql/data", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", IMAGE,
+    storage = ["--rm", "--tmpfs", "/var/lib/postgresql/data"]
+    if persistent:
+        name = "htn-content-local"
+        storage = ["--label", "htn.catalog=local"]
+        if run("docker", "ps", "-a", "--filter", "name=^/htn-content-local$",
+               "--filter", "label=htn.catalog=local", "--format", "{{.Names}}").strip() == name.encode():
+            run("docker", "start", name)
+            run("docker", "exec", name, "sh", "-ec",
+                'until pg_isready -h 127.0.0.1 -U postgres >/dev/null; do sleep 1; done')
+            yield name
+            return
+    run("docker", "run", "--detach", "--pull=never", "--network=none", "--name", name, *storage, "--env", "POSTGRES_HOST_AUTH_METHOD=trust", IMAGE,
         "postgres", "-D", "/etc/postgresql", "-c", "track_commit_timestamp=on")
     try:
         # The image's bootstrap database accepts only socket connections.
@@ -75,7 +85,8 @@ $$;
         sql(name, SEED.decode())
         yield name
     finally:
-        run("docker", "stop", "-t", "5", name)
+        if not persistent:
+            run("docker", "stop", "-t", "5", name)
 
 
 def claims(expression, owner=OWNER, session=SESSION, aal="aal1"):
