@@ -1,3 +1,4 @@
+import { DailyGoal } from './Daily'
 import { useEffect, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
@@ -39,6 +40,7 @@ function ThemeControl({ theme, setTheme }: ReturnType<typeof useTheme>) {
 
 export function AccountScreen({ account, theme }: { account: Account; theme: ReturnType<typeof useTheme> }) {
   const navigate = useNavigate()
+  const [visible, setVisible] = useState(false)
   const [params] = useSearchParams()
   const draft = params.get('nhap')
   useEffect(() => {
@@ -53,19 +55,22 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
     const data = new FormData(form)
     const password = form.elements.namedItem('password')
     if (password instanceof HTMLInputElement) password.value = ''
-    await account.signIn(String(data.get('email')).trim(), String(data.get('password')))
+    await account.signIn(String(data.get('email')).trim(), String(data.get('password')), data.has('remember'))
   }
 
   return (
     <>
       <h1>Cá nhân</h1>
-      <div className="settings-grid">
-        <section className="panel" aria-labelledby="account-heading">
-          <h2 id="account-heading">Tài khoản</h2>
+      <div className="settings-grid personal">
+        <section className="panel login-card" aria-labelledby="account-heading">
+          <h2 id="account-heading">{account.owner ? 'Tài khoản' : 'Chào bạn!'}</h2>
           {account.owner ? (
             <>
               <p>Đã đăng nhập.</p>
+              <strong className="account-email">{account.owner.email}</strong>
+              <p role="status">{account.pending ? 'Đang xử lý…' : account.status || (account.retry ? 'Chờ đồng bộ' : 'Sẵn sàng đồng bộ')}</p>
               <div className="actions">
+                {account.owner.access === 'owner' && <button type="button" className="primary" disabled={account.pending} onClick={account.syncNow}>Đồng bộ ngay</button>}
                 {account.retry && <button type="button" disabled={account.pending} onClick={account.retryImport}>Thử nhập lại</button>}
                 <button type="button" disabled={account.pending} onClick={account.signOut}>Đăng xuất</button>
                 {account.owner.access !== 'owner' && <Link to="/admin">Quản trị</Link>}
@@ -75,21 +80,28 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
             <>
               <p>Bạn đang dùng chế độ khách. Lượt học được giữ trên thiết bị này.</p>
               <form className="fields" onSubmit={login}>
-                <label className="field">Email
-                  <input name="email" type="email" maxLength={254} required autoComplete="username" />
-                </label>
-                <label className="field">Mật khẩu
-                  <input name="password" type="password" maxLength={1024} required autoComplete="current-password" />
-                </label>
-                <button className="primary" disabled={account.pending}>Đăng nhập</button>
+                <div className="login-pill">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M3 7l9 6 9-6"/></svg>
+                  <input aria-label="Email" placeholder="Email" name="email" type="email" maxLength={254} required autoComplete="username" />
+                </div>
+                <div className="login-pill">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
+                  <input aria-label="Mật khẩu" placeholder="Mật khẩu" name="password" type={visible ? 'text' : 'password'} maxLength={1024} required autoComplete="current-password" />
+                  <button type="button" aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onClick={() => setVisible(!visible)}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>{visible && <path d="M3 3l18 18"/>}</svg>
+                  </button>
+                </div>
+                {account.status && <div role="status">{account.status}</div>}
+                <label className="remember">Ghi nhớ đăng nhập<input name="remember" type="checkbox" role="switch" defaultChecked /></label>
+                <button className="primary login-submit" disabled={account.pending}>{account.pending ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
               </form>
             </>
           )}
-          <p role="status">{account.pending ? 'Đang xử lý…' : account.status}</p>
         </section>
         <section className="panel" aria-labelledby="settings-heading">
           <h2 id="settings-heading">Cài đặt</h2>
           <ThemeControl {...theme} />
+          <DailyGoal />
           <p><Link to="/quyen-du-lieu">Quyền dữ liệu</Link></p>
           <p><Link to="/components">Mẫu giao diện</Link></p>
         </section>

@@ -61,7 +61,7 @@ async function signIn(page: Page, accountId = owner, email = accountId === other
   ? 'p09-other@fixture.example.invalid' : 'p09@fixture.example.invalid') {
   await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
   await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Mật khẩu').fill('fixture-only')
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
   const login = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/login' && response.request().method() === 'POST')
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   const reply = await login

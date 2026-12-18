@@ -1,3 +1,4 @@
+import { Confetti } from './Daily'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { exerciseLabels, exerciseMode, exercises, grade, isNearAnswer, kanaFromRomaji, outcomeLabels, reviewRating, findContent } from '@htn/content'
@@ -30,7 +31,7 @@ function Feedback({ question, outcome, answer }: Result) {
   </div>
 }
 
-export function ExerciseScreen({ account, workspace, online }: { account: Account; workspace: Workspace; online: boolean }) {
+export function ExerciseScreen({ account, workspace, online, streak }: { streak: number; account: Account; workspace: Workspace; online: boolean }) {
   const [params, setParams] = useSearchParams()
   const { state } = workspace
   const draftId = params.get('nhap') ?? ''
@@ -222,10 +223,12 @@ export function ExerciseScreen({ account, workspace, online }: { account: Accoun
           <Link to="/on-tap">Về Ôn tập</Link></>
         : active ? <>
           <p>Câu {activeDraft.results.length + 1} / {ordered.length} · Bản {active.version}</p>
+          {!activeDraft.exam && activeDraft.answer.saved?.outcome.startsWith('correct_') &&
+            <span className="badge">⚡ Combo {activeDraft.results.length - activeDraft.results.map(r => r.outcome.startsWith('correct_')).lastIndexOf(false)}</span>}
           <QuestionScreen key={activeDraft.answer.id} question={active} exam={activeDraft.exam}
             initial={activeDraft.answer} pack={source!} workspace={workspace} record={account.recordExercise} persist={persistAnswer} />
         </> : activeDraft.results.length === activeDraft.questionIds.length ? <>
-          <h3>Kết quả phiên</h3>
+          <h3>Kết quả phiên</h3><span className="badge" key={streak}>🔥 {streak} ngày</span><Confetti />
           <p>{Object.entries(outcomeLabels).map(([key, label]) =>
             `${label} ${scoredResults?.filter(({ outcome }) => outcome === key).length ?? 0}`).join(' · ')}</p>
           {activeDraft.results.map((result, index) => {
@@ -352,6 +355,8 @@ function QuestionScreen({ question, exam, initial, pack, workspace, record, pers
     try {
       await persist(pending)
       await record(pending.submission.event)
+      window.dispatchEvent(new Event('htn-progress'))
+      if (!exam && final !== 'ungradable') navigator.vibrate?.(final === 'incorrect' ? [40, 40, 40] : 30)
       const updated = { ...pending, saved: pending.submission.result }
       await persist(updated, exam ? updated.saved : undefined)
       setNear(false)
@@ -369,7 +374,8 @@ function QuestionScreen({ question, exam, initial, pack, workspace, record, pers
     setStatus(playing ? '' : 'Thiết bị chưa có giọng tiếng Nhật ngoại tuyến.')
   }
 
-  if (saved) return <><p>{question.prompt}</p><Feedback {...saved} question={question} />
+  if (saved) return <><p>{question.prompt}</p><div className={saved.outcome === 'incorrect' ? 'shake' : saved.outcome === 'ungradable' ? '' : 'success'}>
+    <Feedback {...saved} question={question} /></div>
     <button type="button" className="primary" onClick={() => void persist(form, saved).catch(() => {})}>Tiếp tục</button></>
 
   const target = pack.entries.find((entry) => entry.senses.some((sense) => sense.unitId === question.unitId))

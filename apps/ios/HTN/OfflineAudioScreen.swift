@@ -305,7 +305,7 @@ struct OfflineAudioScreen: View {
                 }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
             }
-        }
+        }.studySurface()
         .navigationTitle("Playlist ngoại tuyến")
         .task { playlist = try? await model.audioStore?.active() }
     }

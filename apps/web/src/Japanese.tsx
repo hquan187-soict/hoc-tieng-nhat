@@ -1,3 +1,4 @@
+import { Ring } from './Daily'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -37,6 +38,13 @@ export function ComponentDemo() {
           {flipped ? 'Xem tiếng Nhật' : 'Xem nghĩa tiếng Việt'}
         </button>
       </section>
+      {['light', 'dark'].map(mode => <section className="panel demo" key={mode} data-theme={mode}>
+        <h2>{mode === 'light' ? 'Sáng' : 'Tối'}</h2>
+        <label className="field">Viên thuốc<input placeholder="Nhập câu trả lời" /></label>
+        <label className="remember">Bật nhắc học<input type="checkbox" role="switch" /></label>
+        <div className="actions"><button className="primary">Bắt đầu</button><button>Tiếp tục</button><button className="ghost">Bỏ qua</button>
+          <span className="badge">🔥 3 ngày</span><Ring done={12} goal={20} /><span className="toast">Đã lưu</span></div>
+      </section>)}
       <p><Link to="/ca-nhan">Về Cá nhân</Link></p>
     </>
   )

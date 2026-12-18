@@ -17,6 +17,7 @@ struct QuickReviewScreen: View {
                     }
                     if quick.finished {
                         Section("Kết quả") {
+                            Text("🔥 \(DailyProgress(model.projection).streak) ngày").bold()
                             Text("\(quick.position) lượt đã lưu trên iPhone.")
                             Text("\(model.reviews?.pending.count ?? 0) lượt chờ đồng bộ.")
                             Button("Kết thúc") { dismiss() }
@@ -43,7 +44,8 @@ struct QuickReviewScreen: View {
                     }
                 }
                 if !model.studyStatus.isEmpty { Text(model.studyStatus).foregroundStyle(.secondary) }
-            }
+            }.studySurface()
+            .overlay { if model.quick?.finished == true { Celebration(message: nil) } }
             .navigationTitle("Ôn nhanh")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Để sau") { dismiss() } }
@@ -106,6 +108,6 @@ struct OfflineStarter: View {
                 Text("架空猫 nghĩa là gì?")
                 DisclosureGroup("Xem nghĩa") { Text("Mèo tưởng tượng.") }
             }
-        }.navigationTitle("Kiến thức")
+        }.studySurface().navigationTitle("Kiến thức")
     }
 }

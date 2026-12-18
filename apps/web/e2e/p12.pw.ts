@@ -192,7 +192,7 @@ test('two offline browsers converge after disjoint edits, preserve conflicts, an
     await connectFixture(page)
     await page.goto('/ca-nhan')
     await page.getByLabel('Email').fill('p12@fixture.example.invalid')
-    await page.getByLabel('Mật khẩu').fill('fixture-only')
+    await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
     await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
     await page.getByRole('link', { name: 'Ghi chú', exact: true }).click()

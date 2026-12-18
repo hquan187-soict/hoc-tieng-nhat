@@ -29,8 +29,11 @@ struct AccountScreen: View {
     @State private var password = ""
     @State private var visible = false
     @Environment(\.colorScheme) private var scheme
-    private var accent: Color { scheme == .dark ? Color(rgb: Theme.dark.action) : Color(red: 0.14, green: 0.40, blue: 0.70) }
-    private var canvas: Color { scheme == .dark ? Color(rgb: 0x171a18) : Color(rgb: 0xf2f7fd) }
+    @AppStorage("htn-goal") private var goal = 20
+    private var palette: Theme { scheme == .dark ? .dark : .light }
+    private var accent: Color { Color(rgb: palette.action) }
+    private var muted: Color { Color(rgb: palette.muted) }
+    private var canvas: Color { Color(rgb: palette.canvas) }
 
     private func pill(_ icon: String, @ViewBuilder field: () -> some View) -> some View {
         HStack(spacing: 12) {
@@ -47,15 +50,15 @@ struct AccountScreen: View {
             Text("Chào bạn!").font(.title.bold())
             Text(model.session?.ownerId == "guest" ? "Đăng nhập để đồng bộ lượt học trên các thiết bị."
                  : "Đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến.")
-                .foregroundStyle(.secondary).font(.subheadline).multilineTextAlignment(.center)
+                .foregroundStyle(muted).font(.subheadline).multilineTextAlignment(.center)
             pill("envelope") {
-                TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress)
+                TextField("Email", text: $email, prompt: Text("Email").foregroundColor(muted)).textContentType(.username).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             pill("lock") {
                 Group {
-                    if visible { TextField("Mật khẩu", text: $password) }
-                    else { SecureField("Mật khẩu", text: $password) }
+                    if visible { TextField("Mật khẩu", text: $password, prompt: Text("Mật khẩu").foregroundColor(muted)) }
+                    else { SecureField("Mật khẩu", text: $password, prompt: Text("Mật khẩu").foregroundColor(muted)) }
                 }.textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button { visible.toggle() } label: {
                     Image(systemName: visible ? "eye.slash" : "eye").frame(width: 44, height: 44)
@@ -72,7 +75,7 @@ struct AccountScreen: View {
             } label: {
                 if model.connecting { ProgressView().accessibilityLabel("Đang đăng nhập") }
                 else { Text("Đăng nhập") }
-            }.buttonStyle(LoginStyle(accent: accent))
+            }.buttonStyle(ActionStyle())
                 .disabled(!model.online || email.isEmpty || password.isEmpty)
         }.padding(.vertical, 8)
     }
@@ -87,7 +90,7 @@ struct AccountScreen: View {
                             Text(model.owner?.email ?? "Tài khoản học").font(.headline).lineLimit(1).truncationMode(.middle)
                             Text(model.online ? model.syncStatus : "Ngoại tuyến").font(.subheadline)
                             Button("Đồng bộ ngay") { Task { await model.synchronize() } }
-                                .buttonStyle(.borderedProminent).tint(scheme == .dark ? .green.opacity(0.4) : accent)
+                                .buttonStyle(ActionStyle())
                                 .disabled(!model.online)
                             Button("Đăng xuất") { Task { await model.logout() } }.buttonStyle(.bordered)
                         }.frame(maxWidth: .infinity)
@@ -106,6 +109,7 @@ struct AccountScreen: View {
                     Picker("Giao diện", selection: $theme) {
                         ForEach(DeviceTheme.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    Stepper("Mục tiêu ngày · \(goal) thẻ", value: $goal, in: 1...9999)
                     NavigationLink("Mẫu giao diện") { FoundationPreview() }
                 }
             }.scrollContentBackground(.hidden).background(canvas).tint(accent).navigationTitle("Cá nhân")
@@ -113,8 +117,8 @@ struct AccountScreen: View {
     }
 }
 
-private struct LoginStyle: ButtonStyle {
-    let accent: Color
+struct ActionStyle: ButtonStyle {
+    private var accent: Color { Color(rgb: (scheme == .dark ? Theme.dark : .light).action) }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.isEnabled) private var enabled
@@ -126,7 +130,7 @@ private struct LoginStyle: ButtonStyle {
             .foregroundStyle(scheme == .dark ? Color.black : .white)
             .background(accent, in: Capsule())
             .background(Capsule().fill(accent.opacity(0.45)).offset(y: down ? 1 : 4))
-            .offset(y: down ? 3 : 0).opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.84)
+            .offset(y: down ? 3 : 0).opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.96)
             .animation(reduce ? .easeOut(duration: 0.12) : .snappy, value: configuration.isPressed)
     }
 }
@@ -151,35 +155,15 @@ private struct FoundationPreview: View {
                 }
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
                 Button(showMeaning ? "Xem tiếng Nhật" : "Xem nghĩa tiếng Việt") {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showMeaning.toggle() }
                 }
-                .buttonStyle(FoundationActionStyle())
+                .buttonStyle(ActionStyle())
             }
             .padding()
         }
         .navigationTitle("Mẫu giao diện")
-    }
-}
-
-private struct FoundationActionStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func makeBody(configuration: Configuration) -> some View {
-        let theme: Theme = colorScheme == .dark ? .dark : .light
-        configuration.label
-            .fontWeight(.semibold)
-            .foregroundStyle(Color(rgb: theme.onAction))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .background(Color(rgb: theme.action), in: RoundedRectangle(cornerRadius: 12))
-            .overlay {
-                if configuration.isPressed {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color(rgb: theme.onAction), lineWidth: 2)
-                }
-            }
     }
 }
 

@@ -44,7 +44,7 @@ struct MemoryScreen: View {
                         }
                     }
                 }
-            }
+            }.studySurface()
             .navigationTitle("Ôn tập")
             .onChange(of: model.projection?.config.retention, initial: true) { _, value in
                 retention = Int(((value ?? 0.9) * 100).rounded())
@@ -95,7 +95,7 @@ struct MemoryScreen: View {
                     Text(historyLabel(event))
                 }
             }
-        }
+        }.studySurface()
         .navigationTitle(unit.memoryUnitId)
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { accountRequest, apiOrigin, type OwnerSession } from './auth'
+import { accountRequest, apiOrigin, clearLogin, type OwnerSession } from './auth'
 import type { MockRelease } from './jlpt'
 
 type Reference = { id: string; bytes: number; sha256: string }
@@ -49,6 +49,7 @@ export function Recording({ owner, release, id }: { owner: OwnerSession; release
       const response = await fetch(apiOrigin() + '/api/v1/content-v2/' + release.version + '/audio/' + id, {
         headers: { Authorization: 'Bearer ' + owner.accessToken }, redirect: 'error', cache: 'no-store', signal: controller.signal,
       })
+      if (response.status === 401) clearLogin(owner)
       const data = await response.arrayBuffer()
       if (!response.ok || data.byteLength !== ref.bytes || await digest(data) !== ref.sha256) throw Error('INVALID_AUDIO')
       if (controller.signal.aborted) return

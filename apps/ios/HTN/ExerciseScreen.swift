@@ -161,7 +161,7 @@ private struct ExerciseReview: View {
             } else {
                 Text(loading ? "Đang tải câu hỏi…" : owner == nil ? "Đăng nhập để tải câu hỏi đúng phiên bản." : "Chưa tải được câu hỏi đúng phiên bản.")
             }
-        }
+        }.studySurface()
         .navigationTitle("Xem lại câu đã làm")
         .task {
             let local = try? await content?.archived(version: attempt.version)
@@ -223,7 +223,8 @@ private struct ExerciseSession: View {
             if results.count < questions.count {
                 let exercise = questions[results.count]
                 Section("Câu \(results.count + 1) / \(questions.count) · Bản \(exercise.version)") {
-                    ExerciseForm(exercise: exercise, exam: exam, record: record) { results.append($0) }
+                    ExerciseForm(exercise: exercise, exam: exam, record: record,
+                                 combo: results.reversed().prefix { $0.outcome == .correctIndependent || $0.outcome == .correctAssisted }.count) { results.append($0) }
                         .id(exercise.id)
                 }
             } else {
@@ -231,6 +232,7 @@ private struct ExerciseSession: View {
                     .union(model.pack?.invalidQuestionRevisions ?? [])
                 let scored = results.filter { !invalid.contains($0.exercise.id) }
                 Section("Kết quả phiên") {
+                    Text("🔥 \(DailyProgress(model.projection).streak) ngày").bold()
                     ForEach([SyncReviewEvent.Outcome.correctIndependent, .correctAssisted, .incorrect, .ungradable], id: \.self) { outcome in
                         Text("\(outcome.title) \(scored.filter { $0.outcome == outcome }.count)")
                     }
@@ -244,7 +246,8 @@ private struct ExerciseSession: View {
                     Button("Về Bài tập") { dismiss() }
                 }.task { await model.finishStudy() }
             }
-        }
+        }.studySurface()
+        .overlay { if results.count == questions.count { Celebration(message: nil) } }
         .navigationTitle(exam ? "Làm đề luyện" : "Luyện tập")
     }
 }
@@ -273,6 +276,9 @@ private struct ExerciseForm: View {
     let exercise: Exercise
     let exam: Bool
     let record: ExerciseRecorder
+    let combo: Int
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var flash = false
     let next: (ExerciseResult) -> Void
 
     @State private var text = ""
@@ -302,8 +308,13 @@ private struct ExerciseForm: View {
     var body: some View {
         Text(exercise.prompt)
         if let feedback {
+            let correct = feedback.outcome == .correctIndependent || feedback.outcome == .correctAssisted
+            if correct { Text("⚡ Combo \(combo + 1)").bold() }
             ExerciseFeedback(exercise: exercise, outcome: feedback.outcome, answer: feedback.answer)
-            Button("Tiếp tục") { next(feedback) }.buttonStyle(.borderedProminent)
+                .background(correct && !flash ? Color.green.opacity(0.25) : .clear)
+                .offset(x: !reduce && !flash && feedback.outcome == .incorrect ? 10 : 0)
+                .onAppear { withAnimation(reduce ? .easeOut : .spring(duration: 0.5, bounce: 0.65)) { flash = true } }
+            Button("Tiếp tục") { next(feedback) }.buttonStyle(ActionStyle())
         } else {
             if let recording = exercise.recording {
                 ExerciseRecordingView(recording)
@@ -337,7 +348,7 @@ private struct ExerciseForm: View {
                 } else {
                     Text(answerLabel)
                     CompositionField(text: $text, composing: $composing, label: answerLabel) { submit() }
-                        .frame(minHeight: 44)
+                        .padding(.horizontal).frame(minHeight: 44).overlay(Capsule().stroke(.secondary))
                         .onChange(of: text) { near = false }
                     if question.kind != .jpVN { Toggle("Đổi romaji sang kana", isOn: $romaji) }
                     if romaji && !text.isEmpty {
@@ -356,7 +367,7 @@ private struct ExerciseForm: View {
                 Button("Ghi là chưa đúng") { submit(.incorrect) }
             }
             Button(pending == nil ? "Nộp" : "Thử lưu lại") { submit() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ActionStyle())
                 .disabled(busy || !canSubmit)
             if exam && exercise.isTextChoice {
                 Button("Bỏ qua câu") { submit(.skipped, skipping: true) }
@@ -395,6 +406,9 @@ private struct ExerciseForm: View {
                 let choice = exam && exercise.isTextChoice
                     ? try LocalExamChoice(event: event, exercise: exercise, answer: result.answer) : nil
                 try await record(event, choice)
+                if !exam && result.outcome != .ungradable {
+                    UINotificationFeedbackGenerator().notificationOccurred(result.outcome == .incorrect ? .error : .success)
+                }
                 feedback = result
                 if exam { next(result) }
             } catch {
@@ -414,7 +428,7 @@ private struct CompositionField: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
-        field.borderStyle = .roundedRect
+        field.borderStyle = .none
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
         field.returnKeyType = .go

@@ -1,3 +1,6 @@
+import { Ring, type useDaily } from './Daily'
+import { nextLesson } from './Curriculum'
+import { curriculumEntries, kana } from './curriculum-model'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { ContentPack } from '@htn/content'
@@ -12,8 +15,9 @@ type Account = ReturnType<typeof useAccount>
 type Panel = Workspace['state']['panels'][number]
 const labels: Record<Panel, string> = { plan: 'Kế hoạch hôm nay', drafts: 'Bài dang dở', progress: 'Tiến độ và điểm yếu' }
 
-export function Today({ workspace, account, online }: { workspace: Workspace; account: Account; online: boolean }) {
-  const [memory, setMemory] = useState<Awaited<ReturnType<Account['memory']>>['memory']>()
+export function Today({ daily, workspace, account, online }: { daily: ReturnType<typeof useDaily>; workspace: Workspace; account: Account; online: boolean }) {
+  const { memory, due, done, goal, streak, now } = daily
+  const hour = now.getHours()
   const [studyNames, setStudyNames] = useState<Record<string, string>>({})
   const [pack, setPack] = useState<ContentPack | null>()
   const [planError, setPlanError] = useState(false)
@@ -40,7 +44,6 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
   useEffect(() => {
     let current = true
     setPlanError(false)
-    account.memory().then(({ memory }) => { if (current) setMemory(memory) }, () => { if (current) setPlanError(true) })
     if (online && account.owner) loadPack(account.owner).then((pack) => {
       if (!current) return
       setPack(pack ?? null)
@@ -61,8 +64,20 @@ export function Today({ workspace, account, online }: { workspace: Workspace; ac
     })
   }
 
+  const level = state.level ?? 'N5'
+  const next = nextLesson(curriculumEntries(pack?.entries ?? [], level, 'jlpt'), state.completedUnits ?? {}, state.skippedUnits ?? [])
+  const lesson = kana.find(item => item.id === next?.id)?.name ?? pack?.entries.find(item => item.id === next?.id)?.text
   return <>
-    <h1>Hôm nay</h1>
+    <div className="welcome"><h1>Hôm nay</h1>
+      <span>{hour < 11 ? 'Chào buổi sáng' : hour < 14 ? 'Chào buổi trưa' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'}! {hour < 18 ? '☀️' : '🌙'}</span>
+    </div>
+    <div className="metrics">
+      <div className="panel">Thẻ cần ôn<strong>{due}</strong><Link className="primary" to="/on-tap">Ôn ngay</Link></div>
+      <div className="panel">Chuỗi ngày<strong key={streak}>🔥 {streak}</strong><small>{streak ? 'ngày liên tiếp' : 'Bắt đầu hôm nay'}</small></div>
+      <div className="panel">Mục tiêu ngày<Ring done={done} goal={goal} /></div>
+    </div>
+    <Link className="lesson" to="/lo-trinh"><b lang="ja">{lesson === 'Hiragana' ? 'あ' : lesson === 'Katakana' ? 'ア' : '学'}</b>
+      <span>Bài tiếp theo · {level}<strong>{lesson ?? 'Xem lộ trình'}</strong></span><span aria-hidden="true">→</span></Link>
     <div className="today-panels">
       {state.panels.map((panel, index) => <section className={panel === 'plan' ? 'plan' : 'panel'} key={panel}
         aria-labelledby={`today-${panel}`} onDragOver={(event) => { if (dragged) event.preventDefault() }}

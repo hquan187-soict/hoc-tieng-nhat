@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { accountRequest, apiOrigin, readSession } from './auth'
+import { accountRequest, apiOrigin, clearLogin, hasSavedSession, resumeSession, startSession } from './auth'
 import { replayMemory } from '@htn/fsrs'
 import { DEFAULT_SCHEDULER_ID, isObject, isUuid } from '@htn/contracts'
 import type { ReviewEvent } from '@htn/contracts'
@@ -10,6 +10,13 @@ import type { SyncSession } from './sync-store'
 import { purgeWorkspace } from './workspace'
 
 export function useAccount() {
+  const [restoring, setRestoring] = useState(hasSavedSession)
+  useEffect(() => {
+    if (!restoring) return
+    void resumeSession().then(session => session && activate(session))
+      .catch(() => setStatus('Chưa khôi phục được phiên. Hãy kiểm tra kết nối hoặc đăng nhập lại.'))
+      .finally(() => setRestoring(false))
+  }, [])
   const [owner, setOwner] = useState<OwnerSession>()
   const [status, setStatus] = useState('')
   const [pending, setPending] = useState(false)
@@ -31,6 +38,7 @@ export function useAccount() {
 
   function forgetSession(id: string) {
     if (local.current?.session.ownerId === id) {
+      clearLogin()
       local.current.store.close()
       local.current = undefined
       setRetry(false)
@@ -80,6 +88,7 @@ export function useAccount() {
     if (!target) return
     try {
       const code = await importGuest(target.store, target.session, { accessToken: session.accessToken, apiOrigin: apiOrigin() })
+      if (code === 401) clearLogin(session)
       if (code !== 200) throw new Error('Guest import did not complete')
       setRetry(false)
     } catch {
@@ -88,14 +97,14 @@ export function useAccount() {
     }
   }
 
-  async function signIn(email: string, password: string, register = false) {
+  async function signIn(email: string, password: string, remember = true) {
     await run(async () => {
       let session: OwnerSession
       try {
-        session = readSession(await accountRequest(register ? 'auth/register' : 'auth/login', undefined, { email, password }))
+        session = startSession(await accountRequest('auth/login', undefined, { email, password }), remember)
+        session.email ??= email
       } catch {
-        setStatus(register ? 'Chưa kích hoạt được lời mời. Kiểm tra trạng thái đăng ký rồi thử lại.'
-          : 'Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
+        setStatus('Đăng nhập chưa thành công. Kiểm tra thông tin và kết nối rồi thử lại.')
         return
       }
       if (session.access === 'needs_mfa') {
@@ -140,6 +149,7 @@ export function useAccount() {
         target.store.close()
         local.current = undefined
       }
+      clearLogin()
       setOwner(undefined)
       setRetry(false)
       try {
@@ -151,9 +161,19 @@ export function useAccount() {
   }
 
   return {
-    owner, status, pending, retry, signIn, signOut, activate, confirmDeletion,
+    restoring, owner, status, pending, retry, signIn, signOut, activate, confirmDeletion,
     cleanupNeeded: Boolean(cleanupOwner), deletionConfirmed,
     retryDeletionCleanup: () => cleanupOwner ? eraseLocal(cleanupOwner) : Promise.resolve(),
+    syncNow: () => run(async () => {
+      if (!owner || !local.current) return
+      try {
+        const { store, session } = local.current
+        const code = await syncOnce(store, session, { accessToken: owner.accessToken, apiOrigin: apiOrigin() })
+        if (code === 401) clearLogin(owner)
+        window.dispatchEvent(new Event('htn-progress'))
+        setStatus(code === 200 ? 'Đã cập nhật lịch sử.' : 'Chưa đồng bộ được. Hãy kiểm tra phiên đăng nhập.')
+      } catch { setStatus('Chưa đồng bộ được. Lượt học vẫn được giữ trên máy.') }
+    }),
     async localReviews() {
       const target = await exerciseStore()
       return target.store.read(target.session)
@@ -186,6 +206,8 @@ export function useAccount() {
       const status = owner && refresh ? await syncOnce(target.store, target.session, {
         accessToken: owner.accessToken, apiOrigin: apiOrigin(),
       }) : 200
+      if (status === 401 && owner) clearLogin(owner)
+      if (refresh) window.dispatchEvent(new Event('htn-progress'))
       const { journal, pending: queued } = await target.store.read(target.session)
       const memory = await replayMemory(journal, queued.filter(({ rejection }) => !rejection).map(({ event }) => event), Date.now())
       return { memory, status }

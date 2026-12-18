@@ -8,6 +8,14 @@ import { curriculumEntries, kana, levels, paths } from './curriculum-model'
 import type { Path } from './curriculum-model'
 import type { Workspace } from './workspace'
 
+export function nextLesson(units: ReturnType<typeof curriculumEntries>, completed: Record<string, boolean>, skipped: string[]) {
+  return [
+    ...kana.map(({ id }) => ({ id, optional: false, requires: undefined, missingPrerequisite: false })),
+    ...units.map(({ entry, ...unit }) => ({ id: entry.id, ...unit })),
+  ].find(({ id, optional, requires, missingPrerequisite }) =>
+    !optional && completed[id] !== true && !skipped.includes(id) && !missingPrerequisite && (!requires || completed[requires]))
+}
+
 export function Curriculum({ workspace, online, owner }: { owner: OwnerSession | undefined; workspace: Workspace; online: boolean }) {
   const [path, setPath] = useState<Path>('jlpt')
   const [pack, setPack] = useState<ContentPack>()
@@ -30,11 +38,7 @@ export function Curriculum({ workspace, online, owner }: { owner: OwnerSession |
   const entries = online ? pack?.entries ?? [] : []
   const units = curriculumEntries(entries, level, path)
   const groups = [...new Set(units.map(({ group }) => group))]
-  const suggested = [
-    ...kana.map(({ id }) => ({ id, optional: false, requires: undefined, missingPrerequisite: false })),
-    ...units.map(({ entry, ...unit }) => ({ id: entry.id, ...unit })),
-  ].find(({ id, optional, requires, missingPrerequisite }) =>
-    !optional && completed[id] !== true && !skipped.includes(id) && !missingPrerequisite && (!requires || completed[requires]))
+  const suggested = nextLesson(units, completed, skipped)
   const bank = pack && online ? exercises(pack) : []
   const practice = (ids: string[], label: string, format?: 'diagnostic' | 'lesson') => {
     const candidates = ids.filter((id) => units.some(({ entry }) => entry.id === id &&

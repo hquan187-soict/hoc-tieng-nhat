@@ -100,7 +100,7 @@ test('E05-01 every fixture exercise kind saves and reopens the matching revision
 async function reopenOwnerDraft(page: import('@playwright/test').Page) {
   await page.getByRole('link', { name: 'Đăng nhập để mở bản nháp của tài khoản' }).click()
   await page.getByLabel('Email').fill('learner@fixture.example.invalid')
-  await page.getByLabel('Mật khẩu').fill('fixture-only')
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
 }
 

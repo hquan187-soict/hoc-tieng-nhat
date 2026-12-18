@@ -1,3 +1,4 @@
+import { Confetti, useDaily } from './Daily'
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { searchKey } from '@htn/content'
@@ -25,17 +26,25 @@ import { useWorkspace } from './workspace'
 const sections = [
   { path: '/', label: 'Hôm nay' },
   { path: '/hoc', label: 'Học' },
-  { path: '/luyen-jlpt', label: 'Luyện JLPT' },
-  { path: '/lo-trinh', label: 'Lộ trình' },
   { path: '/on-tap', label: 'Ôn tập' },
   { path: '/kham-pha', label: 'Khám phá' },
+  { path: '/luyen-jlpt', label: 'Luyện JLPT' },
   { path: '/ghi-chu', label: 'Ghi chú' },
-  { path: '/bo-the', label: 'Bộ thẻ' },
-  { path: '/lich-hoc', label: 'Lịch học' },
   { path: '/thong-ke', label: 'Thống kê' },
   { path: '/ca-nhan', label: 'Cá nhân' },
+  { path: '/lo-trinh', label: 'Lộ trình' },
+  { path: '/bo-the', label: 'Bộ thẻ' },
+  { path: '/lich-hoc', label: 'Lịch học' },
   { path: '/lien-he', label: 'Liên hệ' },
   { path: '/trang-thai', label: 'Trạng thái' },
+]
+const icons = [
+  'M3 11 12 3l9 8v10h-6v-7H9v7H3Z', 'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l3 2', 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-3 5-5 3 3-5Z',
+  'M6 3h12v18H6ZM9 8h6M9 13l2 2 4-4','M4 20l1-5L17 3l4 4L9 19ZM14 6l4 4',
+  'M4 20v-7M12 20V4M20 20V9','M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+  'M3 6h14a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h14','M7 3h14v14H7ZM3 7v14h14',
+  'M3 6h18v15H3ZM3 11h18M8 3v5M16 3v5','M3 5h18v14H3ZM3 5l9 8 9-8','M2 12h6l3-8 4 16 2-8h5',
 ]
 
 function useOnline() {
@@ -112,6 +121,7 @@ function SearchPalette({ online, trigger, onClose, owner }: { owner: ReturnType<
 export function App() {
   const account = useAccount()
   const theme = useTheme()
+  if (account.restoring) return <main role="status">Đang khôi phục phiên…</main>
   if (account.owner?.access === 'needs_mfa') {
     return <main id="main">
       <AdminScreen account={account} />
@@ -124,6 +134,7 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
   const workspace = useWorkspace(account.owner?.ownerId.toLowerCase() ?? 'guest')
   const online = useOnline()
   const location = useLocation()
+  const daily = useDaily(account, location.key)
   const [focus, setFocus] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [palette, setPalette] = useState(false)
@@ -163,11 +174,12 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
     <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
     <header className="masthead">
       <Link className="brand" to="/"><span lang="ja" aria-hidden="true">日</span>Học Tiếng Nhật</Link>
+      <div className="badges"><span className="badge">🔥 {daily.streak} ngày</span><Link className="badge" to="/on-tap">{daily.due} cần ôn</Link></div>
       <div className="workspace-toolbar" aria-label="Công cụ workspace">
         {!focused && <button type="button" aria-controls="workspace-navigation" aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}>{collapsed ? 'Mở điều hướng' : 'Thu gọn điều hướng'}</button>}
+          onClick={() => setCollapsed(!collapsed)}><span aria-hidden="true">☰</span><span className="sr">{collapsed ? 'Mở điều hướng' : 'Thu gọn điều hướng'}</span></button>}
         {!inQuestion && <button ref={paletteButton} type="button" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPalette(true)}>
-          Tìm trang hoặc kiến thức <kbd>Ctrl / ⌘ K</kbd></button>}
+          <span aria-hidden="true">⌕</span><span className="sr">Tìm trang hoặc kiến thức</span> <kbd>Ctrl / ⌘ K</kbd></button>}
         {studying && <button type="button" aria-pressed={focused} onClick={() => setFocus(!focused)}>
           {focused ? 'Thoát tập trung' : 'Chế độ tập trung'}</button>}
         {!focused && <Link to={account.owner ? '/on-tap' : '/ca-nhan'}>Đồng bộ</Link>}
@@ -177,11 +189,11 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
     {workspace.failed && <p className="workspace-message" role="status">Chưa lưu được dữ liệu workspace trên máy.</p>}
     <div className={focused || collapsed ? 'workspace workspace-wide' : 'workspace'}>
       <nav id="workspace-navigation" aria-label="Điều hướng chính" hidden={focused || collapsed}>
-        {sections.map(({ path, label }) => <NavLink key={path} to={path} end={path !== '/kham-pha' && path !== '/hoc'}>{label}</NavLink>)}
+        {sections.map(({ path, label }, i) => <NavLink key={path} to={path} end={path !== '/kham-pha' && path !== '/hoc'}><svg aria-hidden="true" viewBox="0 0 24 24"><path d={icons[i]} /></svg>{label}</NavLink>)}
       </nav>
       <main id="main" tabIndex={-1}>
         <Routes>
-          <Route path="/" element={<Today account={account} workspace={workspace} online={online} />} />
+          <Route path="/" element={<Today daily={daily} account={account} workspace={workspace} online={online} />} />
           <Route path="/ca-nhan" element={<AccountScreen account={account} theme={theme} />} />
           <Route path="/lien-he" element={<Contact key={location.search + (account.owner?.ownerId ?? 'guest')} owner={account.owner} />} />
           <Route path="/trang-thai" element={<ServiceStatus />} />
@@ -208,11 +220,12 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
           <Route path="/on-tap" element={<MemoryScreen account={account} workspace={workspace} online={online} />} />
           <Route path="/luyen-jlpt" element={<JLPTScreen owner={account.owner} key={account.owner?.ownerId ?? 'guest'} workspace={workspace} />} />
           <Route path="/hoc/ky-nang" element={<Skills key={account.owner?.ownerId} owner={account.owner} />} />
-          <Route path="/hoc" element={<ExerciseScreen account={account} workspace={workspace} online={online} />} />
+          <Route path="/hoc" element={<ExerciseScreen streak={daily.streak} account={account} workspace={workspace} online={online} />} />
           <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />
         </Routes>
       </main>
     </div>
+    {daily.celebrate && <><Confetti /><div role="status" className="toast">🎉 Bạn đã đạt mục tiêu ngày!</div></>}
     {palette && <SearchPalette owner={account.owner} online={online} trigger={() => paletteButton.current} onClose={() => setPalette(false)} />}
   </>
 }

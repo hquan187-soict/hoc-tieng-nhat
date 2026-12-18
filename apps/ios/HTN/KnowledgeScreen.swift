@@ -89,7 +89,7 @@ struct KnowledgeScreen: View {
                         }
                     }
                 }
-            }
+            }.studySurface()
             .searchable(text: $query, prompt: "Kana, romaji hoặc tiếng Việt")
             .navigationTitle("Học")
             .confirmationDialog("Kiểm tra và cài gói mới?", isPresented: $confirmUpdate) {
@@ -135,7 +135,7 @@ private struct PackDocument: FileDocument {
     }
 }
 
-private struct KnowledgeDetail: View {
+struct KnowledgeDetail: View {
     let entry: KnowledgeEntry
     let entries: [KnowledgeEntry]
 
@@ -164,7 +164,7 @@ private struct KnowledgeDetail: View {
                 Text(entry.source.attribution + " · " + entry.source.license)
                 Text(entry.source.url).foregroundStyle(.secondary)
             }
-        }
+        }.studySurface()
         .navigationTitle(entry.text)
     }
 }
