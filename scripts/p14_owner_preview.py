@@ -18,7 +18,7 @@ from check_p15_owner import wait_for_port
 from drill_p09_backup import (ROOT, NEW_SESSION, OTHER, OTHER_SESSION, capture, database,
                               owner_rows, sql, sql_json, user_rows)
 from p15.owner_rpc import upstream
-from p14_lookup import lookup
+from p14_lookup import kanji_projection, lookup
 
 WEB = ROOT / 'apps/web'
 DATA = ROOT / 'build/p14-m2-42ab685/app90-r1'
@@ -59,7 +59,9 @@ def run(mode, expanded=False, trial=False):
         payload = samples()
     if expanded:
         rows = lookup(DATA.parent / 'preview01', json.loads(payload))
-        payload = json.dumps(rows, ensure_ascii=False).encode()
+        payload = json.dumps(kanji_projection(rows, DATA.parent), ensure_ascii=False).encode()
+        if sha256(payload).hexdigest() != '742333433e6f9bff14ac7d4a183a9de3f49b6cb8604e9ebf82dc25b1942809dd':
+            raise ValueError('Unexpected local reading projection')
         print('Read-only lookup', len(rows), sha256(payload).hexdigest())
     for port in (5173, 8787):
         wait_for_port(port)

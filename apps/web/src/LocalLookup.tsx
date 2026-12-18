@@ -7,9 +7,17 @@ type Credit = { publisher: string; license: string; url: string; version: string
 type Sample = {
   id: string; level: string; kind: 'vocabulary' | 'kanji'; text: string; reading: string; meaningVi: string
   readings?: string[]
+  readingXmlSha256?: string
   source: Credit
   levelSource: Partial<Credit> & { classification: 'internal' | 'community'; readingSource?: string }
   overlay?: { example: string; note: string }
+}
+
+function readingLabel(raw: string) {
+  const kana = raw.replace('.', '')
+  if (raw.startsWith('-')) return kana + ' (hậu tố)'
+  if (raw.endsWith('-')) return kana + ' (tiền tố)'
+  return kana
 }
 
 export default function LocalLookup({ owner }: { owner: OwnerSession }) {
@@ -37,7 +45,8 @@ export default function LocalLookup({ owner }: { owner: OwnerSession }) {
   if (!result.rows) return <p role="alert">Không thể xem mẫu. Hãy kiểm tra phiên đăng nhập và mở lại trang.</p>
   const needle = searchKey(query)
   const hits = result.rows.filter(row => (!level || row.level === level) && (!kind || row.kind === kind)
-    && searchKey([row.id, row.text, row.reading, ...(row.readings ?? []), row.meaningVi].join(' ')).includes(needle))
+    && searchKey([row.id, row.text, row.reading, ...(row.readings ?? []),
+      ...(row.readingXmlSha256 ? row.readings?.map(r => r.replace('.', '')) ?? [] : []), row.meaningVi].join(' ')).includes(needle))
   const limit = 90
   const start = page * limit
   return <section className="local-lookup">
@@ -66,11 +75,19 @@ export default function LocalLookup({ owner }: { owner: OwnerSession }) {
         <small>{row.level} · {row.kind === 'kanji' ? 'Kanji' : 'Từ vựng'} · {label.classification === 'internal' ? 'Nội bộ' : 'Cộng đồng'}</small>
         <h2 lang="ja">{row.text} <span>{row.reading}</span></h2>
         <p>{row.meaningVi}</p>
-        {!!others?.length && <details><summary>Âm khác trong nguồn</summary><bdi lang="ja">{others.join('、')}</bdi></details>}
+        {!!others?.length && <details>
+          <summary>Âm khác trong nguồn</summary>
+          {row.readingXmlSha256 ? <>
+            <bdi>{others.map(readingLabel).join('、')}</bdi>
+            {others.some(r => r.includes('.')) && <p>Dấu chấm ngăn phần kana viết sau chữ Hán (okurigana).</p>}
+            <small>KANJIDIC2 · <bdi lang="ja">{others.join('、')}</bdi></small>
+          </> : <bdi lang="ja">{others.join('、')}</bdi>}
+        </details>}
         {row.overlay && <aside><bdi lang="ja">{row.overlay.example}</bdi><br />{row.overlay.note}</aside>}
         <details><summary>{source.publisher} · {source.license}</summary>
           <p>{row.id} · {source.version} · {source.url}</p>
           <p>Nguồn cấp · {label.publisher ?? 'Dự án'} · {label.version} {label.license} {label.url}</p>
+          {row.readingXmlSha256 && <small>Âm đối chiếu KANJIDIC2 · SHA-256 XML {row.readingXmlSha256}</small>}
           {label.readingSource === 'jmdict' && <p>Âm đối chiếu từ JMdict</p>}
           <details><summary>Dữ liệu nguồn gốc trước biên tập</summary>
             <pre>{JSON.stringify({ source, levelSource: label }, null, 2)}</pre>

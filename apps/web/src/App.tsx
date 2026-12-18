@@ -22,6 +22,10 @@ import { contentLogin, loadPack, searchPaletteEntries } from './content'
 import { useAccount } from './use-account'
 import { useWorkspace } from './workspace'
 
+// Only the isolated dev runner serves this synthetic set.
+const LocalMock = import.meta.env.DEV && import.meta.env.MODE === 'p14-demo' &&
+  window.location.hostname === '127.0.0.1' ? lazy(() => import('./LocalMock')) : null
+
 const LocalLookup = import.meta.env.MODE === 'p14-owner' && window.location.origin === 'http://127.0.0.1:5173'
   ? lazy(() => import('./LocalLookup')) : null
 
@@ -209,7 +213,9 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
           <Route path="/lich-hoc" element={<StudyCalendar account={account} workspace={workspace} />} />
           <Route path="/lo-trinh" element={<Curriculum owner={account.owner} workspace={workspace} online={online} />} />
           <Route path="/on-tap" element={<MemoryScreen account={account} workspace={workspace} online={online} />} />
-          <Route path="/luyen-jlpt" element={<JLPTScreen key={account.owner?.ownerId ?? 'guest'} workspace={workspace} />} />
+          <Route path="/luyen-jlpt" element={LocalMock && account.owner?.access === 'owner'
+            ? <Suspense fallback={<p>Đang mở đề giả…</p>}><LocalMock owner={account.owner} workspace={workspace} /></Suspense>
+            : <JLPTScreen key={account.owner?.ownerId ?? 'guest'} workspace={workspace} />} />
           <Route path="/hoc/ky-nang" element={<Skills />} />
           <Route path="/hoc" element={<ExerciseScreen account={account} workspace={workspace} online={online} />} />
           <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về Hôm nay</Link></>} />

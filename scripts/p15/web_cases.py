@@ -1,5 +1,4 @@
-"""Construct a separate P15 Playwright suite from pinned P09 assertions, in a disposable checkout."""
-from hashlib import sha256
+"""Run the shared owner-aware Playwright suite, in a disposable checkout."""
 import json
 import os
 import subprocess
@@ -9,30 +8,6 @@ from drill_p09_backup import (
     ROOT, OWNER, OTHER, OTHER_DEVICE, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION,
     claims, event, push, sql,
 )
-
-SOURCE = "a59f90e0ef24f7e2f40e5fa02a79cbbac97735181011c20fe43480a8886fcbe4"
-
-
-def owner_cases(original):
-    assert sha256(original).hexdigest() == SOURCE, "Reconcile the browser assertions before changing the pin"
-    source = original.decode()
-    # Both peers now study as the sole owner. Start this scenario in its own empty DB.
-    start = source.index("test('E12-04")
-    end = source.index("test('E12-05")
-    peers = source[start:end].replace("serverState(other)", "serverState(owner)").replace(
-        "signIn(peer, other)", "signIn(peer, owner)").replace("browserState(peer, other)", "browserState(peer, owner)")
-    source = source[:start] + peers + source[end:]
-    # The preceding logout can rotate the session. Use the current login for direct reads.
-    source = source.replace("  const readPack = async (version?: number) => {", """  await page.goto('/')
-  const session = await (await signIn(page)).json()
-  const headers = { Authorization: 'Bearer ' + session.accessToken }
-  const readPack = async (version?: number) => {""")
-    for suffix in ("' + (version ? '/' + version : '')", "/' + version", "'"):
-        call = "page.request.get(origin + '/api/v1/content" + suffix
-        assert source.count(call + ")") == 1
-        source = source.replace(call + ")", call + ", { headers })")
-    assert source.count("\ntest('") == 10
-    return source
 
 
 def prepare_web(work):
@@ -44,14 +19,11 @@ def prepare_web(work):
         src = ROOT / directory / "node_modules"
         subprocess.run(["cp", "-cR", src, work / directory / "node_modules"], check=True)
     web = work / "apps/web"
-    suite = web / "e2e/owner-p15.browser.ts"
-    suite.write_text(owner_cases((web / "e2e/worker-sync.browser.ts").read_bytes()))
-    print("P15 browser suite", sha256(suite.read_bytes()).hexdigest(), flush=True)
     config = web / "p15.config.ts"
     config.write_text("""import config from './playwright.config'
 export default { ...config,
   webServer: { ...config.webServer, command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort' },
-  testMatch: '**/owner-p15.browser.ts', retries: 0, reporter: 'list' }
+  testMatch: '**/worker-sync.browser.ts', retries: 0, reporter: 'list' }
 """)
     return web
 

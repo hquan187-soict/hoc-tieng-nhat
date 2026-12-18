@@ -7,6 +7,8 @@ final class OfflineUITests: XCTestCase {
         let firstCharacter = String(address.prefix(1))
         field.typeText(firstCharacter)
         XCTAssertEqual(field.value as? String, firstCharacter)
+        // The first edit can rebuild the login form and drop keyboard focus.
+        field.tap()
         field.typeText(String(address.dropFirst()))
         XCTAssertEqual(field.value as? String, address)
     }

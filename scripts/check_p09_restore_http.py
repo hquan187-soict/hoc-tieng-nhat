@@ -20,8 +20,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from drill_p09_backup import (
-    DEVICE, FIXTURE_ISSUER, MIGRATIONS, NEW_SESSION, OTHER, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT,
-    capture, claims, database, drill, encode, event, push, sql, sql_json, user_rows,
+    DEVICE, FIXTURE_ISSUER, MIGRATIONS, NEW_SESSION, OTHER, OTHER_DEVICE, OTHER_SESSION, OUTSIDER, OUTSIDER_SESSION, OWNER, ROOT,
+    capture, claims, database, drill, encode, event, owner_rows, push, sql, sql_json, user_rows,
 )
 
 RETENTION_OWNER = "90000000-0000-4000-8000-000000000012"
@@ -82,12 +82,6 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 self.reply(encode({"access_token": bearer.removeprefix("Bearer "), "user": {"id": owner}}))
                 return
             rpc = self.path.removeprefix("/rest/v1/rpc/")
-            if web and rpc == "htn_content_pack":
-                version = body.get("p_version") if isinstance(body, dict) else None
-                assert version is None or type(version) is int
-                argument = "" if version is None else str(version)
-                self.reply(sql(container, f"SET ROLE anon; SELECT public.htn_content_pack({argument});").encode())
-                return
             identity = sessions.get(self.headers.get("Authorization"))
             if not identity:
                 self.send_error(401)
@@ -111,7 +105,13 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
             if not session_active and rpc != "htn_sync_read":
                 self.send_error(401)
                 return
-            if web and rpc in ("htn_account_access", "htn_admin_check"):
+            if web and rpc == "htn_content_pack":
+                version = body.get("p_version") if isinstance(body, dict) else None
+                assert version is None or type(version) is int
+                argument = "" if version is None else str(version)
+                self.reply(sql(container, claims(f"public.htn_content_pack({argument})", owner, session)).encode())
+                return
+            if web and rpc in ("htn_account_access", "htn_admin_check", "htn_content_owner"):
                 # The local upstream models a verified AAL2 session for the content admin fixture.
                 aal = "aal2" if owner == OUTSIDER else "aal1"
                 result = sql(container, claims(f"to_jsonb(public.{rpc}())", owner, session, aal=aal))
@@ -347,10 +347,10 @@ def check_legacy(work):
             print("PASS E12-01 old outbox payload keeps event ID, contentVersion, owner and device across Push/retry")
 
 
-def check_web(work, ios=False, revoked=False, retention=False, recall_modes=False, undo=False, offline_exercise=False):
+def check_web(work, peers=False, ios=False, revoked=False, retention=False, recall_modes=False, undo=False, offline_exercise=False):
     with database("web") as container:
         sql(container, "GRANT DELETE ON auth.sessions TO postgres;", role="supabase_admin")
-        sql(container, user_rows(OWNER, NEW_SESSION) + user_rows(OTHER, OTHER_SESSION))
+        sql(container, owner_rows(NEW_SESSION) + user_rows(OTHER, OTHER_SESSION))
         if not ios:
             sql(container, user_rows(RETENTION_OWNER, RETENTION_SESSION))
         sql(container, user_rows(OUTSIDER, OUTSIDER_SESSION) +
@@ -441,11 +441,18 @@ def check_web(work, ios=False, revoked=False, retention=False, recall_modes=Fals
                 assert markers[0]["reason"] == "content_error"
                 print("PASS iOS fixture retains both original events and exactly one content_error marker")
                 return
+            if not peers:
+                # Seed the account-switch journal without granting the second user pack access.
+                item = event(1, OTHER)
+                result = sql(container, claims(push(item, OTHER_DEVICE), OTHER, OTHER_SESSION))
+                assert json.loads(result)["accepted"] == [item["eventId"]]
             env = {**os.environ, "HTN_P09_WEB_DB": container, "HTN_P09_WEB_OWNER": OWNER,
                    "HTN_P09_WEB_OTHER": OTHER, "HTN_P09_WEB_TOKEN": FIXTURE_BEARER.removeprefix("Bearer "),
                    "HTN_P09_RETENTION_OWNER": RETENTION_OWNER,
                    "HTN_P09_CONTENT_ADMIN": fixture_bearer(OUTSIDER, OUTSIDER_SESSION)}
-            subprocess.run(["pnpm", "--filter", "@htn/web", "test:e2e"], cwd=ROOT, env=env, check=True, timeout=150)
+            subprocess.run(["pnpm", "--filter", "@htn/web", "test:e2e",
+                            "--grep" if peers else "--grep-invert", "E12-04"],
+                           cwd=ROOT, env=env, check=True, timeout=450)
 
 
 if __name__ == "__main__":
@@ -463,6 +470,10 @@ if __name__ == "__main__":
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="p09-restore-http-", dir=ROOT / "build") as path:
         if args.web or args.ios or args.ios_revoked or args.ios_retention or args.ios_recall_modes or args.ios_undo or args.ios_offline_exercise:
+            if args.web:
+                # Concurrent clients need a fresh owner journal before the pagination suite.
+                (Path(path) / "peers").mkdir()
+                check_web(Path(path) / "peers", peers=True)
             check_web(Path(path), ios=not args.web, revoked=args.ios_revoked,
                       retention=args.ios_retention, recall_modes=args.ios_recall_modes, undo=args.ios_undo,
                       offline_exercise=args.ios_offline_exercise)

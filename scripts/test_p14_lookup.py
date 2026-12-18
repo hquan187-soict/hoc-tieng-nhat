@@ -3,10 +3,31 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from p14_lookup import hold_reason, verified_files
+from p14_lookup import KANJI_GZ, KANJI_XML, hold_reason, restore_readings, verified_files
 
 
 class Lookup(unittest.TestCase):
+    def test_ordered_readings_preserve_suffix_prefix_and_okurigana(self):
+        full = ['オン', 'よ.む', 'よ.み', '-よ', 'よ-']
+        card = dict(id='demo', level='N4', reading='オン', readings=['オン'] + ['よ'] * 4,
+                    source={'sha256': KANJI_GZ})
+        result = restore_readings(card, full)
+        self.assertEqual(result['readings'], full)
+        self.assertEqual(result['readingXmlSha256'], KANJI_XML)
+        self.assertEqual(card['readings'][1], 'よ')
+        for invalid in ([], full[:-1], full[::-1]):
+            with self.assertRaises(ValueError):
+                restore_readings(card, invalid)
+
+    def test_subset_stays_restricted(self):
+        full = ['オン', 'よ', '-よ', 'よ.む']
+        for level in ('N3', 'N5'):
+            card = dict(id='demo', level=level, reading='オン', readings=['オン', 'よ'],
+                        source={'sha256': KANJI_GZ})
+            self.assertIs(restore_readings(card, full), card)
+            with self.assertRaises(ValueError):
+                restore_readings(dict(card, readings=['オン', 'み']), full)
+
     def test_selection(self):
         credit = dict(status='VERIFIED', publisher='Synthetic', version='v0.2.0', license='CC BY-SA 4.0',
                       url='https://example.invalid/demo', licenseUrl='https://example.invalid/license',

@@ -8,7 +8,8 @@ import { jlptModes, jlptQuestions, jlptSkills, mockQuestionRevision } from './jl
 import type { JLPTMode, MockRelease, MockSet } from './jlpt'
 import { speakJapanese } from './skills-speech'
 import { useStudyTime } from './workspace'
-import type { Workspace } from './workspace'
+import { isUuid } from '@htn/contracts'
+import type { Workspace, WorkspaceState } from './workspace'
 
 const skills = Object.keys(jlptSkills) as StudySkill[]
 const nextPractice: Record<StudySkill, [string, string]> = {
@@ -18,7 +19,37 @@ const nextPractice: Record<StudySkill, [string, string]> = {
   listening: ['/hoc/ky-nang', 'Nghe lại với bản chép lời rồi thử nghe không nhìn chữ.'],
 }
 
-export function JLPTScreen({ workspace, release }: { workspace: Workspace; release?: MockRelease }) {
+// The draft is only a cursor. Committed answers come from the same owner’s local evaluation.
+function resumeDemo(state: WorkspaceState, key: string, version: number, set: MockSet) {
+  const d = state.demoDraft
+  if (!d || d.key !== key || !isUuid(d.id) || !skills.includes(d.skill as StudySkill) ||
+      (d.mode !== 'full' && d.mode !== 'mini' && d.mode !== 'skill')) return
+  const skill = d.skill as StudySkill
+  const items = jlptQuestions(set.level, d.mode, skill, set)
+  const valid = (i: number, value: number) => Number.isInteger(value) && value >= 0 && value < items[i].options.length
+  if (!Number.isInteger(d.index) || d.index < 0 || d.index >= items.length) return
+  let selected: number | undefined
+  try {
+    const pick = JSON.parse(localStorage.getItem('p14:pick:' + key) ?? 'null')
+    if (pick?.id === d.id && pick.index === d.index && valid(d.index, pick.value)) selected = pick.value
+  } catch { /* A damaged pending pick cannot override saved attempts. */ }
+  const previous = state.evaluation?.[d.id]
+  if (previous && (!Array.isArray(previous.attempts) || previous.id !== d.id || previous.kind !== 'mock' || previous.mock?.version !== version ||
+      previous.mock.setId !== set.id || previous.mock.revision !== set.revision)) return
+  const attempts = previous?.attempts ?? []
+  if (attempts.length !== d.index) return
+  const answers: (number | null)[] = []
+  for (const [i, attempt] of attempts.entries()) {
+    const a = attempt?.mockAnswer
+    if (!attempt || attempt.id !== d.id + '/' + items[i].id || !a ||
+        a.revision !== mockQuestionRevision(version, set, items[i].id) ||
+        (a.selected !== null && !valid(i, a.selected))) return
+    answers.push(a.selected)
+  }
+  return { id: d.id, mode: d.mode as JLPTMode, skill, answers, selected }
+}
+
+export function JLPTScreen({ workspace, release, draftKey }: { workspace: Workspace; release?: MockRelease; draftKey?: string }) {
   const [level, setLevel] = useState<Level>('N5')
   const [mode, setMode] = useState<JLPTMode>('mini')
   const [skill, setSkill] = useState<StudySkill>('recall')
@@ -44,6 +75,37 @@ export function JLPTScreen({ workspace, release }: { workspace: Workspace; relea
   useEffect(() => { if (session) heading.current?.focus() }, [session, index])
   useEffect(() => () => window.speechSynthesis?.cancel(), [])
 
+  const draft = draftKey && workspace.ready && !session && release && selectable
+    ? resumeDemo(workspace.state, draftKey, release.version, selectable) : undefined
+
+  function start(saved?: ReturnType<typeof resumeDemo>) {
+    const id = saved?.id ?? crypto.randomUUID()
+    const nextMode = saved?.mode ?? mode
+    if (saved) {
+      setMode(saved.mode)
+      setSkill(saved.skill)
+      setAnswers(saved.answers)
+      setSelected(saved.selected)
+    } else if (draftKey) {
+      workspace.apply(state => ({ ...state, demoDraft: { key: draftKey, id, mode, skill, index: 0 } }))
+    }
+    setRun({ set: selectable, identity: {
+      id, title: 'JLPT ' + level + ' · ' + jlptModes[nextMode], kind: 'mock',
+      ...(release && selectable && { mock: { version: release.version, setId: selectable.id, revision: selectable.revision } }),
+    } })
+  }
+
+  function choose(value: number) {
+    setSelected(value)
+    // A reload can interrupt an async IndexedDB write immediately after a radio click.
+    if (draftKey && session) {
+      try {
+        localStorage.setItem('p14:pick:' + draftKey, JSON.stringify({ id: session.id, index, value }))
+        setSaveError('')
+      } catch { setSaveError('Không lưu được lựa chọn tạm trên máy.') }
+    }
+  }
+
   async function advance(answer: number | null) {
     if (!session || !question || saving) return
     setSaving(true)
@@ -52,11 +114,22 @@ export function JLPTScreen({ workspace, release }: { workspace: Workspace; relea
       const mockAnswer = run?.set && session.mock ? {
         revision: mockQuestionRevision(session.mock.version, run.set, question.id), selected: answer,
       } : undefined
-      await workspace.update((state) => ({ ...state, evaluation: logAttempt(state.evaluation, session, {
-        eventId: session.id + '/' + question.id, occurredAt: new Date().toISOString(),
-        outcome: answer === null ? 'skipped' : answer === question.correct ? 'correct_independent' : 'incorrect',
-        mode: 'recognition',
-      }, question.skill, mockAnswer) }))
+      await workspace.update((state) => {
+        if (draftKey) {
+          const d = state.demoDraft
+          if (!d || d.key !== draftKey || d.id !== session.id || d.index !== index) throw new Error('Stale draft')
+          state = { ...state, demoDraft: index + 1 === questions.length ? undefined :
+            { ...d, index: index + 1 } }
+        }
+        return { ...state, evaluation: logAttempt(state.evaluation, session, {
+          eventId: session.id + '/' + question.id, occurredAt: new Date().toISOString(),
+          outcome: answer === null ? 'skipped' : answer === question.correct ? 'correct_independent' : 'incorrect',
+          mode: 'recognition',
+        }, question.skill, mockAnswer) }
+      })
+      if (draftKey) {
+        try { localStorage.removeItem('p14:pick:' + draftKey) } catch { /* stale index is ignored */ }
+      }
       window.speechSynthesis?.cancel()
       setAnswers([...answers, answer])
       setSelected(undefined)
@@ -90,12 +163,8 @@ export function JLPTScreen({ workspace, release }: { workspace: Workspace; relea
         {skills.map((key) => <option key={key} value={key}>{jlptSkills[key]}</option>)}
       </select></label>}
       <p>{questions.length} câu · {mode === 'mini' ? 'Giải thích sau từng câu.' : 'Xem đáp án khi nộp hết bài.'}</p>
-      <button className="primary" disabled={!workspace.ready || !questions.length} onClick={() => setRun({
-        set: selectable, identity: {
-          id: crypto.randomUUID(), title: 'JLPT ' + level + ' · ' + jlptModes[mode], kind: 'mock',
-          ...(release && selectable && { mock: { version: release.version, setId: selectable.id, revision: selectable.revision } }),
-        },
-      })}>Bắt đầu</button>
+      {draft ? <button className="primary" onClick={() => start(draft)}>Tiếp tục · {jlptModes[draft.mode]} · Câu {draft.answers.length + 1}</button>
+        : <button className="primary" disabled={!workspace.ready || !questions.length} onClick={() => start()}>Bắt đầu</button>}
     </section>}
     {session && question && <section className="panel fields" aria-labelledby="jlpt-question">
       <h2 ref={heading} id="jlpt-question" tabIndex={-1}>{question.section} · Câu {index + 1}/{questions.length}</h2>
@@ -119,7 +188,7 @@ export function JLPTScreen({ workspace, release }: { workspace: Workspace; relea
         <fieldset disabled={saving}>
           <legend>{question.prompt}</legend>
           {question.options.map((option, i) => <label className="check" key={option}>
-            <input name="answer" type="radio" checked={selected === i} onChange={() => setSelected(i)} />{option}
+            <input name="answer" type="radio" checked={selected === i} onChange={() => choose(i)} />{option}
           </label>)}
         </fieldset>
         <div className="actions">

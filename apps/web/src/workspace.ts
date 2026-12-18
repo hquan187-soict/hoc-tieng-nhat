@@ -32,6 +32,7 @@ type Panel = typeof dashboardPanels[number]
 export type WorkspaceState = {
   notebook?: Notebook
   decks?: Deck[]
+  demoDraft?: { key: string; id: string; mode: string; skill: string; index: number }
   evaluation?: EvaluationSessions
   researchConsent?: ResearchConsent
   minutes: number

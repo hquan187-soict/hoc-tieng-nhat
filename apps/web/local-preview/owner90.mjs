@@ -112,6 +112,21 @@ async function inspect() {
           c.querySelector('span').textContent,c.querySelector('p').textContent,JSON.parse(c.querySelector('pre').textContent)])))
       }
       assert.deepEqual(shown,rows.map(r=>[r.id,r.text,r.reading,r.meaningVi,{source:r.source,levelSource:r.levelSource}]))
+      for (const [literal,kana,labels] of [
+        ['建','たてる',['たてる','たて','-だて (hậu tố)','たつ','-だ.て']],
+        ['目','ま-',['め','-め (hậu tố)','ま- (tiền tố)']],
+        ['整','ととのえる',['ととのえる','ととのう']],
+        ['歩','あるく',['あるく','あゆむ']],
+        ['買','かう',['かう']],
+      ]) {
+        const target = rows.find(r=>r.kind==='kanji' && r.text===literal)
+        await search.fill(kana)
+        const card = p.locator('#'+target.id)
+        await card.getByText('Âm khác trong nguồn',{exact:true}).click()
+        const text = await card.innerText()
+        for (const label of labels) assert(text.includes(label),label)
+      }
+      console.log('Kanji readings: 建 目 整 歩 買 with okurigana and affix markers')
       await search.fill('店頭')
       await count(1)
       assert((await all.locator('aside').innerText()).includes('tại cửa hàng'))

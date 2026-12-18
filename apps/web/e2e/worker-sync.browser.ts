@@ -198,10 +198,10 @@ test('E12-04 two browser clients Push together and Pull the committed journal', 
   try {
     const peers = [page, await second.newPage()]
     const batches: { deviceId: string; events: ReviewEvent[] }[] = []
-    const baseline = serverState(other)
+    const baseline = serverState()
     await Promise.all(peers.map(async (peer) => {
       await peer.goto('/')
-      await signIn(peer, other)
+      await signIn(peer)
       await queueReview(peer)
       await openMemory(peer)
       await peer.route(pushUrl, async (route) => {
@@ -224,7 +224,7 @@ test('E12-04 two browser clients Push together and Pull the committed journal', 
     expect(batches[0].deviceId).not.toBe(batches[1].deviceId)
     expect(first.eventId).not.toBe(secondEvent.eventId)
     expect(first.memoryUnitId).toBe(secondEvent.memoryUnitId)
-    const canonical = serverState(other)
+    const canonical = serverState()
     expect(canonical.events).toEqual(expect.arrayContaining([first, secondEvent]))
     expect(canonical.events).toHaveLength(baseline.events.length + 2)
     expect(canonical.rows).toBe(baseline.rows + 2)
@@ -235,7 +235,7 @@ test('E12-04 two browser clients Push together and Pull the committed journal', 
         response.request().method() === 'GET')
       await memorySync(peer).click()
       expect((await pull).status()).toBe(200)
-      await expect.poll(() => browserState(peer, other)).toMatchObject({
+      await expect.poll(() => browserState(peer)).toMatchObject({
         pending: [], cursor: canonical.cursor, journal: canonical.journal,
       })
       await expect(peer.getByText(/2 lượt đã tính/)).toBeVisible()
@@ -350,8 +350,11 @@ async function adminRequest(page: Page, path: string, body: object, status = 200
 
 test('E02 and CS-06 retain published provenance and exercise history after rollback', async ({ page }) => {
   const admin = (body: object, status = 200) => adminRequest(page, 'admin/content', body, status)
+  await page.goto('/')
+  const { accessToken } = await (await signIn(page)).json()
+  const headers = { Authorization: 'Bearer ' + accessToken }
   const readPack = async (version?: number) => {
-    const response = await page.request.get(origin + '/api/v1/content' + (version ? '/' + version : ''))
+    const response = await page.request.get(origin + '/api/v1/content' + (version ? '/' + version : ''), { headers })
     expect(response.status()).toBe(200)
     const envelope = await response.json()
     expect(envelope.schemaVersion).toBe(1)
@@ -1022,7 +1025,7 @@ test('E04-04 uses a different recall question for practice now and later without
   }))
   const newVersion = await publish(onlyOriginal)
   expect(newVersion).toBeGreaterThan(version)
-  const archived = await page.request.get(origin + '/api/v1/content/' + version)
+  const archived = await page.request.get(origin + '/api/v1/content/' + version, { headers })
   expect(archived.status()).toBe(200)
   expect(await archived.json()).toMatchObject({ version, payload: expect.stringContaining(alternative), invalidQuestionRevisions: [] })
 
@@ -1064,7 +1067,7 @@ test('E04-04 uses a different recall question for practice now and later without
   // Keep the question in the active pack and invalidate its revision through the admin route.
   const markedVersion = await publish(entries)
   const markedRevision = `p06-${markedVersion}-${alternative}`
-  const currentPack = () => page.request.get(origin + '/api/v1/content')
+  const currentPack = () => page.request.get(origin + '/api/v1/content', { headers })
   await expect(await (await currentPack()).json()).toMatchObject({
     version: markedVersion, payload: expect.stringContaining(alternative), invalidQuestionRevisions: [],
   })
