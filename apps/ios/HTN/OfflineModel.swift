@@ -6,6 +6,7 @@ import SwiftUI
 final class OfflineModel: ObservableObject {
     @Published private(set) var pack: KnowledgePack?
     @Published private(set) var quick: QuickReview?
+    @Published private(set) var cardEntry: KnowledgeEntry?
     @Published private(set) var exercise: Exercise?
     @Published private(set) var reviews: StoredReviews?
     @Published private(set) var projection: MemoryProjection?
@@ -88,6 +89,7 @@ final class OfflineModel: ObservableObject {
         reviews = nil
         projection = nil
         quick = nil
+        cardEntry = nil
         exercise = nil
         pack = nil
         packStatus = ""
@@ -127,7 +129,11 @@ final class OfflineModel: ObservableObject {
             reviews = rows
             projection = value
             quick = rows.quickReview
-            exercise = savedPack?.exercises(includeInvalid: true).first { $0.id == rows.quickReview?.revision }
+            if let revision = quick?.revision, let savedPack {
+                let bank = revision.hasPrefix("p06-\(savedPack.version)-card:") ? savedPack.flashcards() : savedPack.exercises(includeInvalid: true)
+                exercise = bank.first { $0.id == revision }
+                cardEntry = savedPack.entries.first { $0.senses.contains { $0.unitId == exercise?.question.unitId } }
+            } else { exercise = nil; cardEntry = nil }
         } catch { if self.session == session { studyStatus = "Chưa đọc được dữ liệu học trên máy." } }
     }
 
@@ -242,7 +248,7 @@ final class OfflineModel: ObservableObject {
         guard let store = reviewStore, let session, let pack else { return }
         let level = UserDefaults.standard.string(forKey: "htn-study-level") ?? "N5"
         let units = Set(pack.entries.filter { $0.level == level }.flatMap { $0.senses.map(\.unitId) })
-        var bank = pack.exercises().filter { units.contains($0.question.unitId) && $0.question.mode == .recall && $0.question.audio == nil }
+        var bank = pack.flashcards().filter { units.contains($0.question.unitId) }
         let due = Set(projection?.units.filter { ($0.card?.dueMs ?? .max) <= Int64(Date().timeIntervalSince1970 * 1000) }
             .map(\.memoryUnitId) ?? [])
         bank = bank.filter { due.contains($0.question.unitId) } + bank.filter { !due.contains($0.question.unitId) }

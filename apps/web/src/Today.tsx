@@ -71,6 +71,7 @@ export function Today({ daily, workspace, account, online }: { daily: ReturnType
     <div className="welcome"><h1>Hôm nay</h1>
       <span>{hour < 11 ? 'Chào buổi sáng' : hour < 14 ? 'Chào buổi trưa' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'}! {hour < 18 ? '☀️' : '🌙'}</span>
     </div>
+    {account.owner && <Link className="badge" to="/on-tap?the=5">Ôn nhanh · 5 thẻ</Link>}
     <div className="metrics">
       <div className="panel">Thẻ cần ôn<strong>{due}</strong><Link className="primary" to="/on-tap">Ôn ngay</Link></div>
       <div className="panel">Chuỗi ngày<strong key={streak}>🔥 {streak}</strong><small>{streak ? 'ngày liên tiếp' : 'Bắt đầu hôm nay'}</small></div>

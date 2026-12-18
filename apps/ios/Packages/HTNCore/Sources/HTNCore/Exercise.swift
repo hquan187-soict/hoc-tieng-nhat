@@ -103,6 +103,18 @@ public struct Exercise: Identifiable, Sendable {
 }
 
 extension KnowledgePack {
+    // Self-assessment belongs to the sense, never to a multiple-choice revision.
+    public func flashcards() -> [Exercise] {
+        entries.flatMap { entry in
+            entry.senses.map { sense in
+                let question = ExerciseQuestion(id: "card:" + sense.unitId, unitId: sense.unitId, kind: .jpVN,
+                    prompt: entry.text, answers: [sense.meaning], explanation: sense.meaning,
+                    hints: [], choices: nil, tokens: nil, audio: nil, template: nil)
+                return Exercise(question: question, version: version, prompt: entry.text)
+            }
+        }
+    }
+
     public func exercises(includeInvalid: Bool = false) -> [Exercise] {
         entries.flatMap { entry in
             (entry.questions ?? []).compactMap { question in

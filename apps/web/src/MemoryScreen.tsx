@@ -1,6 +1,7 @@
+import { Flashcards } from './Flashcards'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { exerciseMode, exercises } from '@htn/content'
 import { PRIMARY_RATINGS } from '@htn/fsrs'
 import { reviewTimeMs } from '@htn/contracts'
@@ -22,6 +23,7 @@ const rehab = {
 
 export function MemoryScreen({ account, workspace, online }: { account: Account; workspace: Workspace; online: boolean }) {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const [memory, setMemory] = useState<MemoryProjection>()
   const [retention, setRetention] = useState(90)
   const [busy, setBusy] = useState(false)
@@ -113,6 +115,7 @@ export function MemoryScreen({ account, workspace, online }: { account: Account;
     }
   }
 
+  if (account.owner && params.has('the')) return <Flashcards key={account.owner.ownerId + workspace.state.level + params.get('the')} account={account} level={workspace.state.level ?? 'N5'} limit={params.get('the') === '5' ? 5 : 15} />
   const latest = memory?.units.flatMap(({ history }) => history)
     .filter((event) => event.applied && !event.pending)
     .sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0) || (a.eventId < b.eventId ? 1 : a.eventId > b.eventId ? -1 : 0))[0]
@@ -120,6 +123,7 @@ export function MemoryScreen({ account, workspace, online }: { account: Account;
   return (
     <>
       <h1>Ôn tập</h1>
+      {account.owner && <div className="actions"><Link className="primary" to="?the=15">Ôn thẻ</Link><Link to="?the=5">Ôn nhanh · 5 thẻ</Link></div>}
       {!account.owner && <p><Link to="/ca-nhan">Đăng nhập để đồng bộ lịch sử ôn</Link></p>}
       {account.owner && <section className="panel" aria-labelledby="memory-controls">
         <h2 id="memory-controls">Lịch ghi nhớ</h2>

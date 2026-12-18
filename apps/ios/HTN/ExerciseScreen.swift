@@ -226,6 +226,7 @@ private struct ExerciseSession: View {
                     ExerciseForm(exercise: exercise, exam: exam, record: record,
                                  combo: results.reversed().prefix { $0.outcome == .correctIndependent || $0.outcome == .correctAssisted }.count) { results.append($0) }
                         .id(exercise.id)
+                        .listRowBackground(ReviewSurface())
                 }
             } else {
                 let invalid = (model.reviews?.invalidatedExerciseRevisions ?? [])

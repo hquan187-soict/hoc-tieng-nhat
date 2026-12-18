@@ -11,6 +11,7 @@ public struct VerifiedPlaylist: Codable, Sendable {
         public let label: String
         public let bytes: Int
         let sha256: String
+        var transcript: String? = nil
 
         func validate(_ data: Data) -> Bool {
             data.count == bytes && SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == sha256

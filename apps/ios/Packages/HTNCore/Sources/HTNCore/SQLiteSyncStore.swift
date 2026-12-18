@@ -200,8 +200,9 @@ public actor SQLiteSyncStore {
                 occurredAt: date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
                 schedulerConfigId: MemoryEngine.defaultConfigId, contentVersion: exercise.version,
                 outcome: rating == 1 ? .incorrect : .correctIndependent, rating: rating,
-                mode: .recall, questionRevisionId: exercise.id)
+                mode: .recall, questionRevisionId: exercise.question.id.hasPrefix("card:") ? nil : exercise.id)
             _ = try append(event, into: &account, usingCurrentScheduler: true)
+            quick.ratings = (quick.ratings ?? []) + [rating]
             quick.position += 1
             quick.eventId = UUID()
             quick.revealed = false

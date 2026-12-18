@@ -360,3 +360,45 @@ main { padding: 0; min-width: 0; }
   .lesson { margin-block: 1rem; }
   html { scroll-padding-bottom: 6rem; }
 }
+
+.deck { margin: auto; width: min(100%, 420px); text-align: center; overflow-wrap: anywhere; }
+.deck progress { width: 100%; accent-color: var(--action); margin: .6rem 0 1rem; }
+.paper, .exercise-panel:has(fieldset, input) {
+  max-width: 420px; margin-inline: auto; border: 1px solid var(--line); border-radius: 22px;
+  box-shadow: 0 5px var(--line), 0 16px 30px #102e5220;
+}
+.paper { background: var(--surface); position: relative; display: flex; flex-direction: column; min-height: clamp(360px, min(58vh, 116vw), 540px); user-select: none; }
+.paper .speaker { border-radius: 50%; padding: .5rem; width: 46px; }
+.paper .front, .reverse { display: grid; flex: 1; align-items: center; justify-items: center; gap: 1rem; padding: 1rem 0; }
+.paper .front { width: 100%; color: var(--text); background: transparent; border: none; box-shadow: none; grid-template-rows: 1fr auto; }
+.front strong { font-size: clamp(3rem, 10vw, 5rem); line-height: 1.25; }
+.front span { width: 60%; background: var(--action); color: var(--on-action); padding: .65rem; border-radius: 18px; box-shadow: var(--shadow); }
+.reverse ruby { font-size: 2.3rem; font-weight: bold; }
+.reverse rt { color: var(--action); font-size: 1rem; }
+.reverse h2, .reverse p { margin: 0; }
+.reverse div { background: var(--wash); border-radius: 16px; padding: 1rem; width: 100%; }
+.reverse strong { font-size: 1.25rem; }
+.grades { display: grid; grid-template-columns: repeat(4,1fr); gap: .4rem; margin-top: 1.4rem; }
+.grades button { width: 100%; padding: .6rem .1rem; display: grid; gap: .2rem; color: var(--text); }
+.grades small { color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .paper:has(.reverse) { animation: turn .45s ease-in-out; }
+  .deck h2 { animation: rise .35s; }
+}
+.paper .front[aria-hidden="true"] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .paper .front[aria-hidden="true"] { display: grid; position: absolute; inset: 74px 0 20px; pointer-events: none; animation: hide-front .45s step-end forwards; }
+  .reverse { animation: show-back .45s step-end; }
+}
+@keyframes hide-front { 0% { visibility: visible; } 50%,100% { visibility: hidden; } }
+@keyframes show-back { 0% { visibility: hidden; } 50% { visibility: visible; } }
+@keyframes turn {
+  0% { transform: perspective(900px) rotateY(0); }
+  49% { transform: perspective(900px) rotateY(90deg); }
+  50% { transform: perspective(900px) rotateY(-90deg); }
+  85% { transform: perspective(900px) rotateY(5deg); }
+  100% { transform: perspective(900px) rotateY(0); }
+}
+@keyframes rise { from { transform: translateY(8px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .reverse { animation: fade-card .25s; } }
+@keyframes fade-card { from { opacity: 0; } }

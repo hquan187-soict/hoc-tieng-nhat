@@ -37,6 +37,18 @@ export function useCatalog(owner?: OwnerSession) {
   return result
 }
 
+export async function recordingBlob(owner: OwnerSession, release: Catalog, id: string, signal: AbortSignal) {
+  const ref = release.tracks.find(t => t.id === id)
+  if (!ref || !/^[a-z0-9-]+$/.test(id)) throw Error('INVALID_TRACK')
+  const response = await fetch(apiOrigin() + '/api/v1/content-v2/' + release.version + '/audio/' + id, {
+    headers: { Authorization: 'Bearer ' + owner.accessToken }, redirect: 'error', cache: 'no-store', signal,
+  })
+  if (response.status === 401) clearLogin(owner)
+  const data = await response.arrayBuffer()
+  if (!response.ok || data.byteLength !== ref.bytes || await digest(data) !== ref.sha256) throw Error('INVALID_AUDIO')
+  return new Blob([data], { type: 'audio/mp4' })
+}
+
 export function Recording({ owner, release, id }: { owner: OwnerSession; release: Catalog; id: string }) {
   const [src, set] = useState('')
   const [failed, fail] = useState(false)
@@ -44,16 +56,9 @@ export function Recording({ owner, release, id }: { owner: OwnerSession; release
     const controller = new AbortController()
     let url = ''
     async function load() {
-      const ref = release.tracks.find(t => t.id === id)
-      if (!ref || !/^[a-z0-9-]+$/.test(id)) throw Error('INVALID_TRACK')
-      const response = await fetch(apiOrigin() + '/api/v1/content-v2/' + release.version + '/audio/' + id, {
-        headers: { Authorization: 'Bearer ' + owner.accessToken }, redirect: 'error', cache: 'no-store', signal: controller.signal,
-      })
-      if (response.status === 401) clearLogin(owner)
-      const data = await response.arrayBuffer()
-      if (!response.ok || data.byteLength !== ref.bytes || await digest(data) !== ref.sha256) throw Error('INVALID_AUDIO')
+      const blob = await recordingBlob(owner, release, id, controller.signal)
       if (controller.signal.aborted) return
-      url = URL.createObjectURL(new Blob([data], { type: 'audio/mp4' }))
+      url = URL.createObjectURL(blob)
       set(url)
     }
     load().catch(() => { if (!controller.signal.aborted) fail(true) })

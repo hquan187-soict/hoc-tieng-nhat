@@ -29,6 +29,7 @@ struct AccountScreen: View {
     @State private var password = ""
     @State private var visible = false
     @Environment(\.colorScheme) private var scheme
+    @AppStorage("htn-swipe") private var swipe = false
     @AppStorage("htn-goal") private var goal = 20
     private var palette: Theme { scheme == .dark ? .dark : .light }
     private var accent: Color { Color(rgb: palette.action) }
@@ -108,6 +109,10 @@ struct AccountScreen: View {
                 Section("Cài đặt") {
                     Picker("Giao diện", selection: $theme) {
                         ForEach(DeviceTheme.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Picker("Chấm thẻ", selection: $swipe) {
+                        Text("Nút").tag(false)
+                        Text("Vuốt").tag(true)
                     }
                     Stepper("Mục tiêu ngày · \(goal) thẻ", value: $goal, in: 1...9999)
                     NavigationLink("Mẫu giao diện") { FoundationPreview() }

@@ -113,6 +113,21 @@ public enum MemoryEngine {
         }
     }
 
+    public static func firstPreview(config: MemoryProjection.Config?, now: Date) throws -> [MemoryProjection.Preview] {
+        let settings = config ?? defaultConfig
+        let fsrs = scheduler(retention: settings.retention, weights: settings.weights ?? FSRSDefaults.defaultWv6)
+        let card = FSRSDefaults().createEmptyCard(now: now)
+        return try preview(fsrs, card, now)
+    }
+
+    private static func preview(_ fsrs: FSRS, _ card: Card, _ now: Date) throws -> [MemoryProjection.Preview] {
+        return try allRatings.compactMap { raw in
+            guard let rating = Rating(rawValue: raw) else { return nil }
+            let result = try fsrs.next(card: card, now: now, grade: rating).card
+            return .init(rating: raw, dueMs: Int64((result.due.timeIntervalSince1970 * 1000).rounded()))
+        }
+    }
+
     public static func replay(_ journal: [SyncJournalEntry], pending: [SyncReviewEvent] = [],
                               previewAtMs: Int64? = nil) throws -> MemoryProjection {
         var config = defaultConfig
@@ -207,11 +222,7 @@ public enum MemoryEngine {
                 let now = Date(timeIntervalSince1970: Double(max(at, lastAtMs ?? 0)) / 1000)
                 let fsrs = cached(config)
                 let previous = card ?? FSRSDefaults().createEmptyCard(now: now)
-                return try allRatings.compactMap { raw in
-                    guard let rating = Rating(rawValue: raw) else { return nil }
-                    let scheduled = try fsrs.next(card: previous, now: now, grade: rating).card
-                    return .init(rating: raw, dueMs: Int64((scheduled.due.timeIntervalSince1970 * 1000).rounded()))
-                }
+                return try Self.preview(fsrs, previous, now)
             } ?? []
             return .init(memoryUnitId: unit, card: card.map(MemoryProjection.CardView.init), lastAtMs: lastAtMs,
                          history: history, evidence: evidence, preview: preview)

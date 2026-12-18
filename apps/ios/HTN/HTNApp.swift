@@ -104,7 +104,7 @@ private struct LearningTabs: View {
             try? await Task.sleep(for: .seconds(3))
             celebrating = false
         }
-        .sheet(isPresented: $showQuick) { QuickReviewScreen(model: model).overlay { if celebrating { Celebration() } } }
+        .sheet(isPresented: $showQuick) { QuickReviewScreen(model: model, home: { selection = .today }).overlay { if celebrating { Celebration() } } }
         .sheet(isPresented: $showStarter) { NavigationStack { OfflineStarter() } }
         .task {
             await model.open()
@@ -141,7 +141,7 @@ private struct LearningTabs: View {
         return Section {
             VStack(spacing: 14) {
                 Text(hour < 11 ? "Chào buổi sáng! ☀️" : hour < 14 ? "Chào buổi trưa! ☀️" : hour < 18 ? "Chào buổi chiều! ☀️" : "Chào buổi tối! 🌙")
-                    .font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.title2.bold()).padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 7) {
                     metric("Thẻ cần ôn") { Text("\(stats.due)").foregroundStyle(.tint) }
                     metric("Chuỗi ngày") { Text("🔥\(stats.streak)").contentTransition(.numericText()) }

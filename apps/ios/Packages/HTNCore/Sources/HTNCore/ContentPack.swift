@@ -262,6 +262,10 @@ private struct CatalogManifest: Decodable {
     let schemaVersion: Int
     let fixture: Bool
     let packs: [Part]
+    struct Lesson: Decodable {
+        let id, content: String
+    }
+    let lessons: [Lesson]?
     let tracks: [VerifiedPlaylist.Clip]
 }
 
@@ -319,8 +323,13 @@ public struct ContentPackClient: Sendable {
                                         payload: String(decoding: payload, as: UTF8.self), invalidQuestionRevisions: [])
             if let audioStore {
                 await progress(downloaded, nil)
+                let clips = manifest.tracks.map { clip in
+                    let transcript = manifest.lessons?.first { $0.id == clip.id }?.content
+                    return VerifiedPlaylist.Clip(id: clip.id, language: clip.language, label: clip.label,
+                        bytes: clip.bytes, sha256: clip.sha256, transcript: transcript)
+                }
                 let playlist = VerifiedPlaylist(schemaVersion: 1, id: "catalog-\(manifest.version)",
-                                                title: "Bài nghe N5–N3", clips: manifest.tracks)
+                                                title: "Bài nghe N5–N3", clips: clips)
                 try await audioStore.install(JSONEncoder().encode(playlist)) { clip in
                     try await receive(base + "/audio/" + clip.id, owner: owner,
                                       limit: clip.bytes, allowsCellular: allowsCellular)

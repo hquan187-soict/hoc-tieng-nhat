@@ -48,8 +48,8 @@ struct ListeningFixture {
 import SwiftUI
 
 @MainActor
-private final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
-    @Published private(set) var status = ""
+public final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+    @Published public private(set) var status = ""
     private let session = AVAudioSession.sharedInstance()
     private var player: AVAudioPlayer?
     private let speech = AVSpeechSynthesizer()
@@ -102,7 +102,15 @@ private final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelega
         if utterance != nil { stop() }
     }
 
-    func stop() {
+    public func pronounce(_ text: String, store: OfflineAudioStore?) async {
+        if let store, let list = try? await store.active(),
+           let clip = list.clips.first(where: { $0.language == "ja-JP" && ($0.transcript ?? $0.label) == text }),
+           let data = try? await store.clip(clip) {
+            sample(data, rate: 1)
+        } else { read(text, rate: 1) }
+    }
+
+    public func stop() {
         player?.stop()
         player = nil
         utterance = nil
@@ -119,7 +127,7 @@ private final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelega
         status = message
     }
 
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    public nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let id = ObjectIdentifier(player)
         Task { @MainActor [weak self] in
             guard let self, let playing = self.player, ObjectIdentifier(playing) == id else { return }
@@ -128,7 +136,7 @@ private final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelega
         }
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, self.utterance == id else { return }

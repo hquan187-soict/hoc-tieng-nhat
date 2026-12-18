@@ -1,4 +1,4 @@
-import { DailyGoal } from './Daily'
+import { DailyGoal, read } from './Daily'
 import { useEffect, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
@@ -102,6 +102,11 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
           <h2 id="settings-heading">Cài đặt</h2>
           <ThemeControl {...theme} />
           <DailyGoal />
+          <label className="field">Chấm thẻ
+            <select defaultValue={read('htn-rating') ?? 'buttons'} onChange={e => localStorage.setItem('htn-rating', e.target.value)}>
+              <option value="buttons">Nút</option><option value="swipe">Vuốt</option>
+            </select>
+          </label>
           <p><Link to="/quyen-du-lieu">Quyền dữ liệu</Link></p>
           <p><Link to="/components">Mẫu giao diện</Link></p>
         </section>

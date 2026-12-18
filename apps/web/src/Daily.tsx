@@ -27,7 +27,7 @@ export function dailyStats(units: MemoryProjection['units'], now: Date) {
   return { due, done, streak, today }
 }
 
-function read(key: string) {
+export function read(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
 

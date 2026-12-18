@@ -15,7 +15,7 @@ export async function loadPack(owner: OwnerSession | undefined, version?: number
       return (await verifyPack({ ...ref, schemaVersion: 1, generation: release.generation,
         version: release.version, payload: part.body })).pack
     }))
-    return { ...packs[0], entries: packs.flatMap(pack => pack.entries) }
+    return { ...packs[0], release, entries: packs.flatMap(pack => pack.entries) }
   }
   return data === null ? undefined : (await verifyPack(data)).pack
 }

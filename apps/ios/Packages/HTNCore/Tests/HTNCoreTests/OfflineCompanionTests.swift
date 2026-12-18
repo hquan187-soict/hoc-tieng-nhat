@@ -187,3 +187,11 @@ private actor OfflineSyncFixture {
     let invalid = try ListeningFixture(root: temp)
     #expect(throws: ContentPackError.invalidPack) { try invalid.audio(for: track.id) }
 }
+
+@Test func cardSwipeDirections() {
+    #expect(QuickReview.swipeRating(x: -80, y: 20) == 1)
+    #expect(QuickReview.swipeRating(x: 10, y: 80) == 2)
+    #expect(QuickReview.swipeRating(x: 80, y: 0) == 3)
+    #expect(QuickReview.swipeRating(x: 0, y: -80) == 4)
+    #expect(QuickReview.swipeRating(x: 60, y: 60) == nil)
+}
