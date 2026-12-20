@@ -116,6 +116,11 @@ struct AccountScreen: View {
                     }
                     Stepper("Mục tiêu ngày · \(goal) thẻ", value: $goal, in: 1...9999)
                     NavigationLink("Mẫu giao diện") { FoundationPreview() }
+                    DisclosureGroup("Nguồn học liệu") {
+                        Text("JMdict và KANJIDIC2 của James William Breen và [EDRDG](https://www.edrdg.org/edrdg/licence.html), chọn lọc và dịch sang tiếng Việt theo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).")
+                        Text("Nhãn cấp độ tham khảo [OpenJLPT](https://github.com/evanclan/OpenJLPT/blob/v0.2.0/NOTICE.md), Jonathan Waller và EDRDG.")
+                        Text("Audio mẫu tổng hợp bằng HTS Voice Mei · Nagoya Institute of Technology · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)")
+                    }
                 }
             }.scrollContentBackground(.hidden).background(canvas).tint(accent).navigationTitle("Cá nhân")
         }

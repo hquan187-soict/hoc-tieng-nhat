@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>HTNAPIOrigin</key><string>https://$(HTN_API_HOST)</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>dev.hoctiengnhat.app</string>
 <key>CFBundleURLSchemes</key><array><string>htn</string></array>

@@ -109,6 +109,11 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
           </label>
           <p><Link to="/quyen-du-lieu">Quyền dữ liệu</Link></p>
           <p><Link to="/components">Mẫu giao diện</Link></p>
+          <details>
+            <summary>Nguồn học liệu</summary>
+            <p>Từ điển JMdict và KANJIDIC2 của James William Breen và <a href="https://www.edrdg.org/edrdg/licence.html">EDRDG</a>, chọn lọc và dịch sang tiếng Việt theo <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+            <p>Nhãn cấp độ tham khảo <a href="https://github.com/evanclan/OpenJLPT/blob/v0.2.0/NOTICE.md">OpenJLPT</a>, Jonathan Waller và EDRDG.</p>
+          </details>
         </section>
       </div>
     </>

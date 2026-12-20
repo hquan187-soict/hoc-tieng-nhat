@@ -1,4 +1,4 @@
-# JSON soạn học liệu P14
+# Định dạng JSON cho học liệu
 
 `pnpm content:stats [thư-mục]` đọc mọi tệp JSON dưới `content/<n5|n4|n3>/<loại>/` theo mặc định. Mỗi tệp là một mục hoặc mảng mục. Đếm riêng từng cấp, mỗi dòng lỗi là một mục lỗi hoặc tệp không đọc được. Mã thoát khác 0 khi có lỗi. Thư mục trống cho số 0, không chứng minh đủ chỉ tiêu.
 
@@ -19,9 +19,9 @@ Mẫu tự soạn cho `grammar/items.json`
 - Để trống sentenceId nếu không dùng câu điền từ. Cần ít nhất hai mục phân biệt cùng loại cùng cấp để sinh lựa chọn.
 - `printf '%s' '猫です。' | pnpm content:tts sample.m4a` dùng giọng Kyoko trên macOS. Kiểm bằng `pnpm content:test`.
 
-## Một lệnh cho từng làn
+## Nhập theo cấp độ
 
-Từ thư mục gốc worktree, đặt dữ liệu cục bộ đã kiểm vào `build/input/n5/`. Đổi n5 thành n4 hoặc n3 tại biến đầu dòng. Dùng thư mục đầu ra mới cho mỗi lần thử.
+Từ thư mục gốc của dự án, đặt dữ liệu cục bộ đã kiểm vào `build/input/n5/`. Đổi n5 thành n4 hoặc n3 tại biến đầu dòng. Dùng thư mục đầu ra mới cho mỗi lần thử.
 
 ```sh
 cap=n5 && pnpm content:import "build/input/$cap" "build/out/$cap" && pnpm content:stats "build/out/$cap"
@@ -38,7 +38,7 @@ Dùng [OpenJLPT v0.2.0](https://github.com/evanclan/OpenJLPT/releases/tag/v0.2.0
 - Chỉ đối chiếu level và word + reading (NFKC, chuẩn hóa khoảng trắng) hoặc character. Không nhập examples hay meanings từ OpenJLPT. Lưu classification=community. [JLPT không phát hành danh mục chính thức](https://ftp.jlpt.jp/tw/reference/pdf/guidebook_s_e.pdf#page=10).
 ### Bổ sung N5–N3 dùng riêng · 17/12/2026
 
-owner duyệt cơ chế qua `internal review`. Hai loại nhãn là `community` và `internal`. Không loại nào là nhãn JLPT chính thức. Giữ tệp gốc và credit EDRDG theo [điều khoản](https://www.edrdg.org/edrdg/licence.html). Không tự đặt VERIFIED, quyền hay duyệt nội dung khi nhập.
+Hai loại nhãn là `community` và `internal`. Không loại nào là nhãn JLPT chính thức. Giữ tệp gốc và credit EDRDG theo [điều khoản](https://www.edrdg.org/edrdg/licence.html). Không tự đặt VERIFIED, quyền hay duyệt nội dung khi nhập.
 
 TSV 8 cột cũ vẫn dùng cho cặp community đầy đủ. Lô bổ sung nối thêm ba cột tab `classification`, `rawRow`, `sense`. Trong lô trộn, dòng cũ ghi community và để trống hai cột cuối. Với mỗi từ điển có bổ sung, đặt `sha256` trong metadata jmdict hoặc kanjidic2 bằng SHA-256 của **XML đã giải nén**. Giữ nguyên version, URL, publisher, license, licenseUrl, status. Nghĩa Việt do người soạn đối chiếu đúng nghĩa đã chọn.
 

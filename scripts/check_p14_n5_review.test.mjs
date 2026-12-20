@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { checkReview, ledgerPath } from './check_p14_n5_review.mjs'
 
@@ -30,7 +30,7 @@ function approval(id) {
 }
 
 test('the working ledger is readable and produces a repeatable summary', () => {
-  const document = readFileSync(ledgerPath, 'utf8')
+  const document = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : fixture()
   const result = checkReview(document)
   assert.equal(result.summary.items, 60)
   assert.deepEqual(checkReview(document), result)

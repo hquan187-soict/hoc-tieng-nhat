@@ -11,7 +11,16 @@ values ('<UUID của người học thử>', true, false);
 
 Chỉ một tài khoản được giữ quyền sở hữu học liệu. Nếu cần thử quản trị, tạo tài khoản khác với `is_owner = false`, `is_admin = true` và thiết lập xác thực hai bước trong mục Quản trị. Không dùng tài khoản hoặc dữ liệu cá nhân để thử nghiệm.
 
+## Cấu hình riêng
+
+- Web và API mặc định chạy ở localhost. Máy thật dùng `apps/ios/Local.xcconfig` với hai dòng `DEVELOPMENT_TEAM = YOUR_TEAM` và `HTN_API_HOST = api.example.org`. Thay bằng team của bạn và tên máy chủ HTTPS, không kèm giao thức hoặc đường dẫn. Không đặt khóa bí mật trong app.
+- Cấu hình triển khai riêng đặt tại `scripts/staging.local.sh`. Tệp do chủ dự án quản lý, khai báo `staging_ref`, `CLOUDFLARE_ACCOUNT_ID` và `VITE_API_ORIGIN` (origin HTTPS của Worker). Chỉ dùng cấu hình tin cậy. Script đối chiếu với `HTN_STAGING_AUTH_ISSUER` trước khi cập nhật. Giá trị có tiền tố VITE sẽ công khai trong bản web.
+- Hai tệp trên được Git bỏ qua. Môi trường thật và khóa bí mật không cần thiết cho kiểm thử local.
+
 ## Cập nhật học liệu
+
+Bản clone sạch dùng dữ liệu mẫu để kiểm thử CMS. Bộ kiểm thử đầy đủ với kho riêng chạy khi có thư mục `content/` tại gốc dự án. Khôi phục cả ba cấp `n5`, `n4`, `n3` cùng âm thanh từ bản sao cá nhân trước khi chạy kiểm thử này. Xem [định dạng nhập](../scripts/content/contract.md) và [phạm vi sử dụng](../THIRD_PARTY_NOTICES.md). Không thêm thư mục này vào Git. Hai tài liệu kiểm nguồn riêng ở `scripts/fixtures/n5-review.md` và `docs/n5-sources.md` cũng được giữ ngoài Git.
+
 
 Giữ nguyên ID của kiến thức đã có và tăng phiên bản khi sửa. Chạy `pnpm content:test`, `pnpm content:stats` rồi `python3 -B scripts/release_local.py --export V`, thay V bằng số phiên bản mới. Kiểm tra nguồn và quyền sử dụng trước khi phân phối.
 

@@ -103,12 +103,25 @@ def assemble(version, admin):
     entries.sort(key=lambda e: (-int(e['level'][1]), e['kind'] != 'vocabulary', e['id']))
     lessons = [r for r in rows.values() if r['kind'] in ('reading', 'listening')]
     sets = [mock(r, rows, version) for r in rows.values() if r['kind'] == 'mock']
+    paths = sorted(CONTENT.glob('*/*/*.m4a'))
+    audio_files = {p.name: p for p in paths}
+    referenced = set()
+    for row in rows.values():
+        for item in [row, *row.get('questions', [])]:
+            audio = item.get('audio')
+            if isinstance(audio, dict) and 'file' in audio:
+                path = audio_files.get(audio['file'])
+                referenced.add(audio['file'])
+                if not path or hashlib.sha256(path.read_bytes()).hexdigest() != audio['sha256']:
+                    raise ValueError(f'Missing or modified audio for {row["id"]}')
+    if len(referenced) != len(paths):
+        raise ValueError('Unreferenced or duplicate audio file')
     packs = []
     for i in range(0, len(entries), 150):
         payload = dict(schemaVersion=1, version=version, entries=entries[i:i+150])
         packs.append(stage('pack', f'pack-{len(packs)+1}', json.dumps(payload, ensure_ascii=False).encode()))
     tracks = []
-    for path in sorted(CONTENT.glob('*/*/*.m4a')):
+    for path in paths:
         track = stage('audio', path.stem, path.read_bytes())
         tracks.append(dict(**track, license='LOCAL-TTS', credit='Kyoko · macOS', language='ja-JP', label=path.stem))
     manifest = dict(schemaVersion=2, fixture=False, version=version, packs=packs, sets=sets, tracks=tracks, lessons=lessons)
@@ -121,7 +134,12 @@ def main():
     parser.add_argument('--serve', action='store_true')
     parser.add_argument('--export', type=int, metavar='VERSION')
     args = parser.parse_args()
+    if not CONTENT.is_dir():
+        parser.error('Personal catalog missing. See docs/operations.md.')
     counts, errors = stats(CONTENT)
+    for level in counts:
+        if not counts[level]['vocabulary'] or not counts[level]['listening']:
+            parser.error(f'Incomplete catalog for {level}')
     if errors:
         raise ValueError(errors[:5])
     (ROOT / 'build').mkdir(exist_ok=True)

@@ -50,3 +50,12 @@ coverage/
 
 # Local product code graph.
 /graphify-out/
+
+# Private study data and machine-specific settings.
+/content/
+/docs/n5-sources.md
+/scripts/fixtures/n5-review.md
+/scripts/staging.local.sh
+/apps/ios/Local.xcconfig
+/.claude/
+/.github/modernize/

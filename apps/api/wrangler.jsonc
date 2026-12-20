@@ -24,7 +24,7 @@
       ],
       "vars": {
         "APP_ENV": "staging",
-        "SUPABASE_URL": "https://exampleprojectrefabc.supabase.co",
+        "SUPABASE_URL": "https://unconfigured.invalid",
         "PILOT_DAU_LIMIT": 15
       }
     }

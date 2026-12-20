@@ -11,6 +11,6 @@
   "devDependencies": {
     "@types/node": "22.19.21",
     "typescript": "7.0.2",
-    "vitest": "4.1.0"
+    "vitest": "4.1.12"
   }
 }

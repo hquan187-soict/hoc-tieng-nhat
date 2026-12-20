@@ -56,6 +56,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B100000000000000000000A6 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000009 /* HTN.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HTN.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000012 /* HTN/HTNApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/HTNApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000022 /* HTN/AccountScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/AccountScreen.swift; sourceTree = "<group>"; };
@@ -99,6 +100,7 @@
 				B10000000000000000000003 /* HTN/Reminders.swift */,
 				B10000000000000000000004 /* HTN/OfflineAudioScreen.swift */,
 				B10000000000000000000015 /* HTN/OfflineFixture */,
+				B100000000000000000000A6 /* Config.xcconfig */,
 				B100000000000000000000A5 /* HTN/Assets.xcassets */,
 				B1000000000000000000001F /* HTNWidget/KnowledgeWidget.swift */,
 				B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */,
@@ -274,6 +276,7 @@
 /* Begin XCBuildConfiguration section */
 		A00000000000000000000010 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B100000000000000000000A6 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				SDKROOT = iphoneos;
@@ -283,6 +286,7 @@
 		};
 		A00000000000000000000011 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B100000000000000000000A6 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				SDKROOT = iphoneos;
@@ -295,7 +299,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = ;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = HTN/Info.plist;
@@ -321,7 +324,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = ;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = HTN/Info.plist;
@@ -346,7 +348,6 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = HTNWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -366,7 +367,6 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = HTNWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;

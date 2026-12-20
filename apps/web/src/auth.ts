@@ -6,7 +6,9 @@ export type OwnerSession = { ownerId: string; accessToken: string; access: Acces
 export function apiOrigin() {
   const host = window.location.hostname
   if (host === 'localhost' || host === '127.0.0.1') return 'http://' + host + ':8787'
-  if (host === 'htn-web-staging.pages.dev') return 'https://worker.example.invalid'
+  const origin = import.meta.env.VITE_API_ORIGIN
+  if (host === 'htn-web-staging.pages.dev' && origin && new URL(origin).protocol === 'https:'
+    && new URL(origin).origin === origin) return origin
   throw new Error('Chưa có cấu hình API cho địa chỉ này.')
 }
 

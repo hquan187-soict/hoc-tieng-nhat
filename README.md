@@ -63,7 +63,7 @@ Mở terminal thứ hai, chạy `pnpm --filter @htn/api dev` và kiểm tra [tr�
 
 ### iOS và bản phát hành
 
-Mở [HTN.xcodeproj](apps/ios/HTN.xcodeproj) trong Xcode, chọn scheme **HTN**, chọn **iPhone 17 Pro Simulator** và nhấn **Run**. Simulator dùng API ở `127.0.0.1:8787`. Bản chạy trên thiết bị thật dùng máy chủ cá nhân.
+Mở [HTN.xcodeproj](apps/ios/HTN.xcodeproj) trong Xcode, chọn scheme **HTN**, chọn **iPhone 17 Pro Simulator** và nhấn **Run**. Simulator dùng API ở `127.0.0.1:8787`. Để chạy trên iPhone thật, xem [cấu hình thiết bị](docs/operations.md#cấu-hình-riêng).
 
 Nếu đã có gói `HTN-Simulator-arm64.zip` trên máy Mac Apple Silicon, giải nén rồi kéo `HTN.app` vào Simulator đang mở. Gói này chỉ chạy trên Simulator. Bản cài trên iPhone cần được ký riêng trong Xcode.
 
@@ -76,7 +76,7 @@ Nếu đã có gói `HTN-Simulator-arm64.zip` trên máy Mac Apple Silicon, gi�
 | [apps/api](apps/api) | Hono trên Cloudflare Workers xử lý yêu cầu đăng nhập, học liệu và đồng bộ |
 | [packages](packages) | Hợp đồng API, kiểm tra học liệu và thuật toán FSRS-6 |
 | [supabase](supabase) | PostgreSQL, Auth, chính sách Row Level Security và kiểm thử SQL |
-| [content](content) | Học liệu tiếng Nhật theo cấp độ |
+| [scripts/content](scripts/content/contract.md) | Công cụ nhập và kiểm tra học liệu theo cấp độ |
 
 [Luồng đồng bộ và mô hình dữ liệu](docs/architecture.md) · [OpenAPI](docs/api-contract.yaml) · [Sao lưu và khôi phục](docs/operations.md)
 
@@ -92,6 +92,6 @@ pnpm verify
 
 ## Nguồn học liệu và giấy phép
 
-Từ vựng và kanji sử dụng dữ liệu từ JMdict và KANJIDIC2 của James William Breen và EDRDG. Xem nguồn, các phần đã biên soạn lại và điều kiện sử dụng theo cấp [N5](content/n5/SOURCES.md), [N4](content/n4/SOURCES.md) và [N3](content/n3/SOURCES.md). Đề luyện dùng để tự đánh giá, điểm số không quy đổi thành điểm JLPT chính thức.
+Mã nguồn của dự án được giữ bản quyền mặc định. Xem [ghi công và giấy phép thành phần bên thứ ba](THIRD_PARTY_NOTICES.md).
 
-Giấy phép thành phần bên thứ ba gồm [TS-FSRS](packages/fsrs/TS-FSRS-LICENSE), [FSRS binding](packages/fsrs/BINDING-LICENSE), [Swift FSRS](apps/ios/Packages/HTNCore/Vendor/FSRS-LICENSE) và [giọng đọc Mei](apps/ios/HTN/OfflineFixture/P11/MEI-LICENSE.txt).
+Kho mã kèm bài tập và âm thanh mẫu. Kho học liệu cá nhân N5–N3 được lưu riêng. Có thể chạy web ở chế độ khách và kiểm thử bằng dữ liệu mẫu ngay sau khi cài đặt. Điểm đề luyện chỉ dùng để tự đánh giá.

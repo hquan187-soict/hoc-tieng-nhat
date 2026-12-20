@@ -6,7 +6,7 @@ import { PACK_BYTES, verifyPack } from '@htn/content'
 import { bearerOf, upstream } from './auth'
 import { audioBytes, offlineAudio } from './offline-audio'
 
-type Env = { Bindings: { APP_ENV: 'local' | 'staging'; SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string } }
+type Env = { Bindings: { APP_ENV: 'local' | 'staging'; API_ORIGIN?: string; SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string } }
 const content = new Hono<Env>()
 const contentActions = new Set(['inspect', 'preview', 'import', 'approve', 'publish', 'rollback'])
 
@@ -69,7 +69,7 @@ const manifestActions = new Set([...contentActions, 'stage-pack', 'stage-audio',
 
 function manifestEnabled(c: Context<Env>) {
   const url = new URL(c.req.url)
-  if (c.env.APP_ENV === 'staging') return url.origin === 'https://worker.example.invalid'
+  if (c.env.APP_ENV === 'staging') return url.protocol === 'https:' && url.origin === c.env.API_ORIGIN
   const host = url.hostname
   return c.env.APP_ENV === 'local' && (host === '127.0.0.1' || host === 'localhost')
 }

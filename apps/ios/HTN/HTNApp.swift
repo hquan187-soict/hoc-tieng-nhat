@@ -6,7 +6,7 @@ let htnAPIOrigin: URL = {
     #if targetEnvironment(simulator)
     URL(string: "http://127.0.0.1:8787")!
     #else
-    URL(string: "https://worker.example.invalid")!
+    URL(string: Bundle.main.object(forInfoDictionaryKey: "HTNAPIOrigin") as? String ?? "https://unconfigured.invalid")!
     #endif
 }()
 

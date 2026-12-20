@@ -94,8 +94,10 @@ test('serves the exact fixture audio bytes identified by the owner manifest', as
 })
 
 test('fixed Worker serves v2 through owner and admin RPCs and rejects fixture imports', async () => {
-  const bindings = { ...env, APP_ENV: 'staging' as const }
-  const base = 'https://worker.example.invalid/api/v1/'
+  const bindings = { ...env, APP_ENV: 'staging' as const, API_ORIGIN: 'https://worker.example.invalid' }
+  const base = bindings.API_ORIGIN + '/api/v1/'
+  expect((await app.request(base + 'admin/content-v2', { method: 'POST' }, { ...bindings, API_ORIGIN: undefined })).status).toBe(404)
+  expect((await app.request('https://other.example.invalid/api/v1/admin/content-v2', { method: 'POST' }, bindings)).status).toBe(404)
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(true))
     .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}, { status: 403 }))
   vi.stubGlobal('fetch', fetcher)

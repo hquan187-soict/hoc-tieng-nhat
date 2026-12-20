@@ -12,7 +12,8 @@ const v2 = '/api/v1/content-v2'
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 async function request(path, body, status = 200, bearer = 'fixture-admin') {
   const response = await fetch(new URL(path, worker), { redirect: 'error',
-    ...(body && { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` } }),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+    ...(body && { method: 'POST', body: JSON.stringify(body) }),
   })
   const value = await response.json()
   assert.equal(response.status, status, `${body?.action ?? path}: ${JSON.stringify(value)}`)
@@ -57,7 +58,7 @@ for (const ref of first.manifest.packs) {
   assert.equal(pack.bytes, Buffer.byteLength(pack.body))
 }
 for (const ref of first.manifest.tracks) {
-  const response = await fetch(new URL(`${v2}/1/audio/${ref.id}`, worker))
+  const response = await fetch(new URL(`${v2}/1/audio/${ref.id}`, worker), { headers: { Authorization: 'Bearer fixture-admin' } })
   assert.equal(response.status, 200)
   assert.equal(ref.sha256, hash(Buffer.from(await response.arrayBuffer())))
 }
@@ -77,7 +78,7 @@ const proposal = await admin({ action: 'preview', manifest: next.manifest })
 console.log('PASS: admin+AAL2 gate; 201 entries through two fixture packs; dry-run no draft; private, missing, bad or unapproved assets keep the active release.')
 
 const vite = await createServer({ ...appConfig, configFile: false,
-  server: { host: '127.0.0.1', port: 0, hmr: false, proxy: { [v2]: worker.origin } }, envDir: false,
+  server: { host: '127.0.0.1', port: 0, hmr: false, proxy: { [v2]: { target: worker.origin, headers: { Authorization: 'Bearer fixture-admin' } } } }, envDir: false,
   plugins: [...appConfig.plugins, {
     name: 'p14-test-cms-entry',
     resolveId(id) { if (id === '/__test-p14-admin.js') return '\0p14-test-cms-entry' },

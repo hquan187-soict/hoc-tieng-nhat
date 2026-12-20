@@ -51,5 +51,10 @@ python3 -B scripts/check_p09_restore_http.py --ios-retention
 python3 -B scripts/check_p09_restore_http.py --ios-recall-modes
 python3 -B scripts/check_p09_restore_http.py --ios-undo
 python3 -B scripts/check_p09_restore_http.py --ios-offline-exercise
-python3 -Bu scripts/release_local.py --test
+if [[ -d content ]]; then
+    python3 -Bu scripts/release_local.py --test
+else
+    echo "Private catalog not installed. Testing CMS v2 with synthetic content."
+    python3 -Bu scripts/check_p14_worker_v2.py
+fi
 python3 -B scripts/p15/test_backup.py
