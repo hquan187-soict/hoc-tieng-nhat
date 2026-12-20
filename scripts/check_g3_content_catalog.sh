@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 stage=$(mktemp -d /tmp/g3-e02-test.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 
-sed '/^PRAGMA /d' docs/phases/g3-content-identity.sql > "$stage/baseline.sql"
-cp docs/phases/g3-content-catalog-migration.sql "$stage/migrate.sql"
+sed '/^PRAGMA /d' scripts/fixtures/g3-content-identity.sql > "$stage/baseline.sql"
+cp scripts/fixtures/g3-content-catalog-migration.sql "$stage/migrate.sql"
 cp scripts/test_g3_content_catalog.sql "$stage/verify.sql"
 cat > "$stage/seed.sql" <<'SQL'
 INSERT INTO source VALUES ('fixture-source', 'test-upstream', 'FIXTURE', 'Synthetic example');

@@ -9,7 +9,7 @@ import unittest
 from uuid import UUID
 
 
-MODEL = Path(__file__).resolve().parents[1] / "docs/phases/g3-content-identity.sql"
+MODEL = Path(__file__).resolve().parents[1] / "scripts/fixtures/g3-content-identity.sql"
 ITEM_ID, SENSE_ID, UNIT_ID, NEW_SENSE_ID, NEW_UNIT_ID = (
     str(UUID(int=n)) for n in range(1, 6)
 )

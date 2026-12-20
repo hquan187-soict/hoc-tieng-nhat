@@ -11,7 +11,7 @@ python3 scripts/test_g3_content_identity.py
 python3 scripts/test_g3_sync_contract.py
 bash scripts/check_g3_content_catalog.sh
 uv run --offline --no-project --with fsrs==6.3.3 --with typing-extensions==4.16.0 \
-    python -B -m unittest discover -s spikes/sp-05
+    python -B -m unittest discover -s scripts/sync_tests
 swift test --package-path apps/ios/Packages/HTNCore --scratch-path build/swift
 bash scripts/verify_ios_ui.sh
 

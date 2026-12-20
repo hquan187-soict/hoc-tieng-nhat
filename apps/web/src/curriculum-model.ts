@@ -29,7 +29,7 @@ const fixtureMappings: Record<string, Mapping> = {
 export function curriculumEntries(entries: ContentEntry[], level: Level, path: Path) {
   const ids = new Set(entries.map(({ id }) => id))
   return entries.filter((entry) => entry.level === level).flatMap((entry) => {
-    // Fixture provenance only. Reviewed textbook/topic mappings belong to P14.
+    // Fixture provenance only.
     const mapping = entry.source.license === 'FIXTURE' && Object.hasOwn(fixtureMappings, entry.id) ? fixtureMappings[entry.id] : undefined
     if (path === 'textbook' && !mapping) return []
     const requires = mapping?.requires

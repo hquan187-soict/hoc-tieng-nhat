@@ -173,7 +173,7 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
   return <>
     <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
     <header className="masthead">
-      <Link className="brand" to="/"><span lang="ja" aria-hidden="true">日</span>Học Tiếng Nhật</Link>
+      <Link className="brand" to="/"><img src="/logo.png" width="38" height="38" alt="" />Học Tiếng Nhật</Link>
       <div className="badges"><span className="badge">🔥 {daily.streak} ngày</span><Link className="badge" to="/on-tap">{daily.due} cần ôn</Link></div>
       <div className="workspace-toolbar" aria-label="Công cụ workspace">
         {!focused && <button type="button" aria-controls="workspace-navigation" aria-expanded={!collapsed}

@@ -6,7 +6,7 @@ import { connectFixture, publishFixture } from './local-fixture'
 import type { Page } from '@playwright/test'
 import { BlobReader, ZipReader, Uint8ArrayWriter } from '@zip.js/zip.js'
 
-const fixture = (name: string) => resolve('../../spikes/sp-11/fixtures', 'sp11-' + name + '.apkg')
+const fixture = (name: string) => resolve('e2e/fixtures', 'sp11-' + name + '.apkg')
 const evidence = resolve('../../build/p12/evidence')
 
 test('learner notebook stores nested Markdown, exports and confirms a proposed card', async ({ page }) => {

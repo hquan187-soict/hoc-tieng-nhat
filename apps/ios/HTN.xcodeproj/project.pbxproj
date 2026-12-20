@@ -18,6 +18,7 @@
 		B1000000000000000000000D /* HTN/Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* HTN/Reminders.swift */; };
 		B1000000000000000000000E /* HTN/OfflineAudioScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* HTN/OfflineAudioScreen.swift */; };
 		B10000000000000000000014 /* HTN/OfflineFixture in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000015 /* HTN/OfflineFixture */; };
+		B100000000000000000000A4 /* HTN/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000A5 /* HTN/Assets.xcassets */; };
 		B1000000000000000000001E /* HTNWidget/KnowledgeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001F /* HTNWidget/KnowledgeWidget.swift */; };
 		B10000000000000000000020 /* HTNWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* HTNWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B10000000000000000000032 /* HTNUITests/OfflineUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */; };
@@ -66,6 +67,7 @@
 		B10000000000000000000003 /* HTN/Reminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/Reminders.swift; sourceTree = "<group>"; };
 		B10000000000000000000004 /* HTN/OfflineAudioScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/OfflineAudioScreen.swift; sourceTree = "<group>"; };
 		B10000000000000000000015 /* HTN/OfflineFixture */ = {isa = PBXFileReference; lastKnownFileType = folder; path = HTN/OfflineFixture; sourceTree = "<group>"; };
+		B100000000000000000000A5 /* HTN/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = HTN/Assets.xcassets; sourceTree = "<group>"; };
 		B1000000000000000000001F /* HTNWidget/KnowledgeWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTNWidget/KnowledgeWidget.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* HTNWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = HTNWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTNUITests/OfflineUITests.swift; sourceTree = "<group>"; };
@@ -97,6 +99,7 @@
 				B10000000000000000000003 /* HTN/Reminders.swift */,
 				B10000000000000000000004 /* HTN/OfflineAudioScreen.swift */,
 				B10000000000000000000015 /* HTN/OfflineFixture */,
+				B100000000000000000000A5 /* HTN/Assets.xcassets */,
 				B1000000000000000000001F /* HTNWidget/KnowledgeWidget.swift */,
 				B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */,
 				A00000000000000000000005 /* Products */,
@@ -214,6 +217,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B10000000000000000000014 /* HTN/OfflineFixture in Resources */,
+				B100000000000000000000A4 /* HTN/Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -289,7 +293,7 @@
 		A00000000000000000000013 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = ;
 				CURRENT_PROJECT_VERSION = 1;
@@ -315,7 +319,7 @@
 		A00000000000000000000014 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = ;
 				CURRENT_PROJECT_VERSION = 1;

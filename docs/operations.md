@@ -1,0 +1,36 @@
+# Vận hành
+
+## Tài khoản trên máy phát triển
+
+Khởi động Supabase local theo [hướng dẫn cài đặt](../README.md#cài-đặt). Dùng Auth trong Supabase Studio **local** để tạo người dùng thử đã xác nhận. Trong SQL Editor của cùng môi trường, thay chuỗi giữ chỗ bằng UUID của người dùng thử mới tạo.
+
+```sql
+insert into htn_private.account_access (user_id, is_owner, is_admin)
+values ('<UUID của người học thử>', true, false);
+```
+
+Chỉ một tài khoản được giữ quyền sở hữu học liệu. Nếu cần thử quản trị, tạo tài khoản khác với `is_owner = false`, `is_admin = true` và thiết lập xác thực hai bước trong mục Quản trị. Không dùng tài khoản hoặc dữ liệu cá nhân để thử nghiệm.
+
+## Cập nhật học liệu
+
+Giữ nguyên ID của kiến thức đã có và tăng phiên bản khi sửa. Chạy `pnpm content:test`, `pnpm content:stats` rồi `python3 -B scripts/release_local.py --export V`, thay V bằng số phiên bản mới. Kiểm tra nguồn và quyền sử dụng trước khi phân phối.
+
+Trên web, mở **Quản trị → Duyệt học liệu**. Nạp `build/release-vV.json`, kiểm tra số mục, âm thanh và đề luyện trước khi duyệt và kích hoạt. Nếu một câu đã chấm bị sai, dùng mã phiên bản câu để vô hiệu hóa các lượt liên quan rồi đồng bộ lại trên cả hai thiết bị.
+
+## Sao lưu và kiểm tra khôi phục
+
+Đồng bộ các thiết bị trước khi sao lưu hằng tuần và trước mỗi lần nâng cấp. Cấu hình dịch vụ PostgreSQL riêng trong `~/.pg_service.conf`, bật SSL và đặt thông tin xác thực ngoài repo. Cần Docker, công cụ PostgreSQL và GnuPG.
+
+```bash
+export BACKUP_DIR="/Volumes/Backup/HTN"
+BACKUP_SERVICE=htn pnpm backup
+pnpm restore:check "<đường dẫn tới tệp .gpg>"
+```
+
+Giữ ít nhất hai bản sao đã kiểm tra trên ổ riêng. Lệnh kiểm tra khôi phục dùng cơ sở dữ liệu tạm. Không chạy reset, seed hoặc khôi phục đè lên cơ sở dữ liệu đang dùng.
+
+## Cập nhật ứng dụng
+
+Chạy `pnpm verify` trước khi phát hành. Tên môi trường `staging` trong cấu hình triển khai trỏ tới hệ thống đang lưu dữ liệu cá nhân. Kiểm tra đích triển khai và sao lưu trước khi thay đổi. Sau khi cập nhật, kiểm tra đăng nhập, đồng bộ và phát âm thanh.
+
+Khi cài lại qua Xcode, giữ nguyên bundle ID, chọn cùng nhóm ký cho HTN và widget rồi chạy cấu hình Release trên thiết bị. Giữ ứng dụng hiện có để tránh xóa dữ liệu chưa đồng bộ.
