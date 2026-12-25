@@ -32,7 +32,7 @@ struct KnowledgeWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "htn-knowledge", provider: KnowledgeProvider()) { entry in
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
                 if let counts = entry.counts {
                     Text(counts["lesson"].map { "Bài \($0)" } ?? "Học Tiếng Nhật").font(.headline)
                     Spacer(minLength: 0)
