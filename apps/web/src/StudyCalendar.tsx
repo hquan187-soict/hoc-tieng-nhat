@@ -63,8 +63,8 @@ export function StudyCalendar({ account, workspace }: {
     <section className="panel knowledge-detail">
       <h2>Việc học</h2>
       <div className="actions">
-        <button className={view === 'week' ? 'primary' : undefined} aria-pressed={view === 'week'} onClick={() => setView('week')}>Tuần</button>
-        <button className={view === 'month' ? 'primary' : undefined} aria-pressed={view === 'month'} onClick={() => setView('month')}>Tháng</button>
+        <button aria-pressed={view === 'week'} onClick={() => setView('week')}>Tuần</button>
+        <button aria-pressed={view === 'month'} onClick={() => setView('month')}>Tháng</button>
         <button onClick={() => move(-1)}>Kỳ trước</button>
         <button onClick={() => setAnchor(new Date())}>Hôm nay</button>
         <button onClick={() => move(1)}>Kỳ sau</button>

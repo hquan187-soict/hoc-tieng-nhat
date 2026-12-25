@@ -8,7 +8,7 @@ import type { ReviewEvent } from '@htn/contracts'
 import type { ContentEntry } from '@htn/content'
 import type { MemoryProjection } from '@htn/fsrs'
 import { replayMemory } from '@htn/fsrs'
-import { fixtureIssuer } from './local-fixture'
+import { fixtureIssuer, openHistory, openSection } from './local-fixture'
 
 const origin = 'http://127.0.0.1:8787'
 const container = process.env.HTN_P09_WEB_DB ?? ''
@@ -59,7 +59,7 @@ function browserState(page: Page, accountId = owner) {
 
 async function signIn(page: Page, accountId = owner, email = accountId === other
   ? 'p09-other@fixture.example.invalid' : 'p09@fixture.example.invalid') {
-  await page.getByRole('navigation').getByRole('link', { name: 'Cá nhân' }).click()
+  await openSection(page, 'Tài khoản')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
   const login = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/login' && response.request().method() === 'POST')
@@ -71,7 +71,7 @@ async function signIn(page: Page, accountId = owner, email = accountId === other
 }
 
 async function queueReview(page: Page) {
-  await page.getByRole('navigation').getByRole('link', { name: 'Hôm nay' }).click()
+  await openSection(page, 'Ôn tập')
   await page.getByRole('link', { name: 'Bắt đầu kế hoạch' }).click()
   await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
   await page.getByRole('button', { name: 'Nộp', exact: true }).click()
@@ -85,7 +85,7 @@ function memorySync(page: Page) {
 }
 
 function openMemory(page: Page) {
-  return page.getByRole('navigation').getByRole('link', { name: 'Ôn tập' }).click()
+  return openSection(page, 'Ôn tập')
 }
 
 test('web review, lost ACK retry, paginated Pull and expired cursor recovery through local Worker', async ({ page }, info) => {
@@ -98,6 +98,7 @@ test('web review, lost ACK retry, paginated Pull and expired cursor recovery thr
   expect(serverState().events).toEqual([])
 
   await openMemory(page)
+  await openHistory(page)
   await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
   const sync = memorySync(page)
   let originalBatch: { batchId: string; deviceId: string; events: ReviewEvent[] } | undefined
@@ -129,6 +130,7 @@ test('web review, lost ACK retry, paginated Pull and expired cursor recovery thr
   await signIn(page)
   expect(await browserState(page)).toEqual(queued)
   await openMemory(page)
+  await openHistory(page)
   const retry = page.waitForResponse((response) => response.url() === pushUrl && response.request().method() === 'POST')
   await sync.click()
   const retryResponse = await retry
@@ -238,6 +240,7 @@ test('E12-04 two browser clients Push together and Pull the committed journal', 
       await expect.poll(() => browserState(peer)).toMatchObject({
         pending: [], cursor: canonical.cursor, journal: canonical.journal,
       })
+      await openHistory(peer)
       await expect(peer.getByText(/2 lượt đã tính/)).toBeVisible()
     }))
     console.log('PASS E12-04 two distinct devices and IDs on one unit, two ACKs and both browser journals match DB')
@@ -265,14 +268,15 @@ test('E12-05 one browser switches accounts with a pending review after session e
   expect(expiredReply.status()).toBe(401)
   const reauthenticate = page.getByRole('status').filter({ hasText: 'đăng xuất rồi đăng nhập lại' })
   await expect(reauthenticate).toContainText('Lượt ôn vẫn được giữ trên máy.')
-  await expect(reauthenticate.getByRole('link', { name: 'Vào Cá nhân' })).toHaveAttribute('href', '/ca-nhan')
+  await expect(reauthenticate.getByRole('link', { name: 'Vào Tài khoản' })).toHaveAttribute('href', '/ca-nhan')
+  await openHistory(page)
   await page.getByText('Xem bốn mức và lịch sử', { exact: true }).first().click()
   await expect(page.getByText('Chờ đồng bộ', { exact: false })).toBeVisible()
   await page.screenshot({ path: info.outputPath('p09-web-revoked.png') })
   expect(await browserState(page)).toEqual(queued)
   expect(serverState()).toEqual(before)
 
-  await reauthenticate.getByRole('link', { name: 'Vào Cá nhân' }).click()
+  await reauthenticate.getByRole('link', { name: 'Vào Tài khoản' }).click()
   const logout = page.waitForResponse((response) => response.url() === origin + '/api/v1/auth/logout' && response.request().method() === 'POST')
   await page.getByRole('button', { name: 'Đăng xuất' }).click()
   expect((await logout).status()).toBe(204)
@@ -306,6 +310,7 @@ test('E12-05 one browser switches accounts with a pending review after session e
   expect((await browserState(page)).pending).toEqual([pending])
   await signIn(page)
   await openMemory(page)
+  await openHistory(page)
   await page.getByText('Xem bốn mức và lịch sử', { exact: true }).first().click()
   await expect(page.getByText('Chờ đồng bộ', { exact: false })).toBeVisible()
   await page.screenshot({ path: info.outputPath('p09-web-pending-after-reload.png') })
@@ -334,7 +339,7 @@ test('E12-05 one browser switches accounts with a pending review after session e
   const rejected = await rejectedRead
   expect(rejected.request().method()).toBe('GET')
   expect(rejected.status()).toBe(403)
-  await expect(reauthenticate.getByRole('link', { name: 'Vào Cá nhân' })).toHaveAttribute('href', '/ca-nhan')
+  await expect(reauthenticate.getByRole('link', { name: 'Vào Tài khoản' })).toHaveAttribute('href', '/ca-nhan')
   expect(await browserState(page)).toEqual(synced)
   expect(serverState()).toEqual(canonical)
   await page.screenshot({ path: info.outputPath('p09-web-revoked-read.png') })
@@ -437,7 +442,7 @@ test('E02 and CS-06 retain published provenance and exercise history after rollb
   expect(committed.events).toHaveLength(before.events.length + 1)
   expect(committed.events).toEqual(expect.arrayContaining([...before.events, queued]))
   await expect.poll(() => browserState(page)).toMatchObject({ cursor: committed.cursor, journal: committed.journal })
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   await page.getByRole('button', { name: 'Tải lại học liệu' }).click()
   await expect(page.getByText(new RegExp(`Bản ${baseline.version} · [0-9]+ câu`))).toBeVisible()
   const archived = page.waitForResponse((response) => response.url() === origin + '/api/v1/content/' + active.version)
@@ -502,7 +507,7 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
     expect(response.status()).toBe(200)
     return await response.json() as MemoryProjection
   }
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   await page.getByRole('button', { name: 'Làm đề luyện' }).click()
   for (const [name, answer] of [['bad', '架空猫'], ['control', '架空鳥']]) {
     await expect(page.getByText('Câu giả P09 ' + name, { exact: true })).toBeVisible()
@@ -558,11 +563,12 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
   expect(badAfter).toMatchObject({ card: null, evidence: { opportunities: 0, incorrect: 0 },
     history: [{ eventId: badReview.eventId, applied: false, invalidated: 'content_error' }] })
   expect(selectState(target(after, 'control'))).toEqual(controlBefore)
-  const badCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'p09-assessment-bad' }) })
+  const badCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: /^架空猫 / }) })
+  await openHistory(page)
   await expect(badCard.getByText('0 sai · 0 có gợi ý · 0 lượt gọi nhớ')).toBeVisible()
   await expect(badCard.getByText(/Đến hạn/)).toHaveCount(0)
 
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   await page.getByRole('button', { name: `Chưa đúng · Bản ${badVersion} · Đã vô hiệu`, exact: true }).click()
   await expect(page.getByText('Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.')).toBeVisible()
   await page.getByRole('link', { name: 'Tiếp tục Làm đề luyện', exact: true }).click()
@@ -575,7 +581,7 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
   console.log(`E05-03 archived exam counts before: ${beforeScore}; after: ${afterScore}`)
   await page.reload()
   await signIn(page)
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   await page.getByRole('link', { name: 'Tiếp tục Làm đề luyện', exact: true }).click()
   await expect.poll(readScore).toBe(expectedScore)
   await expect(page.getByText('Câu giả P09 bad · Đã vô hiệu', { exact: true })).toBeVisible()
@@ -631,6 +637,7 @@ test('E04-03 Undo rejects the older review and restores the previous schedule th
   await openMemory(page)
   await memorySync(page).click()
   const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: a.memoryUnitId, exact: true }) })
+  await openHistory(page)
   await expect(article.getByText(/2 lượt đã tính/)).toBeVisible()
   const before = await memory()
   expect(before.target.card?.dueMs).not.toBe(baseline.target.card?.dueMs)
@@ -671,6 +678,7 @@ test('E04-03 Undo rejects the older review and restores the previous schedule th
   await page.reload()
   await signIn(page)
   await openMemory(page)
+  await openHistory(page)
   await article.getByText('Xem bốn mức và lịch sử').click()
   await expect(article.getByText(/Đã vô hiệu/)).toBeVisible()
   await expect(article.getByText(/1 lượt đã tính/)).toBeVisible()
@@ -720,7 +728,7 @@ test('E04-02 recall, reveal, lookup and passive listening keep one target histor
     return { unit: units.find((item) => item.memoryUnitId === unitId), config }
   }
   const practice = async (kind: 'vn-jp' | 'listening') => {
-    await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+    await openSection(page, 'Bài tập')
     await expect(page.getByText('Bản ' + version + ' · 2 câu', { exact: true })).toBeVisible()
     await page.getByLabel('Dạng câu luyện').selectOption(kind)
     await page.getByRole('button', { name: 'Bắt đầu luyện' }).click()
@@ -795,7 +803,8 @@ test('E04-02 recall, reveal, lookup and passive listening keep one target histor
   console.log('E04-02 fixture', JSON.stringify({ step: 'passive', events: afterListen.unit?.history.length, card: afterListen.unit?.card }))
 
   await openMemory(page)
-  const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: unitId, exact: true }) })
+  const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: /^架空猫 / }) })
+  await openHistory(page)
   await expect(article.getByText(/1 lượt đã tính/)).toBeVisible()
   const preview = article.getByRole('list').first()
   await expect(preview.getByRole('listitem')).toHaveCount(2)
@@ -845,6 +854,8 @@ test('E04-02 saves retention and isolates response time from FSRS scheduling', a
   }
   await openMemory(page)
   const input = page.getByLabel('Mục tiêu ghi nhớ (%)')
+  const openGoal = () => page.getByText('Đổi mục tiêu ghi nhớ', { exact: true }).click()
+  await openGoal()
   expect((await snapshot()).changes).toEqual([])
   await expect(input).toHaveValue('90')
   await push([
@@ -856,6 +867,7 @@ test('E04-02 saves retention and isolates response time from FSRS scheduling', a
   expect(before.config).toMatchObject({ id: DEFAULT_SCHEDULER_ID, retention: 0.9 })
   expect(before.units[0].card?.reps).toBe(3)
   const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'fixture-unit', exact: true }) })
+  await openHistory(page)
   const preview = article.locator('details ul').first().getByRole('listitem')
   const labels = ['Học lại', 'Khó', 'Tốt', 'Dễ']
   const expectedPreview = (unit: MemoryProjection['units'][number]) =>
@@ -909,6 +921,8 @@ test('E04-02 saves retention and isolates response time from FSRS scheduling', a
   await page.reload()
   await signIn(page, retentionOwner, 'p09-retention@fixture.example.invalid')
   await openMemory(page)
+  await openGoal()
+  await openHistory(page)
   await expect(input).toHaveValue('97')
   await expect(article.getByText('Đến hạn ' + displayedDue + ' · 4 lượt đã tính', { exact: true })).toBeVisible()
   console.log('PASS E04-02 retention fixture', JSON.stringify({
@@ -968,14 +982,15 @@ test('E04-04 uses a different recall question for practice now and later without
 
   await openMemory(page)
   await memorySync(page).click()
-  const article = (unit: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name: unit, exact: true }) })
-  const target = article(weak)
-  const control = article(otherUnit)
-  await expect(target.getByText('2 sai · 0 có gợi ý · 3 lượt gọi nhớ')).toBeVisible()
-  await expect(target.getByText(/Nhầm với p09-weak-c · 2 lần · lần cuối/)).toBeVisible()
+  const article = (name: RegExp) => page.getByRole('article').filter({ has: page.getByRole('heading', { name }) })
+  const target = page.getByRole('region', { name: 'Cần chú ý' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^架空猫 / }) })
+  const control = article(/^架空鳥 /)
+  await openHistory(page)
+  await expect(article(/^架空猫 /).getByText('2 sai · 0 có gợi ý · 3 lượt gọi nhớ')).toBeVisible()
+  await expect(target.getByText(/Nhầm với 架空鳥 .* · 2 lần · lần cuối/)).toBeVisible()
   await expect(target.getByText('So sánh hai mục đã nhầm.')).toBeVisible()
   await expect(control.getByText('0 sai · 0 có gợi ý · 1 lượt gọi nhớ')).toBeVisible()
-  await expect(control.getByText(/Nhầm với p09-weak-a/)).toHaveCount(0)
+  await expect(control.getByText(/Nhầm với/)).toHaveCount(0)
   const after = await projection()
   expect(after.units.find(({ memoryUnitId }) => memoryUnitId === weak)?.evidence).toMatchObject({
     opportunities: 3, incorrect: 2, rehabilitation: 'compare',
@@ -1005,7 +1020,7 @@ test('E04-04 uses a different recall question for practice now and later without
   await expect(page).toHaveURL(/\/on-tap$/)
   await page.reload()
   await signIn(page)
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   await page.getByRole('link', { name: 'Tiếp tục Luyện lại' }).click()
   const laterEvent = await submitAlternate()
   expect(laterEvent).not.toBe(nowEvent)
@@ -1031,7 +1046,7 @@ test('E04-04 uses a different recall question for practice now and later without
 
   await page.reload()
   await signIn(page)
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   const savedDraft = page.getByRole('link', { name: 'Tiếp tục Luyện lại' })
   await expect(savedDraft).toHaveAttribute('href', savedLink!)
   await savedDraft.click()
@@ -1085,7 +1100,7 @@ test('E04-04 uses a different recall question for practice now and later without
 
   await page.reload()
   await signIn(page)
-  await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Bài tập')
   await page.getByRole('link', { name: 'Tiếp tục Luyện lại', exact: true }).and(page.locator(`[href="${markedLink}"]`)).click()
   await expect(page.getByRole('status').filter({ hasText: 'Câu luyện lại đã vô hiệu.' })).toBeVisible()
   await expect(page.getByText('Câu giả ' + alternative, { exact: true })).toHaveCount(0)

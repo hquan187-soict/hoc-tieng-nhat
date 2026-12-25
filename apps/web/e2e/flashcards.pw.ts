@@ -15,7 +15,7 @@ test('flip, read Japanese and record all four keyboard ratings', async ({ page }
     } })
   })
   await openOwnerSection(page, 'Ôn tập')
-  await page.getByText('Ôn thẻ', { exact: true }).click()
+  await page.getByRole('link', { name: /^Ôn thẻ đến hạn/ }).click()
   const speaker = page.getByRole('button', { name: 'Nghe tiếng Nhật' })
   await speaker.click()
   await expect(page.locator('body')).toHaveAttribute('data-spoken', '架空猫')

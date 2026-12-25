@@ -43,7 +43,7 @@ function matches(question: Exercise, skill: Skill, entryKind: string) {
 }
 
 export function buildPlan(pack: ContentPack, memory: MemoryProjection, state: WorkspaceState,
-  { now, minutes, skill }: { now: Date; minutes?: number; skill: Skill }) {
+  { now, minutes, skill, lesson }: { now: Date; minutes?: number; skill: Skill; lesson?: ReadonlySet<string> }) {
   const day = localDay(now)
   const settings = state.plan ?? defaultPlan
   const used = state.planUsage?.days[day] ?? emptyCounts
@@ -67,7 +67,7 @@ export function buildPlan(pack: ContentPack, memory: MemoryProjection, state: Wo
     const due = unit?.card?.dueMs
     if (due !== undefined && (due > now.getTime() || exerciseMode(question) !== 'recall')) continue
     const lane = due === undefined ? 'new' : 'review'
-    if ((lane === 'new' && state.marks[entry.id]?.known) || seen[lane].has(question.unitId)) continue
+    if ((lane === 'new' && (state.marks[entry.id]?.known || lesson?.has(entry.id) === false)) || seen[lane].has(question.unitId)) continue
     seen[lane].add(question.unitId)
     lanes[lane].push({
       question, entryId: entry.id, due: due ?? 0,

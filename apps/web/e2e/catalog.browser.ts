@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
+import { openSection } from './local-fixture'
 import { readFileSync, readdirSync } from 'node:fs'
 
 function rows(level: string, kind: string) {
@@ -11,7 +12,7 @@ function rows(level: string, kind: string) {
 test('owner studies the published N5–N3 catalog and completes three full mocks', async ({ page }) => {
   test.setTimeout(240_000)
   page.setDefaultTimeout(20000)
-  const nav = (name: string) => page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name, exact: true }).click()
+  const nav = (name: string) => openSection(page, name)
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
   const levels = ['N5', 'N4', 'N3']
   await page.goto('/ca-nhan')
@@ -19,7 +20,7 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
   await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
   await click('Đăng nhập')
   await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
-  await nav('Khám phá')
+  await nav('Tra cứu')
   await expect(page.getByText(/4820 kết quả/)).toBeVisible({ timeout: 45000 })
   for (const level of levels) {
     await page.getByLabel('Cấp độ').selectOption(level)
@@ -31,7 +32,7 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     }
     console.log(level, 'vocabulary, kanji and grammar found')
   }
-  await nav('Học')
+  await nav('Bài tập')
   const start = page.getByRole('button', { name: 'Bắt đầu luyện', exact: true })
   await expect(start).toBeVisible({ timeout: 45000 })
   const practice = page.getByRole('combobox', { name: 'Dạng câu luyện' })
@@ -57,7 +58,7 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     header.sha256 = createHash('sha256').update(header.manifestPayload).digest('hex')
     await route.fulfill({ response, json: header })
   })
-  await page.getByRole('link', { name: 'Luyện đọc, nghe, nói, viết' }).click()
+  await nav('Nghe đọc nói viết')
   await page.getByRole('combobox', { name: 'Bài đọc', exact: true }).selectOption('n5-reading-001')
   await expect(page.getByText(rows('N5', 'reading')[0].content, { exact: true })).toBeVisible()
   // Vite does not apply the Pages response headers during local tests.
@@ -99,11 +100,11 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
   await expect(page.getByRole('button', { name: /Lặp câu/ })).toBeDisabled()
   await page.unroute('**/api/v1/content-v2')
   console.log('N5 and N3 AAC playback under Pages media policy and control spacing passed')
-  await nav('Luyện JLPT')
+  await nav('Luyện đề')
   for (const level of levels) {
     const exam = rows(level, 'mock')[0]
-    await page.getByLabel('Cấp độ').selectOption(level)
-    await page.getByRole('combobox', { name: 'Đề', exact: true }).selectOption(exam.id)
+    await page.getByRole('group', { name: 'Cấp độ' }).getByRole('button', { name: level }).click()
+    await page.locator(`button[data-set="${exam.id}"]`).click()
     await page.getByRole('combobox', { name: 'Chế độ', exact: true }).selectOption('full')
     await click('Bắt đầu')
     for (const [i, question] of exam.questions.entries()) {

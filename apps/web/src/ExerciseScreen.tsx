@@ -1,3 +1,4 @@
+import { Cat, Icon } from './art'
 import { Confetti } from './Daily'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
@@ -9,6 +10,8 @@ import { speakJapanese } from './skills-speech'
 import { newAnswer, newStudyDraft, omitDraft, updateDraft, useDraftScroll, useStudyTime } from './workspace'
 import type { AnswerDraft, StudyResult, Workspace } from './workspace'
 import type { useAccount } from './use-account'
+import type { Study } from './use-study'
+import { pinLesson } from './course'
 import { buildPlan, planDraft, skills } from './planner'
 import type { Skill } from './planner'
 import { logAttempt, questionSkill } from './evaluation'
@@ -31,7 +34,7 @@ function Feedback({ question, outcome, answer }: Result) {
   </div>
 }
 
-export function ExerciseScreen({ account, workspace, online, streak }: { streak: number; account: Account; workspace: Workspace; online: boolean }) {
+export function ExerciseScreen({ study, account, workspace, online, streak }: { study: Study; streak: number; account: Account; workspace: Workspace; online: boolean }) {
   const [params, setParams] = useSearchParams()
   const { state } = workspace
   const draftId = params.get('nhap') ?? ''
@@ -113,7 +116,7 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
     starting.current = true
     const next = newStudyDraft([first, ...rest], exam, title)
     try {
-      await workspace.update((prior) => updateDraft(prior, next))
+      await workspace.update((prior) => updateDraft(pinLesson(prior, study.course, study.lesson), next))
       setParams({ nhap: next.id }, { replace: params.has('ke-hoach') || params.has('da-chon') || params.has('muc') })
     } catch { /* Workspace status exposes the failed local write. */ }
     finally { starting.current = false }
@@ -154,7 +157,8 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
           await workspace.update((prior) => {
             id = planDraft(prior.drafts)?.id
             if (id) return prior
-            const plan = buildPlan(pack, memory, prior, { now: new Date(), minutes, skill })
+            const plan = buildPlan(pack, memory, prior, { now: new Date(), minutes, skill,
+              lesson: study.lesson && new Set(study.lesson.items) })
             const [first, ...rest] = plan.questions
             if (!first) return prior
             const draft = { ...newStudyDraft([first, ...rest], false, 'Kế hoạch hôm nay'), planned: true as const }
@@ -164,9 +168,9 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
           if (current && id) setParams({ nhap: id }, { replace: true })
           else if (current) setPlanStatus('Chưa có câu phù hợp với kỹ năng, thời gian còn lại hoặc giới hạn hôm nay.')
         } catch {
-          if (current) setPlanStatus('Chưa lưu được kế hoạch. Thử lại từ Hôm nay.')
+          if (current) setPlanStatus('Chưa lưu được kế hoạch. Thử lại từ Ôn tập.')
         } finally { starting.current = false }
-      }, () => { if (current) setPlanStatus('Chưa đọc được tiến độ ôn. Thử lại từ Hôm nay.') })
+      }, () => { if (current) setPlanStatus('Chưa đọc được tiến độ ôn. Thử lại từ Ôn tập.') })
       return () => { current = false }
     }
   }, [pack, activeDraft?.id, online, workspace.ready, params])
@@ -211,7 +215,7 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
   }
 
   return <>
-    <h1>Học</h1>
+    <h1>Bài tập</h1>
     {activeDraft ? <section className="panel exercise-panel">
       <header className="panel-heading">
         <h2>{activeDraft.exam ? 'Làm đề luyện' : activeDraft.title}</h2>
@@ -224,11 +228,11 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
         : active ? <>
           <p>Câu {activeDraft.results.length + 1} / {ordered.length} · Bản {active.version}</p>
           {!activeDraft.exam && activeDraft.answer.saved?.outcome.startsWith('correct_') &&
-            <span className="badge">⚡ Combo {activeDraft.results.length - activeDraft.results.map(r => r.outcome.startsWith('correct_')).lastIndexOf(false)}</span>}
+            <span className="badge">Đúng liền {activeDraft.results.length - activeDraft.results.map(r => r.outcome.startsWith('correct_')).lastIndexOf(false)}</span>}
           <QuestionScreen key={activeDraft.answer.id} question={active} exam={activeDraft.exam}
             initial={activeDraft.answer} pack={source!} workspace={workspace} record={account.recordExercise} persist={persistAnswer} />
         </> : activeDraft.results.length === activeDraft.questionIds.length ? <>
-          <h3>Kết quả phiên</h3><span className="badge" key={streak}>🔥 {streak} ngày</span><Confetti />
+          <h3>Kết quả phiên</h3><span className="badge" key={streak}><Icon name="flame" />{streak} ngày</span><Confetti />
           <p>{Object.entries(outcomeLabels).map(([key, label]) =>
             `${label} ${scoredResults?.filter(({ outcome }) => outcome === key).length ?? 0}`).join(' · ')}</p>
           {activeDraft.results.map((result, index) => {
@@ -241,15 +245,15 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
         </> : <p role="status">{!account.owner ? contentLogin : archiveError || source ? 'Chưa đọc được câu đã ghim. Bản nháp vẫn được giữ.' : 'Đang tải bản học liệu của phiên…'}</p>}
     </section> : <>
       <section className="panel exercise-panel">
-        <h2>Bài tập</h2>
-        <p><Link to="/hoc/ky-nang">Luyện đọc, nghe, nói, viết</Link></p>
+        <h2>Luyện thêm</h2>
+        <p>Phần trăm bài tăng khi học thẻ. Bài tập trắc nghiệm là phần luyện thêm.</p>
         {draftId && workspace.ready && <p role="status">
           Bản nháp này không thuộc phiên đang mở. {!account.owner && <Link to={`/ca-nhan?nhap=${encodeURIComponent(draftId)}`}>
             Đăng nhập để mở bản nháp của tài khoản
           </Link>}
         </p>}
         {online && status && <p role="status">{status}</p>}
-        {params.has('ke-hoach') && planStatus && <p role="status">{planStatus} <Link to="/">Về Hôm nay</Link></p>}
+        {params.has('ke-hoach') && planStatus && <p role="status">{planStatus} <Link to="/on-tap">Về Ôn tập</Link></p>}
         {online && bank.length > 0 && <p>Bản {pack!.version} · {bank.length} câu</p>}
         {online && bank.length > 0 && <label className="field knowledge-detail">Dạng câu luyện
           <select value={kind} onChange={(event) => setKind(event.target.value)}>
@@ -274,7 +278,7 @@ export function ExerciseScreen({ account, workspace, online, streak }: { streak:
       <section className="panel exercise-panel knowledge-detail">
         <h2>Lịch sử bài tập</h2>
         {count > 0 && <p>{count} lượt chờ đồng bộ</p>}
-        {history.length === 0 && <p>Chưa có câu đã làm.</p>}
+        {history.length === 0 && <div className="empty"><Cat /><p>Chưa có câu đã làm. Câu bạn trả lời sẽ nằm ở đây để xem lại.</p></div>}
         <ul>{history.map((row) => <li key={row.event.eventId}>
           <button disabled={!online} onClick={() => void review(row)}>
             {outcomeLabels[row.event.outcome as Outcome] ?? row.event.outcome} · Bản {row.event.contentVersion}

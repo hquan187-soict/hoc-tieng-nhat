@@ -41,8 +41,9 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 
     // Only now sign in. The owner profile must not take over the guest draft.
     publishFixture()
     await connectFixture(reopened)
-    await openOwnerSection(reopened, 'Hôm nay')
-    await expect(reopened.getByText('Chưa có bài dang dở.')).toBeVisible()
+    await openOwnerSection(reopened, 'Trang chủ')
+    await expect(reopened.getByRole('heading', { name: 'Học liệu chưa chia bài' })).toBeVisible()
+    await expect(reopened.getByText('Đang làm dở', { exact: false })).toHaveCount(0)
     expect(await readDraft()).toEqual(draft)
   })
 }

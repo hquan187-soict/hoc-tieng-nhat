@@ -60,10 +60,10 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
 
   return (
     <>
-      <h1>Cá nhân</h1>
+      <h1>Tài khoản</h1>
       <div className="settings-grid personal">
         <section className="panel login-card" aria-labelledby="account-heading">
-          <h2 id="account-heading">{account.owner ? 'Tài khoản' : 'Chào bạn!'}</h2>
+          <h2 id="account-heading">{account.owner ? 'Phiên đăng nhập' : 'Chào bạn!'}</h2>
           {account.owner ? (
             <>
               <p>Đã đăng nhập.</p>
@@ -137,7 +137,7 @@ export function AdminScreen({ account }: { account: Account }) {
   }
 
   if (!owner || owner.access === 'owner') {
-    return <><h1>Quản trị</h1><p>Trang này cần quyền quản trị.</p><Link to="/ca-nhan">Về Cá nhân</Link></>
+    return <><h1>Quản trị</h1><p>Trang này cần quyền quản trị.</p><Link to="/ca-nhan">Về Tài khoản</Link></>
   }
 
   const mfaOwner = owner

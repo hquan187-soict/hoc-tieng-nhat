@@ -14,6 +14,7 @@ from check_p09_restore_http import HTTP, fixture_bearer, request, upstream, work
 from drill_p09_backup import (ROOT, OWNER, NEW_SESSION, OUTSIDER, OUTSIDER_SESSION,
                               claims, database, event, owner_rows, push, user_rows, sql)
 from content.catalog import stats
+from content.course import KINDS, validate
 
 CONTENT = ROOT / 'content'
 
@@ -99,9 +100,11 @@ def assemble(version, admin):
         return dict(id=key, **result)
 
     rows = {r['id']: r for f in sorted(CONTENT.glob('*/*/*.json')) for r in json.loads(f.read_text())}
-    entries = [entry(r) for r in rows.values() if r['kind'] in ('vocabulary', 'kanji', 'grammar')]
+    entries = [entry(r) for r in rows.values() if r['kind'] in KINDS]
     entries.sort(key=lambda e: (-int(e['level'][1]), e['kind'] != 'vocabulary', e['id']))
     lessons = [r for r in rows.values() if r['kind'] in ('reading', 'listening')]
+    course = json.loads((CONTENT / 'course.json').read_text())
+    validate(course, [r for r in rows.values() if r['kind'] in KINDS])
     sets = [mock(r, rows, version) for r in rows.values() if r['kind'] == 'mock']
     paths = sorted(CONTENT.glob('*/*/*.m4a'))
     audio_files = {p.name: p for p in paths}
@@ -124,7 +127,8 @@ def assemble(version, admin):
     for path in paths:
         track = stage('audio', path.stem, path.read_bytes())
         tracks.append(dict(**track, license='LOCAL-TTS', credit='Kyoko · macOS', language='ja-JP', label=path.stem))
-    manifest = dict(schemaVersion=2, fixture=False, version=version, packs=packs, sets=sets, tracks=tracks, lessons=lessons)
+    manifest = dict(schemaVersion=2, fixture=False, version=version, packs=packs, sets=sets, tracks=tracks, lessons=lessons,
+                    course=course)
     return manifest, len(entries)
 
 
@@ -136,6 +140,8 @@ def main():
     args = parser.parse_args()
     if not CONTENT.is_dir():
         parser.error('Personal catalog missing. See docs/operations.md.')
+    if not (CONTENT / 'course.json').is_file():
+        parser.error('Lesson plan missing. Run scripts/content/course.py --book PATH. See docs/operations.md.')
     counts, errors = stats(CONTENT)
     for level in counts:
         if not counts[level]['vocabulary'] or not counts[level]['listening']:

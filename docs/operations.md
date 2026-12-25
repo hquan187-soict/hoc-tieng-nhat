@@ -24,6 +24,17 @@ Bản clone sạch dùng dữ liệu mẫu để kiểm thử CMS. Bộ kiểm t
 
 Giữ nguyên ID của kiến thức đã có và tăng phiên bản khi sửa. Chạy `pnpm content:test`, `pnpm content:stats` rồi `python3 -B scripts/release_local.py --export V`, thay V bằng số phiên bản mới. Kiểm tra nguồn và quyền sử dụng trước khi phân phối.
 
+Bảng 110 bài nằm ở `content/course.json`, tạo từ `content/course-seed.json` (tên bài, ngữ pháp từng bài, chủ đề của từng từ, `pin` để ép một từ vào bài). Sau khi thêm hoặc bớt mục:
+
+```sh
+mkdir -p build/minna
+curl -fsSL https://raw.githubusercontent.com/vitto4/MinnaNoDS/19ceb018cabd5487c41a70aae4271eb7e362e554/minna-no-ds.yaml -o build/minna/minna-no-ds.yaml
+python3 -B scripts/content/course.py --book build/minna/minna-no-ds.yaml
+python3 -B scripts/content/course.py --show 14
+```
+
+Lệnh đầu cũng in các từ chỉ khớp cách đọc để rà. Bộ từ ngoài chỉ dùng để lấy số bài, không đưa vào Git hay gói phát hành. Lệnh xuất dừng nếu bảng thiếu mục, trùng mục hoặc có bài ngoài khoảng 20–50 từ.
+
 Trên web, mở **Quản trị → Duyệt học liệu**. Nạp `build/release-vV.json`, kiểm tra số mục, âm thanh và đề luyện trước khi duyệt và kích hoạt. Nếu một câu đã chấm bị sai, dùng mã phiên bản câu để vô hiệu hóa các lượt liên quan rồi đồng bộ lại trên cả hai thiết bị.
 
 ## Sao lưu và kiểm tra khôi phục

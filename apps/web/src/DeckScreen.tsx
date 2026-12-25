@@ -1,3 +1,4 @@
+import { Cat } from './art'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { download } from './download'
@@ -141,7 +142,7 @@ export function DeckScreen({ workspace }: { workspace: Workspace }) {
   return <>
     <h1>Bộ thẻ cá nhân</h1>
     <p><Link to="/ghi-chu">Tạo thẻ từ ghi chú</Link></p>
-    <div className="study-columns">
+    <div className="study-columns shelf-and-page">
       <section className="panel">
         <h2>Bộ thẻ</h2>
         <form className="fields" onSubmit={(event) => {
@@ -157,6 +158,7 @@ export function DeckScreen({ workspace }: { workspace: Workspace }) {
           <label className="field">Tên bộ mới<input required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label>
           <button disabled={working || !workspace.ready}>Tạo bộ</button>
         </form>
+        {!deck && <div className="empty"><Cat /><p>Chưa có bộ nào. Đặt tên rồi tạo bộ đầu tiên.</p></div>}
         {deck && <label className="field">Bộ đang mở
           <select value={deck.id} disabled={working} onChange={(event) => choose(event.target.value)}>
             {decks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}

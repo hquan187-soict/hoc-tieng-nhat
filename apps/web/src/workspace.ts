@@ -37,6 +37,9 @@ export type WorkspaceState = {
   researchConsent?: ResearchConsent
   minutes: number
   level?: Level
+  /** Lesson chosen in this browser, and the unfinished one to come back to. */
+  lesson?: number
+  heldLesson?: number
   completedUnits?: Record<string, true>
   skippedUnits?: string[]
   plan?: PlanSettings

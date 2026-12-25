@@ -34,7 +34,7 @@ try {
   await page.locator('input[name=password]').fill(input.password)
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await page.getByRole('button', { name: 'Đăng xuất', exact: true }).waitFor()
-  await page.getByRole('link', { name: 'Khám phá', exact: true }).first().click()
+  await page.getByRole('link', { name: 'Sổ tay', exact: true }).first().click()
   await page.getByText(`Bản ${version} · ${count} kết quả`, { exact: true }).waitFor()
   assert.ok(reads.includes('/api/v1/content'))
   console.log('Web UI: guest prompt, fixture login, verified current pack and result count')

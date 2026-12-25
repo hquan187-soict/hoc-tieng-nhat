@@ -141,7 +141,7 @@ export function NotebookScreen({ workspace, owner, online, addCard }: {
 
   return <>
     <h1>Ghi chú</h1>
-    <div className="study-columns">
+    <div className="study-columns shelf-and-page">
       <section className="panel">
         <h2>Thư mục và ghi chú</h2>
         <form className="fields" onSubmit={(event) => {
@@ -156,7 +156,7 @@ export function NotebookScreen({ workspace, owner, online, addCard }: {
           <button disabled={!workspace.ready}>Tạo thư mục</button>
         </form>
         <p>{folders.find(({ id }) => id === parent) ? folderName(folders.find(({ id }) => id === parent)!, folders) : 'Thư mục gốc'}</p>
-        <ul>{notes.filter((item) => item.folder === parent).map((item) => <li key={item.noteId}>
+        <ul className="note-list">{notes.filter((item) => item.folder === parent).map((item) => <li key={item.noteId}>
           <button type="button" aria-pressed={selected === item.noteId} onClick={() => select(item.noteId)}>
             {item.title}{item.conflictOf ? ' · Bản xung đột' : ''}
           </button>

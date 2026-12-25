@@ -52,7 +52,7 @@ export function useDaily(account: ReturnType<typeof useAccount>, route: string) 
       const request = ++version
       account.memory().then(({ memory }) => {
         if (version === request) { setMemory(memory); setNow(new Date()) }
-      }, () => { if (version === request) setMemory(undefined) })
+      }, () => { /* Keep the last history that could be read. */ })
     }
     update()
     const timer = setInterval(() => setNow(new Date()), 30000)

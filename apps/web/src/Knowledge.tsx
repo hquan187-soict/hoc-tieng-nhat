@@ -25,7 +25,7 @@ function KnowledgeCard({ entry, entries, version }: { entry: ContentEntry; entri
   const path = '/kham-pha/' + entry.id
   const report = new URLSearchParams({ muc: entry.id, ban: String(version) })
   return <>
-    <Link to="/kham-pha">Về Khám phá</Link>
+    <Link to="/kham-pha">Về Tra cứu</Link>
     <h1><Japanese furigana={false} segments={[{ text: entry.text }]} /></h1>
     <section className="panel" aria-label="Nghĩa và cách đọc"><ContentFields entry={entry} /></section>
     <div className="actions">
@@ -124,7 +124,7 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
 
   if (entry && pack) return <KnowledgeCard key={entry.id} entry={entry} entries={pack.entries} version={pack.version} />
   return <>
-    <h1>Khám phá</h1>
+    <h1>Tra cứu</h1>
     <section className="panel" aria-label="Bộ lọc học liệu">
       <div className="explorer-filters">
         <label className="field">Tìm học liệu

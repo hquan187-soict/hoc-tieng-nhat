@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import type { ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { ALL_RATINGS, createScheduler, type RecallRating } from '@htn/fsrs'
 import { recordingBlob } from './catalog'
-import { loadPack } from './content'
+import { jumpTo, markLesson, pinLesson } from './course'
+import type { Lesson } from './course'
+import { pickCards } from './pick-cards'
+import type { Pick } from './pick-cards'
+import { Cat, Icon } from './art'
+import type { Study } from './use-study'
+import type { Workspace } from './workspace'
 import { Confetti, dailyStats, read } from './Daily'
 import { speakJapanese } from './skills-speech'
 import { swipeRating } from './swipe'
@@ -10,23 +17,20 @@ import type { useAccount } from './use-account'
 
 type Account = ReturnType<typeof useAccount>
 const labels = ['', 'Quên', 'Khó', 'Được', 'Dễ']
-const colors = ['', '#ed5965', '#e49b29', '#39bc80', '#529aff']
+const colors = ['', '#d8402f', '#ee7a22', '#6aa417', '#35a0d3']
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
-async function session(account: Account, level: string, limit: number) {
-  const [pack, { memory }] = await Promise.all([loadPack(account.owner), account.memory()])
-  if (!pack) throw Error()
+async function session(account: Account, pack: NonNullable<Study['pack']>, workspace: Workspace, pick: Pick) {
+  const { memory } = await account.memory()
   const units = new Map(memory.units.map(unit => [unit.memoryUnitId, unit]))
   const now = new Date()
   const scheduler = await createScheduler(memory.config.retention, memory.config.weights)
   const card = scheduler.newCard({ now })
   const fresh = ALL_RATINGS.map(grade => ({ rating: grade, dueMs: scheduler.review({ card, grade, now }).card.dueAt.getTime() }))
-  const sessionCards = pack.entries.filter(e => e.level === level).flatMap(entry => entry.senses.map(sense => {
-    const unit = units.get(sense.unitId)
-    return { entry, sense, release: 'release' in pack ? pack.release : undefined, version: pack.version, due: unit?.card?.dueMs ?? now.getTime(),
-      preview: unit?.preview ?? fresh, start: now.getTime(), id: crypto.randomUUID() }
+  return pickCards(pack.entries, memory.units, workspace.state.marks, pick, now).map(({ entry, sense }) => ({
+    entry, sense, release: 'release' in pack ? pack.release : undefined, version: pack.version,
+    preview: units.get(sense.unitId)?.preview ?? fresh, start: now.getTime(), id: crypto.randomUUID(),
   }))
-  return sessionCards.sort((a, b) => a.due - b.due).slice(0, limit)
 }
 
 function interval(ms: number) {
@@ -34,9 +38,11 @@ function interval(ms: number) {
   return minutes < 60 ? minutes + ' phút' : minutes < 1440 ? Math.round(minutes / 60) + ' giờ' : Math.round(minutes / 1440) + ' ngày'
 }
 
-export function Flashcards({ account, level, limit }: { account: Account; level: string; limit: number }) {
+/** The cards are chosen once when the session opens, so grading never changes what is still to come. */
+export function Flashcards({ account, study, workspace, pick }: { account: Account; study: Study; workspace: Workspace; pick: Pick }) {
+  const { key } = useLocation()
+  const navigate = useNavigate()
   const [cards, setCards] = useState<Awaited<ReturnType<typeof session>>>()
-  const [round, restart] = useState(0)
   const [ratings, setRatings] = useState<number[]>([])
   const [back, flip] = useState(false)
   const [message, notify] = useState('')
@@ -51,10 +57,11 @@ export function Flashcards({ account, level, limit }: { account: Account; level:
   const direction = swipeRating(drag.x, drag.y)
   useEffect(() => {
     let live = true
-    session(account, level, limit).then(list => { if (live) setCards(list) },
-      () => { if (live) notify('Chưa tải được thẻ. Kiểm tra kết nối.') })
+    if (pick.kind === 'check') workspace.apply(prior => pinLesson(prior, study.course, study.lesson))
+    if (study.pack) session(account, study.pack, workspace, pick).then(list => { if (live) setCards(list) },
+      () => { if (live) notify('Chưa mở được thẻ. Thử lại sau.') })
     return () => { live = false }
-  }, [round, level, limit, account.owner])
+  }, [])
 
   const entry = current?.entry
   const grammar = entry?.kind === 'grammar'
@@ -124,19 +131,23 @@ export function Flashcards({ account, level, limit }: { account: Account; level:
     return () => document.removeEventListener('keydown', key)
   })
 
-  if (!current || !entry) return <section className="panel deck">
-    {ratings.length ? <><Confetti /><h1>Hoàn thành!</h1>
+  if (!current || !entry) return !cards || !ratings.length
+    ? <section className="panel deck">{cards && <Cat />}
+      <p role="status">{message || (cards ? pick.kind === 'due' ? 'Hết thẻ đến hạn.' : 'Bài này không còn mục mới.' : 'Đang tải thẻ…')}</p>
+      {cards && <Next study={study} workspace={workspace} pick={pick} />}</section>
+    : <section className="panel deck done"><Confetti /><Cat /><h1>Hoàn thành!</h1>
       <p>{ratings.length} thẻ · Nhớ {Math.round(100 * ratings.filter(r => r > 1).length / ratings.length)}%</p>
-      <h2 key={streak}>🔥 {streak} ngày</h2>
-      <button className="primary" onClick={() => { setCards(undefined); setRatings([]); restart(round + 1) }}>Ôn tiếp</button>
-    </> : !message && <p>{cards ? 'Chưa có thẻ ' + level : 'Đang tải thẻ…'}</p>}
-    <p role="status">{message}</p><Link to="/">Về Hôm nay</Link>
-  </section>
+      <p key={streak}><Icon name="flame" /> <b>{streak} ngày</b> liên tiếp</p>
+      {message && <p role="status">{message}</p>}
+      {pick.kind === 'check' ? <CheckResult pick={pick} study={study} workspace={workspace}
+        remembered={ratings.filter(r => r > 1).length} total={ratings.length} /> : <Next study={study} workspace={workspace} pick={pick} />}</section>
 
   const { sense, preview } = current
   const combo = ratings.length - 1 - ratings.lastIndexOf(1)
   return <section className="deck">
-    <header className="panel-heading"><Link to="/on-tap">Để sau</Link><b>Thẻ {ratings.length + 1} / {cards!.length}</b><span className="badge">⚡ {combo} combo</span></header>
+    <header className="panel-heading"><Link to="/on-tap" onClick={(event) => {
+      if (key !== 'default') { event.preventDefault(); void navigate(-1) }
+    }}>Để sau</Link><b>Thẻ {ratings.length + 1} / {cards!.length}</b><span className="badge"><Icon name="bolt" />{combo} liền</span></header>
     <progress value={ratings.length} max={cards!.length} />
     <div key={current.id} className="panel paper" ref={face}
       style={{ touchAction: swipe && back ? 'none' : 'auto', backgroundColor: direction ? colors[direction] + '44' : undefined,
@@ -166,7 +177,7 @@ export function Flashcards({ account, level, limit }: { account: Account; level:
           const speak = () => { if (!speakJapanese(speech, 1, fail)) fail() }
           if (audio.current?.src) void audio.current.play().catch(speak)
           else speak()
-        }}>🔊</button></header>
+        }}><Icon name="speaker" /></button></header>
       <button aria-hidden={back} tabIndex={back ? -1 : 0} className="front" onClick={() => flip(true)}><strong lang="ja">{entry.text}</strong>
         <span>Lật thẻ</span></button>
       {back &&
@@ -184,4 +195,50 @@ export function Flashcards({ account, level, limit }: { account: Account; level:
         </button>)}</div>)}
     {message && <p role="status">{message}</p>}
   </section>
+}
+
+/** One way forward after a session: more of this lesson, else the lesson the learner is on, else home. */
+function Next({ study, workspace, pick }: { study: Study; workspace: Workspace; pick: Pick }) {
+  const { lesson, progress, days, course } = study
+  const open = pick.kind !== 'due' && pick.lesson.items.some(id => !progress.learned.has(id)) ? pick.lesson : lesson
+  const waiting = !course || Boolean(days && days.today.review.total - days.today.review.done + days.today.again)
+  return <div className="actions">
+    {open && <StudyLesson target={open} study={study} workspace={workspace} className="primary">Học tiếp bài {open.n}</StudyLesson>}
+    {pick.kind === 'due' && waiting && <Link className="button" replace to="/on-tap?the=15">Ôn tiếp</Link>}
+    <Link className={open ? 'button' : 'primary'} to="/">Về trang chủ</Link>
+  </div>
+}
+
+/** Opens a lesson session. Moving to another lesson is saved first, with the old place held. */
+function StudyLesson({ target, study: { lesson, course, progress }, workspace, className, children }: {
+  target: Lesson; study: Study; workspace: Workspace; className: string; children: ReactNode
+}) {
+  const navigate = useNavigate()
+  const [state, setState] = useState<'ready' | 'saving' | 'failed'>('ready')
+  const to = '/on-tap?bai=' + target.n
+  if (target.n === lesson?.n) return <Link className={className} replace to={to}>{children}</Link>
+  return <><button type="button" className={className} disabled={state === 'saving'} onClick={() => {
+    setState('saving')
+    workspace.update(prior => jumpTo(prior, course ?? [], progress, target.n))
+      .then(() => navigate(to, { replace: true }), () => setState('failed'))
+  }}>{children}</button>{state === 'failed' && <p role="status">Chưa lưu được. Bấm lại để thử.</p>}</>
+}
+
+function CheckResult({ pick, study, workspace, remembered, total }: {
+  pick: Pick & { kind: 'check' }; study: Study; workspace: Workspace; remembered: number; total: number
+}) {
+  const { lesson } = pick
+  const [state, setState] = useState<'asking' | 'saving' | 'failed' | 'saved'>('asking')
+  const known = lesson.items.every(id => study.progress.learned.has(id))
+  if (state === 'saved') return <><p role="status">Đã đánh dấu bài {lesson.n} là đã biết.</p><Next study={study} workspace={workspace} pick={pick} /></>
+  if (known || remembered < total * .8) return <><p>Bạn nhớ {remembered}/{total}.</p><Next study={study} workspace={workspace} pick={pick} /></>
+  return <><p><b>Bạn nhớ {remembered}/{total}. Đánh dấu cả bài {lesson.n} là đã biết?</b></p>
+    <div className="actions">
+      <button type="button" className="primary" disabled={state === 'saving'} onClick={() => {
+        setState('saving')
+        workspace.update(prior => markLesson(prior, lesson, true)).then(() => setState('saved'), () => setState('failed'))
+      }}>Đánh dấu đã biết</button>
+      <StudyLesson target={lesson} study={study} workspace={workspace} className="button">Để tôi học bài này</StudyLesson>
+    </div>
+    {state === 'failed' && <p role="status">Chưa lưu được. Bấm lại để thử.</p>}</>
 }

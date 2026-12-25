@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Icon } from './art'
 import { Japanese, type JapaneseSegment } from './Japanese'
 
 export type Segment = { text: string; start: number; end: number; ruby?: JapaneseSegment[] }
@@ -81,7 +82,7 @@ export function Postcard({ src, lesson, onError }: {
     <div className="transport">
       <button aria-label="Lùi 5 giây" onClick={() => seek(time - 5)}>−5 s</button>
       <button className="primary" aria-label={playing ? 'Tạm dừng' : 'Phát'} disabled={!duration}
-        onClick={() => playing ? audio.current?.pause() : play()}>{playing ? 'Ⅱ' : '▶'}</button>
+        onClick={() => playing ? audio.current?.pause() : play()}><Icon name={playing ? 'pause' : 'play'} /></button>
       <button aria-label="Tiến 5 giây" onClick={() => seek(time + 5)}>+5 s</button>
     </div>
     <div className="transport">

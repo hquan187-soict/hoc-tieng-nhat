@@ -30,11 +30,10 @@ export function Skills({ owner }: { owner?: OwnerSession }) {
   const [params] = useSearchParams()
   const skill = params.get('ky-nang') ?? 'doc'
   return <div className="skills-workspace">
-    <Link to="/hoc">Về Học</Link>
     <h1>Kỹ năng</h1>
-    <nav className="actions skills-navigation" aria-label="Chọn kỹ năng">
+    <nav className="tabs" aria-label="Chọn kỹ năng">
       {Object.entries(tabs).map(([id, title]) =>
-        <Link key={id} to={'?ky-nang=' + id} aria-current={skill === id ? 'page' : false}>{title}</Link>)}
+        <Link key={id} to={'?ky-nang=' + id} aria-current={skill === id ? 'page' : undefined}>{title}</Link>)}
     </nav>
     {release === false ? <p>Đang tải học liệu…</p> : release === null ? <p>Chưa tải được học liệu.</p> : release && owner && (skill === 'doc' || skill === 'nghe')
       ? <Lessons key={skill} owner={owner} release={release} kind={skill === 'doc' ? 'reading' : 'listening'} />

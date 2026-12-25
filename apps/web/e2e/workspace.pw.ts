@@ -2,13 +2,13 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { ContentEntry } from '@htn/content'
 import type { WorkspaceState } from '../src/workspace'
-import { connectFixture, openOwnerSection, ownerId, publishFixture, recordedReviews } from './local-fixture'
+import { connectFixture, openHistory, openOwnerSection, openSection, ownerId, publishFixture, recordedReviews } from './local-fixture'
 
 test.beforeAll(publishFixture)
 test.beforeEach(async ({ page }) => { await connectFixture(page) })
 
 test('E05 browser composition keeps Japanese input and rubric separates variants, hints and near answers', async ({ page, context }) => {
-  await openOwnerSection(page, 'Học')
+  await openOwnerSection(page, 'Bài tập')
   const answer = page.getByLabel('Câu trả lời tiếng Nhật')
   const start = async (exam = false) => {
     await page.getByRole('button', { name: exam ? 'Làm đề luyện' : 'Bắt đầu luyện', exact: true }).click()
@@ -68,7 +68,7 @@ test('E05-01 every fixture exercise kind saves and reopens the matching revision
   const entries: ContentEntry[] = JSON.parse(await readFile(
     new URL('../../../packages/content/fixtures/p06-exercises.json', import.meta.url), 'utf8'))
   const questions = entries.flatMap((entry) => entry.questions ?? [])
-  await openOwnerSection(page, 'Học')
+  await openOwnerSection(page, 'Bài tập')
   for (const [index, question] of questions.entries()) {
     await page.getByLabel('Dạng câu luyện').selectOption(question.kind)
     await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
@@ -106,9 +106,9 @@ async function reopenOwnerDraft(page: import('@playwright/test').Page) {
 
 test('owner resumes a draft, studies, reviews and synchronizes', async ({ page, context }, info) => {
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
-  await openOwnerSection(page, 'Hôm nay')
+  await openOwnerSection(page, 'Ôn tập')
   const initialReviews = recordedReviews()
-  await expect(page.getByRole('heading', { name: 'Hôm nay', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Ôn tập', exact: true })).toBeVisible()
   await page.getByLabel('Mục tiêu (phút)').selectOption('5')
   await expect(page.getByText('0 / 5 phút')).toBeVisible()
   await page.getByRole('link', { name: 'Bắt đầu kế hoạch' }).click()
@@ -125,8 +125,9 @@ test('owner resumes a draft, studies, reviews and synchronizes', async ({ page, 
   await expect(page.getByRole('button', { name: 'Nộp', exact: true })).toHaveCount(0)
   await context.setOffline(false)
   await expect(answer).toHaveValue('かくうねこ')
-  await nav.getByRole('link', { name: 'Hôm nay' }).click()
-  await page.getByRole('link', { name: 'Kế hoạch hôm nay', exact: true }).click()
+  await openSection(page, 'Trang chủ')
+  await expect(page.getByText('Đang làm dở Kế hoạch hôm nay, câu 1 / 2.')).toBeVisible()
+  await page.getByRole('link', { name: 'Làm tiếp' }).click()
   await page.reload()
   await reopenOwnerDraft(page)
   await expect(answer).toHaveValue('かくうねこ')
@@ -163,8 +164,8 @@ test('owner resumes a draft, studies, reviews and synchronizes', async ({ page, 
   await expect(lookup).toHaveValue('thuc dai')
   await expect(match).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('e09-offline-palette.png') })
-  await lookup.fill('Hôm nay')
-  await expect(palette.getByRole('link', { name: 'Hôm nay', exact: true })).toBeVisible()
+  await lookup.fill('Trang chủ')
+  await expect(palette.getByRole('link', { name: 'Trang chủ', exact: true })).toBeVisible()
   await palette.getByRole('button', { name: 'Đóng' }).click()
   await expect(palette).toHaveCount(0)
   await expect(trigger).toBeFocused()
@@ -195,36 +196,39 @@ test('owner resumes a draft, studies, reviews and synchronizes', async ({ page, 
   await expect(page.getByText('Có trợ giúp', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Tạm dừng' }).click()
   await expect(page.getByText('2 lượt chờ đồng bộ')).toBeVisible()
-  await nav.getByRole('link', { name: 'Ôn tập' }).click()
+  await openSection(page, 'Ôn tập')
+  await openHistory(page)
   await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
-  await nav.getByRole('link', { name: 'Khám phá' }).click()
+  await openSection(page, 'Tra cứu')
   const downloaded = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Xuất ghi chú của tôi' }).click()
   expect(await readFile((await (await downloaded).path())!, 'utf8')).toBe('Ghi chú riêng cho bài thử')
 
-  await nav.getByRole('link', { name: 'Ôn tập' }).click()
+  await openSection(page, 'Ôn tập')
+  await openHistory(page)
   await page.getByRole('button', { name: 'Đồng bộ lịch sử' }).click()
   await expect.poll(recordedReviews).toBe(initialReviews + 2)
   await expect(page.getByText(/1 lượt đã tính/)).toBeVisible()
-  await expect(page.getByText('1 có gợi ý', { exact: false })).toBeVisible()
+  await expect(page.getByRole('article').getByText('1 có gợi ý', { exact: false })).toBeVisible()
   await page.getByRole('button', { name: 'Đồng bộ lịch sử' }).click()
   await expect(page.getByRole('button', { name: 'Đồng bộ lịch sử' })).toBeEnabled()
   expect(recordedReviews()).toBe(initialReviews + 2)
   await page.screenshot({ path: info.outputPath('owner-review.png') })
-  await nav.getByRole('link', { name: 'Hôm nay' }).click()
-  await expect(page.locator('.draft-list')).toHaveCount(0)
-  await nav.getByRole('link', { name: 'Học', exact: true }).click()
+  await openSection(page, 'Trang chủ')
+  await expect(page.getByRole('heading', { name: 'Học liệu chưa chia bài' })).toBeVisible()
+  await expect(page.getByText('Đang làm dở', { exact: false })).toHaveCount(0)
+  await openSection(page, 'Bài tập')
   await page.getByRole('button', { name: 'Bắt đầu luyện' }).click()
   await answer.fill('かくう')
   await expect(page.getByText('Đã lưu nháp trên thiết bị.')).toBeVisible()
   await page.reload()
   await reopenOwnerDraft(page)
   await expect(answer).toHaveValue('かくう')
-  await nav.getByRole('link', { name: 'Cá nhân' }).click()
+  await openSection(page, 'Tài khoản')
   await page.getByRole('button', { name: 'Đăng xuất' }).click()
-  await nav.getByRole('link', { name: 'Hôm nay' }).click()
-  await expect(page.getByText('Chưa có bài dang dở.')).toBeVisible()
-  await expect(page.getByText('Đăng nhập để tải học liệu.')).toBeVisible()
+  await openSection(page, 'Trang chủ')
+  await expect(page.getByRole('heading', { name: 'Đăng nhập để xem bài đang học' })).toBeVisible()
+  await expect(page.getByText('Đang làm dở', { exact: false })).toHaveCount(0)
 })
 
 for (const { width, height } of [
@@ -235,7 +239,7 @@ for (const { width, height } of [
   test(`E09-01 owner draft restores its question, answer and scroll at ${size}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height })
     await page.addInitScript(() => { history.scrollRestoration = 'manual' })
-    await openOwnerSection(page, 'Học')
+    await openOwnerSection(page, 'Bài tập')
     await page.getByRole('button', { name: 'Bắt đầu luyện', exact: true }).click()
     await page.getByLabel('Câu trả lời tiếng Nhật').fill('かくうねこ')
     await page.getByRole('button', { name: 'Nộp', exact: true }).click()
@@ -283,20 +287,16 @@ for (const { width, height } of [
   })
 }
 
-test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile', async ({ page }, info) => {
-  await openOwnerSection(page, 'Hôm nay')
-  const panels = page.locator('.today-panels > section')
-  await page.getByRole('button', { name: 'Đưa Bài dang dở lên' }).press('Enter')
-  await expect(panels.first()).toHaveAttribute('aria-labelledby', 'today-drafts')
-  await panels.first().getByText('⠿').dragTo(panels.nth(1))
-  await expect(panels.first()).toHaveAttribute('aria-labelledby', 'today-plan')
-  for (let count = 0; count < 4; count++) {
-    await page.getByRole('navigation').getByRole('link', { name: 'Học', exact: true }).click()
+test('newest draft on the home screen, scoped Explorer actions, comparison, palette and mobile', async ({ page }, info) => {
+  await openOwnerSection(page, 'Bài tập')
+  for (let count = 1; count <= 4; count++) {
     await page.getByRole('button', { name: 'Bắt đầu luyện' }).click()
     await page.getByRole('link', { name: 'Tạm dừng' }).click()
+    await expect(page.getByRole('link', { name: 'Tiếp tục Luyện tập' })).toHaveCount(count)
   }
-  await page.getByRole('navigation').getByRole('link', { name: 'Hôm nay' }).click()
-  await expect(page.locator('.draft-list > li')).toHaveCount(3)
+  const newest = (await page.getByRole('link', { name: 'Tiếp tục Luyện tập' }).first().getAttribute('href'))!
+  await openSection(page, 'Trang chủ')
+  await expect(page.getByRole('link', { name: 'Làm tiếp' })).toHaveAttribute('href', newest)
 
   await page.evaluate(() => document.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
   await page.keyboard.press('Control+k')
@@ -307,7 +307,7 @@ test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile
   await page.getByLabel('Từ khóa').fill('thuc dai')
   await page.getByRole('link', { name: /起きます/ }).click()
   await expect(page.getByRole('heading', { name: '起きます' })).toBeVisible()
-  await page.getByRole('link', { name: 'Về Khám phá' }).click()
+  await page.getByRole('link', { name: 'Về Tra cứu' }).click()
 
   const filter = page.getByLabel('Loại học liệu')
   await filter.selectOption('grammar')
@@ -334,7 +334,7 @@ test('dashboard reorder, scoped Explorer actions, comparison, palette and mobile
   expect(exported.items.map((item: { text: string }) => item.text).sort()).toEqual(['休みます', '起きます'].sort())
   expect(exported.items.every((item: { source: { license: string } }) => item.source.license === 'FIXTURE')).toBe(true)
   await page.reload()
-  await openOwnerSection(page, 'Khám phá')
+  await openOwnerSection(page, 'Tra cứu')
   await expect(filter).toHaveValue('grammar')
 
   await filter.selectOption('kanji')

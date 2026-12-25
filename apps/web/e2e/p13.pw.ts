@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
-import { connectFixture, ownerId, publishFixture } from './local-fixture'
+import { connectFixture, openSection, ownerId, publishFixture } from './local-fixture'
 
 test('JLPT mini gives immediate feedback and full and skill defer feedback until completion', async ({ page }, info) => {
   await page.goto('/')
-  await page.getByRole('link', { name: 'Luyện JLPT' }).click()
+  await page.getByRole('navigation').getByRole('link', { name: 'Luyện đề' }).click()
   await expect(page.getByText('không quy đổi thành điểm JLPT chính thức', { exact: false })).toBeVisible()
   await page.getByRole('button', { name: 'Bắt đầu' }).click()
   await page.getByRole('radio', { name: 'えき' }).check()
@@ -20,7 +20,7 @@ test('JLPT mini gives immediate feedback and full and skill defer feedback until
   await expect(page.getByRole('heading', { name: 'Gợi ý ôn tiếp' })).toBeVisible()
   await page.getByRole('button', { name: 'Chọn đề khác' }).click()
 
-  await page.getByLabel('Cấp độ').selectOption('N3')
+  await page.getByRole('group', { name: 'Cấp độ' }).getByRole('button', { name: 'N3' }).click()
   await page.getByLabel('Chế độ').selectOption('full')
   await page.getByRole('button', { name: 'Bắt đầu' }).click()
   for (const [i, section] of ['Từ vựng', 'Từ vựng', 'Ngữ pháp và đọc hiểu', 'Ngữ pháp và đọc hiểu', 'Ngữ pháp và đọc hiểu', 'Nghe hiểu'].entries()) {
@@ -32,7 +32,7 @@ test('JLPT mini gives immediate feedback and full and skill defer feedback until
   await expect(page.getByText('0/6 câu đúng')).toBeVisible()
   await page.screenshot({ path: info.outputPath('jlpt-result.png'), fullPage: true })
   await page.getByRole('button', { name: 'Chọn đề khác' }).click()
-  await page.getByLabel('Cấp độ').selectOption('N4')
+  await page.getByRole('group', { name: 'Cấp độ' }).getByRole('button', { name: 'N4' }).click()
   await page.getByLabel('Chế độ').selectOption('skill')
   await page.getByRole('combobox', { name: 'Kỹ năng', exact: true }).selectOption('grammar')
   await page.getByRole('button', { name: 'Bắt đầu' }).click()
@@ -43,7 +43,7 @@ test('JLPT mini gives immediate feedback and full and skill defer feedback until
   await page.getByRole('radio', { name: 'して', exact: true }).check()
   await page.getByRole('button', { name: 'Nộp bài' }).click()
   await expect(page.getByText('2/2 câu đúng')).toBeVisible()
-  await page.getByRole('link', { name: 'Thống kê' }).click()
+  await openSection(page, 'Thống kê')
   await page.getByRole('button', { name: 'Xem chi tiết' }).click()
   await expect(page.getByText('JLPT N4 · Theo kỹ năng')).toBeVisible()
 })

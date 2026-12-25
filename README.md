@@ -12,9 +12,9 @@
 
 Mỗi ngày, bạn có thể xem những thẻ sắp đến hạn, học thêm từ mới và luyện nghe từng câu. Khi chuyển từ máy tính sang iPhone, bạn có thể tiếp tục ôn tập với học liệu đã tải, kể cả khi mất mạng.
 
-**Dùng thử trên web** bằng cách mở *Luyện JLPT* và chọn *Bắt đầu*. Chế độ khách lưu dữ liệu trong trình duyệt. Kho học liệu cá nhân và đồng bộ giữa các thiết bị cần tài khoản được cấp sẵn. Ứng dụng không mở đăng ký công khai.
+**Dùng thử trên web** bằng cách mở *Luyện đề* và chọn *Bắt đầu*. Chế độ khách lưu dữ liệu trong trình duyệt. Kho học liệu cá nhân và đồng bộ giữa các thiết bị cần tài khoản được cấp sẵn. Ứng dụng không mở đăng ký công khai.
 
-![Trang Hôm nay hiển thị số thẻ cần ôn, chuỗi ngày học và tiến độ mục tiêu](docs/images/today.png)
+![Trang chủ cho biết bạn đang ở bài nào, hôm qua, hôm nay và ngày mai học gì](docs/images/today.png)
 
 ## Tính năng
 

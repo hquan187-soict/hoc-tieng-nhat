@@ -59,7 +59,7 @@ export function Registration({ account }: { account: ReturnType<typeof useAccoun
   return <>
     <h1>Đăng ký theo lời mời</h1>
     <section className="panel fields">
-      {account.owner ? <p role="status">Tài khoản đã hoạt động. <Link to="/ca-nhan">Về Cá nhân</Link></p>
+      {account.owner ? <p role="status">Tài khoản đã hoạt động. <Link to="/ca-nhan">Về Tài khoản</Link></p>
         : status?.registration === 'open' ? <>
           <p>Dùng tài khoản thử đã được cấp trong môi trường local.</p>
           <form className="fields" onSubmit={(event) => {

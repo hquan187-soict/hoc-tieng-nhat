@@ -6,7 +6,7 @@ import type { MockRelease } from './jlpt'
 type Reference = { id: string; bytes: number; sha256: string }
 type Lesson = { id: string; kind: 'reading' | 'listening'; level: string; content: string; question: string
   segments?: Segment[]; choices: string[]; answer: string; explanation: string }
-export type Catalog = MockRelease & { generation: number; packs: Reference[]; tracks: Reference[]; lessons: Lesson[] }
+export type Catalog = MockRelease & { generation: number; packs: Reference[]; tracks: Reference[]; lessons: Lesson[]; course?: unknown }
 
 async function digest(data: ArrayBuffer) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
@@ -84,7 +84,7 @@ export function Lessons({ owner, release, kind }: { owner: OwnerSession; release
       <Recording lesson={lesson} key={lesson.id} owner={owner} release={release} id={lesson.id} />}
     <h2 lang="ja">{lesson.question}</h2>
     <div className="actions">{lesson.choices.map(option =>
-      <button className={answer === option ? 'primary' : undefined} key={option} aria-pressed={answer === option} onClick={() => choose(option)}>{option}</button>)}</div>
+      <button key={option} aria-pressed={answer === option} onClick={() => choose(option)}>{option}</button>)}</div>
     {answer && <p role="status">{answer === lesson.answer ? 'Đúng' : 'Chưa đúng'} · {lesson.explanation}</p>}
   </section>
 }

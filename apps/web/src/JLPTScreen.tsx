@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { Train } from './art'
 import { Recording, useCatalog } from './catalog'
+import { estimatedMinutesPerQuestion } from './planner'
 import type { OwnerSession } from './auth'
 import { Link } from 'react-router'
 import { levels } from './curriculum-model'
@@ -19,6 +21,12 @@ const nextPractice: Record<StudySkill, [string, string]> = {
   grammar: ['/hoc', 'Ôn cấu trúc của câu sai rồi làm lại bài ngữ pháp.'],
   reading: ['/hoc/ky-nang', 'Đọc lại đoạn mẫu, gạch điều kiện và mốc thời gian.'],
   listening: ['/hoc/ky-nang', 'Nghe lại với bản chép lời rồi thử nghe không nhìn chữ.'],
+}
+
+function lastResult(sessions: WorkspaceState['evaluation'], id: string) {
+  const last = Object.values(sessions ?? {}).filter(({ mock, attempts }) => mock?.setId === id && attempts.length)
+    .sort((a, b) => b.attempts.at(-1)!.at - a.attempts.at(-1)!.at)[0]
+  return last && `${last.attempts.filter(({ outcome }) => outcome === 'correct_independent').length}/${last.attempts.length} câu đúng`
 }
 
 // The draft is only a cursor. Committed answers come from the same owner’s local evaluation.
@@ -152,18 +160,24 @@ export function JLPTScreen({ workspace, release: supplied, draftKey: suppliedKey
     return items.length ? [{ key, total: items.length, correct: items.filter(({ item, answered }) => item.correct === answered).length,
       skipped: items.filter(({ answered }) => answered === null).length }] : []
   })
-  if (published === false) return <p>Đang tải đề…</p>
-  if (published === null) return <p>Chưa tải được đề.</p>
+  if (!published && published !== undefined) return <><h1>Luyện đề JLPT</h1>
+    <p role="status">{published === false ? 'Đang tải đề…' : 'Chưa tải được đề.'}</p></>
   return <>
     <h1>Luyện đề JLPT</h1>
     <p>Đề mẫu tự soạn N5–N3 để luyện tập. Kết quả là số câu đúng trong đề mẫu, không quy đổi thành điểm JLPT chính thức.</p>
+    {!session && <div className="shelf shelf-row" role="group" aria-label="Cấp độ">{levels.map((item) =>
+      <button type="button" key={item} data-level={item} aria-pressed={item === level} onClick={() => setLevel(item)}>
+        <Train level={item} /><span><b className="line-tag">{item}</b>
+          <small>{release ? release.sets.filter((set) => set.level === item).length + ' đề' : 'đề mẫu ngắn'}</small></span>
+      </button>)}</div>}
+    {!session && release && (available.length ? <div className="tickets papers" role="group" aria-label="Đề" data-level={level}>
+      {available.map((item, i) => <button type="button" key={item.id} data-set={item.id} aria-pressed={item === currentSet}
+        className={item === currentSet ? 'ticket ticket-now' : 'ticket'} onClick={() => setSetId(item.id)}>
+        <strong>{level} · Đề {i + 1}</strong>
+        <span>{item.items.length} câu · khoảng {item.items.length * estimatedMinutesPerQuestion} phút</span>
+        <small>{lastResult(workspace.state.evaluation, item.id) ?? 'Chưa làm'}</small>
+      </button>)}</div> : <p>Chưa có đề {level}.</p>)}
     {!session && <section className="panel fields" aria-label="Chọn đề">
-      <label className="field">Cấp độ<select value={level} onChange={(event) => setLevel(event.target.value as Level)}>
-        {levels.map((item) => <option key={item}>{item}</option>)}
-      </select></label>
-      {available.length > 0 && <label className="field">Đề<select value={currentSet?.id} onChange={(event) => setSetId(event.target.value)}>
-        {available.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.revision}</option>)}
-      </select></label>}
       <label className="field">Chế độ<select value={mode} onChange={(event) => setMode(event.target.value as JLPTMode)}>
         {Object.entries(jlptModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>

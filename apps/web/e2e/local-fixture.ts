@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { expect, type Page } from '@playwright/test'
 import type { ContentEntry } from '@htn/content'
+import { areas } from '../src/nav'
 
 export const ownerId = '81000000-0000-4000-8000-000000000001'
 const sessionId = '82000000-0000-4000-8000-000000000001'
@@ -81,7 +82,20 @@ export async function openOwnerSection(page: Page, name: string) {
   await page.getByLabel('Mật khẩu', { exact: true }).fill('synthetic-input')
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
-  await page.getByRole('navigation').getByRole('link', { name, exact: true }).click()
+  await openSection(page, name)
+}
+
+/** Opens a page by its menu name, going through the area that holds its tab. */
+export async function openSection(page: Page, name: string) {
+  const area = areas.find(({ label, tabs }) => label === name || tabs.some((tab) => tab.label === name))
+  if (!area) throw new Error('No menu entry called ' + name)
+  await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: area.label, exact: true }).click()
+  if (area.label !== name) await page.getByRole('navigation', { name: 'Trong mục' }).getByRole('link', { name, exact: true }).click()
+}
+
+/** The full review history is folded, so tests that read it open it first. */
+export async function openHistory(page: Page) {
+  await page.getByText('Xem tất cả lịch sử', { exact: true }).click()
 }
 
 export async function connectFixture(page: Page) {

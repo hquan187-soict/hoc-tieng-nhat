@@ -20,6 +20,11 @@ export async function loadPack(owner: OwnerSession | undefined, version?: number
   return data === null ? undefined : (await verifyPack(data)).pack
 }
 
+/** Review history is keyed by unit, so screens need the word and meaning behind each one. */
+export function sensesByUnit(entries: ContentEntry[] = []) {
+  return new Map(entries.flatMap((entry) => entry.senses.map((sense) => [sense.unitId, { entry, sense }] as const)))
+}
+
 function nearWord(word: string, query: string) {
   if (word.includes(query)) return true
   if (query.length < 3 || Math.abs(word.length - query.length) > 1) return false

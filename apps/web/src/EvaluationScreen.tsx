@@ -1,6 +1,11 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
+import { Lines } from './Home'
 import { reportWeek } from './evaluation'
 import { researchContribution } from './research'
+import { sensesByUnit } from './content'
+import type { useDaily } from './Daily'
+import type { Study } from './use-study'
 import type { Workspace } from './workspace'
 
 function duration(ms: number) {
@@ -8,7 +13,7 @@ function duration(ms: number) {
   return Math.floor(seconds / 60) + ' phút ' + (seconds % 60) + ' giây'
 }
 
-export function EvaluationScreen({ workspace }: { workspace: Workspace }) {
+export function EvaluationScreen({ workspace, study, daily }: { workspace: Workspace; study: Study; daily: ReturnType<typeof useDaily> }) {
   const [weeksBack, setWeeksBack] = useState(0)
   const [deep, setDeep] = useState(false)
   const anchor = new Date()
@@ -17,6 +22,7 @@ export function EvaluationScreen({ workspace }: { workspace: Workspace }) {
   const lastDay = new Date(report.end.getTime() - 1)
   return <>
     <h1>Thống kê học tập</h1>
+    <Lines study={study} />
     <div className="actions">
       <button aria-pressed={weeksBack === 0} onClick={() => setWeeksBack(0)}>Tuần hiện tại</button>
       <button aria-pressed={weeksBack === 1} onClick={() => setWeeksBack(1)}>Báo cáo cuối tuần</button>
@@ -38,6 +44,7 @@ export function EvaluationScreen({ workspace }: { workspace: Workspace }) {
           <li key={label}>{label}: {correct}/{total} đúng độc lập · {assisted} được hỗ trợ</li>)}</ul>
       </>}
     </section>
+    <Weakness study={study} daily={daily} />
     <section className="panel">
       <h2>Lịch sử phiên</h2>
       <div className="actions">
@@ -56,6 +63,21 @@ export function EvaluationScreen({ workspace }: { workspace: Workspace }) {
     </section>
     <ResearchConsentPanel workspace={workspace} report={report} />
   </>
+}
+
+function Weakness({ study, daily }: { study: Study; daily: ReturnType<typeof useDaily> }) {
+  const names = sensesByUnit(study.pack?.entries)
+  const missed = daily.memory?.units.filter(({ evidence }) => evidence.incorrect + evidence.assisted > 0) ?? []
+  const rows = missed.flatMap(({ memoryUnitId, evidence }) => {
+    const found = names.get(memoryUnitId)
+    return found ? [{ ...found, ...evidence }] : []
+  }).sort((a, b) => b.incorrect + b.assisted - a.incorrect - a.assisted).slice(0, 3)
+  return <section className="panel">
+    <h2>Cần luyện thêm</h2>
+    {rows.length ? <ul>{rows.map(({ entry, sense, incorrect, assisted }) => <li key={sense.unitId}>
+      <Link to={'/kham-pha/' + entry.id}><b lang="ja">{entry.text}</b> {sense.meaning}</Link> · {incorrect} sai · {assisted} có trợ giúp
+    </li>)}</ul> : <p>{missed.length && !study.pack ? 'Kết nối và đăng nhập để hiện tên các mục hay sai.' : 'Chưa đủ lượt học để xác định điểm yếu.'}</p>}
+  </section>
 }
 
 export function ResearchConsentPanel({ workspace, report }: { workspace: Workspace; report?: ReturnType<typeof reportWeek> }) {

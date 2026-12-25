@@ -6,8 +6,7 @@ test.beforeAll(publishFixture)
 test.beforeEach(async ({ page }) => { await connectFixture(page) })
 
 test('E07 reader follows modes, keeps lookup linked and analyzes pasted text locally', async ({ page }, info) => {
-  await openOwnerSection(page, 'Học')
-  await page.getByRole('link', { name: 'Luyện đọc, nghe, nói, viết' }).click()
+  await openOwnerSection(page, 'Nghe đọc nói viết')
   await expect(page.getByRole('heading', { name: 'Kỹ năng' })).toBeVisible()
   await expect(page.locator('rt').filter({ hasText: 'かくうねこ' })).toBeVisible()
   await page.getByRole('combobox', { name: 'Furigana', exact: true }).selectOption('never')

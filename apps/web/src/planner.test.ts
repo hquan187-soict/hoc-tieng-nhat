@@ -69,3 +69,17 @@ test('balances due and new, keeps known items available for due review, and igno
   expect(buildPlan(pack, { ...memory, units: [{ ...due, card: { ...due.card, dueMs: now.getTime() + 1 } }] },
     state, { now, skill: 'all' }).questions.map(({ id }) => id)).toEqual(['rest-negative'])
 })
+
+test('takes new items only from the given lesson and leaves reviews alone', async () => {
+  const memory = await replayMemory([])
+  const state = emptyWorkspace()
+  const only = buildPlan(pack, memory, state, { now, skill: 'all', lesson: new Set([pack.entries[2].id]) })
+  expect(only.questions.map(({ id }) => id)).toEqual(['rest-negative'])
+  expect(buildPlan(pack, memory, state, { now, skill: 'all', lesson: new Set() }).questions).toEqual([])
+  const first = pack.entries[0]
+  const due = { memoryUnitId: first.senses[0].unitId,
+    card: { dueMs: now.getTime(), state: 2 as const, learningStep: 0, stability: 1, difficulty: 1, reps: 1, lapses: 0 },
+    lastAtMs: 0, history: [], preview: [],
+    evidence: { assisted: 0, incorrect: 0, opportunities: 1, recognition: 0, confusions: [], rehabilitation: null } }
+  expect(buildPlan(pack, { ...memory, units: [due] }, state, { now, skill: 'all', lesson: new Set() }).reviews).toBe(1)
+})

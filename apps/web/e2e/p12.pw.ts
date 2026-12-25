@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
-import { connectFixture, publishFixture } from './local-fixture'
+import { connectFixture, openSection, publishFixture } from './local-fixture'
 import type { Page } from '@playwright/test'
 import { BlobReader, ZipReader, Uint8ArrayWriter } from '@zip.js/zip.js'
 
@@ -139,7 +139,7 @@ test('synthetic Legacy 2 import, assisted and independent review, reimport and e
   await page.getByRole('button', { name: 'Xác nhận nhập' }).click()
   await expect(page.getByText('Đã nhập 0 ghi mục mới.')).toBeVisible()
   await expect(due).toHaveText(dueText)
-  await page.getByRole('link', { name: 'Thống kê', exact: true }).click()
+  await openSection(page, 'Thống kê')
   await expect(page.getByRole('region', { name: 'Báo cáo tuần' })).toContainText('1 / 2 lượt gọi nhớ')
   await page.getByRole('button', { name: 'Xem chi tiết' }).click()
   await expect(page.getByText('Kết quả đề luyện theo kỹ năng')).toBeVisible()
@@ -195,7 +195,7 @@ test('two offline browsers converge after disjoint edits, preserve conflicts, an
     await page.getByLabel('Mật khẩu', { exact: true }).fill('fixture-only')
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
     await expect(page.getByText('Đã đăng nhập.')).toBeVisible()
-    await page.getByRole('link', { name: 'Ghi chú', exact: true }).click()
+    await openSection(page, 'Ghi chú')
     await synced(page)
   }
   async function pull(page: Page, expected: string) {

@@ -228,6 +228,8 @@ def stats(root):
     counts = {level: Counter() for level in LEVELS}
     errors, seen, sequences = [], set(), {}
     for path in sorted(root.rglob('*.json')):
+        if path in (root / 'course.json', root / 'course-seed.json'):
+            continue
         try:
             rows = json.loads(path.read_text())
         except (OSError, ValueError) as exc:
