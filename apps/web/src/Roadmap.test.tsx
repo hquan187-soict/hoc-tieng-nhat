@@ -16,6 +16,7 @@ const course: Lesson[] = Array.from({ length: 110 }, (_, i) => i + 1).map((n) =>
 const entries: ContentEntry[] = items(14).map((id, i) => entry(id, 'N5', i < 7 ? 'vocabulary' : i < 8 ? 'kanji' : 'grammar'))
 const learned = new Set([...items(13), ...items(14).slice(0, 5)])
 const ready = { status: 'ready', course, lesson: course[13], pack: { schemaVersion: 1, version: 1, entries }, retry() {},
+  sources: { ruby: {}, pictures: {}, listening: new Map(), entries: new Map(entries.map((item) => [item.id, item])) },
   progress: { learned, firstAt: new Map() } } as unknown as Study
 
 function show(path: string, change: Partial<Study> = {}, state: Partial<WorkspaceState> = {}) {
@@ -51,18 +52,31 @@ test('lesson 0 is the kana chart and carries no percentage', () => {
   expect(show('/lo-trinh')).toContain('href="/lo-trinh/0"')
   const html = show('/lo-trinh/0')
   expect(html).toContain('あ')
-  expect(html).toContain('ア')
+  expect(html).toContain('Katakana')
+  expect(html).toContain('aria-label="Nghe か, ka"')
   expect(html).not.toContain('%')
   expect(show('/lo-trinh/0', { status: 'guest', course: undefined })).toContain('あ')
 })
 
-test('lesson page lists words, kanji and grammar with learned marks', () => {
+test('the lesson page splits into parts, each with its own count', () => {
   const html = show('/lo-trinh/14')
   expect(html).toMatch(/<h1[^>]*>Nhờ vả/)
   expect(text(html)).toContain('Đã học 5/9 mục, 55%')
-  for (const heading of ['Từ vựng', 'Kanji', 'Ngữ pháp']) expect(html).toMatch(new RegExp(`<h2[^>]*>${heading}`))
+  expect(text(html)).toMatch(/Từ vựng 5\/7 đã học 2 Kanji 0\/1 đã học 3 Ngữ pháp 0\/1 đã học/)
   expect(html).toContain('href="/kham-pha/14-0"')
-  expect(html.match(/>Đã học</g)).toHaveLength(5)
+  expect(html.match(/class="learned"/g)).toHaveLength(5)
+  expect(show('/lo-trinh/14?phan=kanji')).toContain('Kanji của bài')
+  expect(show('/lo-trinh/14?phan=ngu-phap')).toContain('Mẫu câu của bài')
+  expect(html).not.toContain('Mini test')
+})
+
+test('a lesson with a mini test offers it, and shows the stamp once earned', () => {
+  const test = [[{ k: 'type' as const, id: '14-0' }]]
+  const tested = course.map((item) => item.n === 14 ? { ...item, test } : item)
+  expect(show('/lo-trinh/14', { course: tested })).toMatch(/href="\/lo-trinh\/14\/mini-test"[^>]*>Làm mini test/)
+  const stamped = { marks: { 'ga-14': { known: true } } }
+  expect(show('/lo-trinh/14', { course: tested }, stamped)).toContain('aria-label="Dấu ga bài 14"')
+  expect(show('/lo-trinh', {}, stamped)).toContain('có dấu ga')
 })
 
 test('lesson page offers study, known and quick check', () => {
@@ -92,8 +106,9 @@ test('without lessons it says why', () => {
 
 test('a word written in kana does not repeat its reading', () => {
   const kana = { ...entries[0], text: 'エアコン', readings: ['エアコン'] }
-  const html = show('/lo-trinh/14', { pack: { schemaVersion: 1, version: 1, entries: [kana, ...entries.slice(1)] } as unknown as Study['pack'] })
-  expect(html.match(/エアコン/g)).toHaveLength(1)
+  const html = show('/lo-trinh/14', { sources: { ...ready.sources, entries: new Map([kana, ...entries.slice(1)].map((item) => [item.id, item])) } })
+  // Once as the word and once in the name of its speaker button.
+  expect(html.match(/エアコン/g)).toHaveLength(2)
   expect(html).toContain('れい')
 })
 

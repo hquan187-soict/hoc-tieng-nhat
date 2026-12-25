@@ -55,7 +55,8 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
   const [pack, setPack] = useState<ContentPack>()
   const [status, setStatus] = useState('Đang tải học liệu…')
   const [announce, setAnnounce] = useState('')
-  const [refresh, setRefresh] = useState(0)
+  const [attempt, retry] = useState(0)
+  const [choosing, setChoosing] = useState(false)
   const [limit, show] = useState(60)
   const [selection, setSelection] = useState<string[]>([])
   const [comparison, setComparison] = useState<ContentEntry[]>([])
@@ -75,7 +76,7 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
       setStatus(value ? '' : 'Chưa có bản học liệu được phát hành.')
     }, () => { if (current) setStatus('Chưa tải được học liệu. Thử lại khi có kết nối.') })
     return () => { current = false }
-  }, [refresh, online, owner])
+  }, [attempt, online, owner])
 
   const visible = pack && online ? findContent(pack.entries, filter.query)
     .filter((entry) => (!filter.kind || entry.kind === filter.kind) && (!filter.level || entry.level === filter.level)) : []
@@ -132,27 +133,22 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
             onChange={(event) => setFilter({ query: event.target.value })} disabled={!workspace.ready || !online}
             placeholder="Kana, romaji hoặc tiếng Việt" maxLength={120} />
         </label>
-        <label className="field">Loại học liệu
-          <select value={filter.kind} disabled={!workspace.ready || !online} onChange={(event) => setFilter({ kind: event.target.value })}>
-            <option value="">Tất cả loại</option>
-            {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        <label className="field">Cấp độ
-          <select value={filter.level} disabled={!workspace.ready || !online} onChange={(event) => setFilter({ level: event.target.value })}>
-            <option value="">Tất cả cấp</option>
-            {['N5', 'N4', 'N3'].map((value) => <option key={value}>{value}</option>)}
-          </select>
-        </label>
-        <button type="button" disabled={!online} onClick={() => setRefresh((value) => value + 1)}>Tải lại học liệu</button>
       </div>
-      {online && status && <p role="status">{status}</p>}
+      <div className="filters">
+        {([['kind', 'Loại học liệu', [['', 'Tất cả'], ...Object.entries(labels)]], ['level', 'Cấp độ', [['', 'Mọi cấp'], ...['N5', 'N4', 'N3'].map((item) => [item, item])]]] as const)
+          .map(([field, name, options]) => <div key={field} className="seg" role="group" aria-label={name}>{options.map(([value, label]) =>
+            <button key={value} type="button" aria-pressed={filter[field] === value} disabled={!workspace.ready || !online}
+              onClick={() => setFilter({ [field]: value })}>{label}</button>)}</div>)}
+      </div>
+      {online && status && <div className="actions"><p role="status">{status}</p>
+        {status.startsWith('Chưa tải') && <button type="button" onClick={() => retry(attempt + 1)}>Thử lại</button>}</div>}
       {selected && online && pack && <p>Mục này không có trong bản phát hành hiện tại.</p>}
-      {online && pack && <p role="status">Bản {pack.version} · {visible.length} kết quả</p>}
+      {online && pack && <p role="status">{visible.length} kết quả</p>}
       {online && visible.length > 0 && <div className="actions">
-        <label className="check"><input type="checkbox" checked={chosen.length === visible.length}
+        <button type="button" aria-pressed={choosing} onClick={() => { setChoosing(!choosing); setSelection([]) }}>{choosing ? 'Thôi chọn' : 'Chọn nhiều mục'}</button>
+        {choosing && <label className="check"><input type="checkbox" checked={chosen.length === visible.length}
           onChange={(event) => setSelection(event.target.checked ? visible.map((item) => item.id) : [])} />
-          Chọn tất cả kết quả lọc</label>
+          Chọn tất cả kết quả lọc</label>}
         {chosen.length > 0 && <span>{chosen.length} mục đã chọn</span>}
         {state.reviewItems.length > 0 && <Link to="/hoc?da-chon=1">Ôn mục đã chọn</Link>}
       </div>}
@@ -195,10 +191,11 @@ export function Explorer({ workspace, online, owner }: { owner: OwnerSession | u
     </section>}
     <ul className="explorer-grid">
       {visible.slice(0, limit).map((item) => <li className="panel" key={item.id}>
-        <label className="check"><input type="checkbox" checked={selection.includes(item.id)} onChange={(event) =>
+        {choosing && <label className="check"><input type="checkbox" checked={selection.includes(item.id)} onChange={(event) =>
           setSelection(event.target.checked ? [...selection, item.id] : selection.filter((id) => id !== item.id))} />
-          Chọn <bdi lang="ja">{item.text}</bdi></label>
+          Chọn <bdi lang="ja">{item.text}</bdi></label>}
         <Link to={'/kham-pha/' + item.id}><strong lang="ja">{item.text}</strong></Link>
+        {item.readings.some((reading) => reading !== item.text) && <p lang="ja">{item.readings.slice(0, 3).join('、')}</p>}
         <p>{item.senses[0].meaning}</p>
         <p>{labels[item.kind]} · {item.level}</p>
         {marks[item.id]?.known && <p>Đã biết</p>}

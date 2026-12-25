@@ -6,7 +6,21 @@ public struct CourseLesson: Codable, Equatable, Identifiable, Sendable {
     public let title: String
     public let ja: String
     public var items: [String]
+    /// Older content has no listening or test. The lesson then opens without them.
+    public var listening: [String]?
+    public var test: [[CourseSlot]]?
     public var id: Int { n }
+}
+
+extension CourseLesson {
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let test = try? values.decode([[CourseSlot]].self, forKey: .test)
+        self.init(n: try values.decode(Int.self, forKey: .n), level: try values.decode(String.self, forKey: .level),
+                  title: try values.decode(String.self, forKey: .title), ja: try values.decode(String.self, forKey: .ja),
+                  items: try values.decode([String].self, forKey: .items), listening: try? values.decode([String].self, forKey: .listening),
+                  test: test?.allSatisfy { $0.allSatisfy(\.valid) } == true ? test : nil)
+    }
 }
 
 public struct CoursePlace: Codable, Equatable, Sendable {
@@ -72,8 +86,9 @@ public enum Course {
 
 public enum CoursePick: Equatable, Sendable {
     /// `fill` tops the session up with new cards when the content has no lessons to take them from.
-    case due(limit: Int, fill: String?)
-    case lesson(CourseLesson, words: Int, grammar: Int)
+    case due(limit: Int, only: String?, fill: String?)
+    case lesson(CourseLesson, CourseSplit)
+    case items([String])
     case check(CourseLesson)
 }
 
@@ -83,26 +98,32 @@ public extension KnowledgePack {
         func cards(_ entries: [KnowledgeEntry]) -> [Exercise] {
             KnowledgePack(schemaVersion: schemaVersion, version: version, entries: entries, invalidQuestionRevisions: nil).flashcards()
         }
+        let byId = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { old, _ in old })
         let lesson: CourseLesson
         switch pick {
-        case let .due(limit, fill):
+        case let .due(limit, only, fill):
             let nowMs = Int64(now.timeIntervalSince1970 * 1000)
             let dueAt = Dictionary(units.compactMap { unit in
                 unit.card.flatMap { $0.dueMs <= nowMs ? (unit.memoryUnitId, $0.dueMs) : nil }
             }, uniquingKeysWith: { old, _ in old })
             // Swift's sort promises no stable order, so equal times fall back to the content order.
-            let due = flashcards().enumerated().compactMap { index, card in dueAt[card.question.unitId].map { (at: $0, index: index, card: card) } }
+            let source = only.map { kind in cards(entries.filter { $0.kind == kind }) } ?? flashcards()
+            let due = source.enumerated().compactMap { index, card in dueAt[card.question.unitId].map { (at: $0, index: index, card: card) } }
                 .sorted { ($0.at, $0.index) < ($1.at, $1.index) }.map(\.card)
             let fresh = fill.map { level in cards(entries.filter { $0.level == level && !learned.contains($0.id) }) } ?? []
             return Array((due + fresh).prefix(limit))
-        case let .lesson(value, _, _), let .check(value): lesson = value
+        case let .items(ids):
+            var seen: Set<String> = []
+            return cards(ids.filter { seen.insert($0).inserted }.compactMap { byId[$0] })
+        case let .lesson(value, _), let .check(value): lesson = value
         }
-        let byId = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { old, _ in old })
         let items = lesson.items.compactMap { byId[$0] }
-        guard case let .lesson(_, words, grammar) = pick else {
+        guard case let .lesson(_, count) = pick else {
             return items.shuffled().prefix(10).compactMap { cards([$0]).first }
         }
         let fresh = items.filter { !learned.contains($0.id) }
-        return cards(Array(fresh.filter { $0.kind != "grammar" }.prefix(words)) + fresh.filter { $0.kind == "grammar" }.prefix(grammar))
+        return cards([("vocabulary", count.words), ("kanji", count.kanji), ("grammar", count.grammar)].flatMap { kind, count in
+            fresh.filter { $0.kind == kind }.prefix(count)
+        })
     }
 }

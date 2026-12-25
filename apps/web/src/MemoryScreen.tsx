@@ -1,4 +1,4 @@
-import { Cat } from './art'
+import { Cat, Departure, Icon } from './art'
 import { Flashcards } from './Flashcards'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -9,9 +9,11 @@ import { PRIMARY_RATINGS } from '@htn/fsrs'
 import type { MemoryProjection } from '@htn/fsrs'
 import { accountRequest } from './auth'
 import { contentLogin, loadPack, sensesByUnit } from './content'
-import { batch } from './days'
+import { lessonBatch } from './days'
+import { WordRow } from './Lesson'
 import type { Pick } from './pick-cards'
 import { defaultPlan } from './planner'
+import { reviewBoard } from './review'
 import { Notice } from './Roadmap'
 import type { useDaily } from './Daily'
 import { SessionPanel } from './SessionPanel'
@@ -29,17 +31,21 @@ const rehab = {
   recall_practice: 'Ôn lại bằng một câu khác.',
 }
 
-function chosen(params: URLSearchParams, { course, lesson, days }: Study, state: Workspace['state']): Pick | undefined {
-  if (params.has('the')) return { kind: 'due', limit: params.get('the') === '5' ? 5 : 15, fill: course ? undefined : state.level ?? 'N5' }
+const parts = [['vocabulary', 'tu', 'Từ vựng'], ['kanji', 'kanji', 'Kanji'], ['grammar', 'ngu-phap', 'Ngữ pháp']] as const
+const counted = { vocabulary: 'words', kanji: 'kanji', grammar: 'grammar' } as const
+
+function chosen(params: URLSearchParams, study: Study, state: Workspace['state']): Pick | undefined {
+  const { course, days, pack } = study
+  const only = parts.find(([, id]) => id === params.get('loai'))?.[0]
+  if (params.has('the')) return { kind: 'due', limit: params.get('the') === '5' ? 5 : 15, only, fill: course ? undefined : state.level ?? 'N5' }
+  const items = params.get('muc')
+  if (items !== null) return { kind: 'items', items: items.split(',') }
   const check = params.get('kiem-tra')
   const found = course?.find(({ n }) => String(n) === (check ?? params.get('bai')))
-  if (!found || !days) return undefined
+  if (!found || !days || !pack) return undefined
   if (check !== null) return { kind: 'check', lesson: found }
-  const only = ['tu', 'ngu-phap'].find((kind) => kind === params.get('loai')) as 'tu' | 'ngu-phap' | undefined
-  // Today's counts belong to the lesson the learner is on. Any other lesson gets a full batch.
-  const none = { done: 0, total: 0 }
-  const today = found.n === lesson?.n ? days.today : { ...days.today, words: none, grammar: none }
-  return { kind: 'lesson', lesson: found, ...batch(today, (state.plan ?? defaultPlan).newCap, only) }
+  return { kind: 'lesson', lesson: found, ...lessonBatch({ ...study, days, entries: pack.entries,
+    newCap: (state.plan ?? defaultPlan).newCap }, found, only && counted[only]) }
 }
 
 export function MemoryScreen({ study, daily, account, workspace, online }: { study: Study; daily: ReturnType<typeof useDaily>; account: Account; workspace: Workspace; online: boolean }) {
@@ -138,7 +144,7 @@ export function MemoryScreen({ study, daily, account, workspace, online }: { stu
     }
   }
 
-  if (['the', 'bai', 'kiem-tra'].some((name) => params.has(name))) {
+  if (['the', 'bai', 'kiem-tra', 'muc'].some((name) => params.has(name))) {
     if (study.status !== 'ready') return <><h1>Ôn tập</h1><Notice study={study} /></>
     const pick = chosen(params, study, workspace.state)
     if (pick) return <Flashcards key={key} account={account} study={study} workspace={workspace} pick={pick} />
@@ -154,19 +160,15 @@ export function MemoryScreen({ study, daily, account, workspace, online }: { stu
     return found ? <><bdi lang="ja">{found.entry.text}</bdi> {found.sense.meaning}</> : id
   }
   const attention = memory?.units.filter(({ evidence }) => evidence.rehabilitation) ?? []
-  const { lesson } = study
+  const board = memory && reviewBoard(study.pack?.entries ?? [], memory.units, daily.now)
 
   return (
-    <>
-      <h1>Ôn tập</h1>
-      {account.owner ? <div className="choices">
-        <Link className={daily.due || !lesson ? 'primary' : 'button'} to="?the=15">Ôn thẻ đến hạn<small>{daily.due ? daily.due + ' thẻ đang chờ' : 'Hôm nay đã hết'}</small></Link>
-        {lesson && <Link className={daily.due ? 'button' : 'primary'} to={'?bai=' + lesson.n}>Từ mới bài {lesson.n}<small>{lesson.title}</small></Link>}
-        <Link className="button" to="?the=5">Ôn nhanh 5 thẻ<small>Khi chỉ có vài phút</small></Link>
-      </div> : <p><Link to="/ca-nhan">Đăng nhập để đồng bộ lịch sử ôn</Link></p>}
-      <SessionPanel study={study} workspace={workspace} daily={daily} online={online} />
-      {attention.length > 0 && <section className="panel" aria-labelledby="attention-title">
-        <h2 id="attention-title">Cần chú ý</h2>
+    <div className="review">
+      {account.owner && board ? <Board study={study} board={board} /> : <><h1>Ôn tập</h1>
+        {account.owner ? <p role="status">{status || 'Đang đọc lịch ôn…'}</p> : <p><Link to="/ca-nhan">Đăng nhập để đồng bộ lịch sử ôn</Link></p>}</>}
+      <details className="panel fold"><summary>Kế hoạch bài tập</summary>
+        <SessionPanel study={study} workspace={workspace} daily={daily} online={online} /></details>
+      {attention.length > 0 && <details className="panel fold"><summary>Cần chú ý <small>{attention.length} mục</small></summary>
         <ul className="attention">{attention.map((unit) => <li key={unit.memoryUnitId}>
           <h3>{nameOf(unit.memoryUnitId)}</h3>
           <p>{rehab[unit.evidence.rehabilitation!]} {unit.evidence.incorrect} sai · {unit.evidence.assisted} có gợi ý</p>
@@ -178,9 +180,11 @@ export function MemoryScreen({ study, daily, account, workspace, online }: { stu
           </div>
           {practiceNotice?.unitId === unit.memoryUnitId && <p role="status">{practiceNotice.message}</p>}
         </li>)}</ul>
-      </section>}
-      <section className="panel" aria-labelledby="memory-controls">
-        <h2 id="memory-controls">Lịch ghi nhớ</h2>
+      </details>}
+      <details className="panel fold"><summary>Lịch sử ôn</summary>
+        {board && <ul className="days">{board.history.map(({ day, cards, missed }, i) => <li key={day}>
+          <b>{i === 0 ? 'Hôm nay' : i === 1 ? 'Hôm qua' : weekday(new Date(day + 'T00:00'), 'long')}</b>
+          <span>{cards ? `${cards} thẻ, nhớ ${cards - missed}` : i ? 'Nghỉ' : 'Chưa ôn thẻ nào'}</span></li>)}</ul>}
         {account.owner && <><div className="actions knowledge-detail">
           <button type="button" disabled={busy || !online} onClick={() => void run(async () => {})}>Đồng bộ lịch sử</button>
           {latest && <button type="button" disabled={busy || !online} onClick={() => void run(() =>
@@ -202,7 +206,7 @@ export function MemoryScreen({ study, daily, account, workspace, online }: { stu
         {status && <p role="status">{status}</p>}
         {!memory?.units.length ? <div className="empty"><Cat /><p>Chưa có lịch sử ôn. Học vài thẻ là có.</p></div>
           : <details onToggle={(event) => { if (event.target === event.currentTarget) showAll(event.currentTarget.open) }}>
-            <summary>Xem tất cả lịch sử</summary>
+            <summary>Xem từng mục</summary>
             {all && memory.units.map((unit) => <article key={unit.memoryUnitId} className="history">
               <h3 className="source-reference">{nameOf(unit.memoryUnitId)}</h3>
               {unit.card && <p>Đến hạn {dates.format(unit.card.dueMs)} · {unit.card.reps} lượt đã tính</p>}
@@ -221,7 +225,43 @@ export function MemoryScreen({ study, daily, account, workspace, online }: { stu
               </details>
             </article>)}
           </details>}
-      </section>
-    </>
+      </details>
+    </div>
   )
+}
+
+const weekday = (date: Date, form: 'long' | 'short') =>
+  date.toLocaleDateString('vi', form === 'short' ? { weekday: 'short' } : { weekday: 'long', day: 'numeric', month: 'numeric' })
+
+/** A departure board: what is due now, what comes in the next seven days, and the words that keep slipping. */
+function Board({ study: { lesson, sources, course }, board: { due, weak, week } }: { study: Study; board: ReturnType<typeof reviewBoard> }) {
+  const [part, choose] = useState<typeof parts[number]>()
+  const count = Math.min(15, due[part?.[0] ?? 'all'])
+  const most = Math.max(1, ...week)
+  const days = week.map((_, i) => { const date = new Date(); date.setDate(date.getDate() + i + 1); return date })
+  const total = week.reduce((sum, cards) => sum + cards, 0)
+  const rows = [undefined, ...parts].map((row) => ({ row, label: row?.[2] ?? 'Tất cả', cards: due[row?.[0] ?? 'all'] }))
+  return <>
+    <section className="departures">
+      <div className="departures-list"><header><h1>Ôn tập</h1><span>Đến hạn hôm nay</span></header>
+        {rows.map(({ row, label, cards }, i) => <button key={label} type="button" aria-pressed={part === row} data-level={lesson?.level ?? 'N5'} onClick={() => choose(row)}>
+          <i aria-hidden="true">{i || '●'}</i><span>{label}</span><b>{cards} thẻ</b>{part === row ? <Icon name="check" /> : <i />}</button>)}</div>
+      <div className="departures-train"><Departure level={lesson?.level ?? 'N5'} />
+        {count > 0 || !course ? <Link className="primary" to={'?the=15' + (part ? '&loai=' + part[1] : '')}>{count ? `Ôn ${count} thẻ${part ? ' ' + part[2].toLowerCase() : ''}` : 'Ôn thẻ'}</Link>
+          : lesson ? <Link className="primary" to={'?bai=' + lesson.n}>Học tiếp bài {lesson.n}</Link> : <span className="toast">Hôm nay đã hết thẻ</span>}</div>
+    </section>
+    <p>{due.all === 0 ? 'Hôm nay đã hết thẻ đến hạn.' : <>{due.all > 15 && 'Mỗi lượt tối đa 15 thẻ. '}Chỉ có ít thời gian thì <Link to="?the=5">ôn nhanh 5 thẻ</Link>.</>}
+      {lesson && count > 0 && <> Muốn học mới thì sang <Link to={'?bai=' + lesson.n}>từ mới bài {lesson.n}</Link>.</>}</p>
+    <div className="review-columns">
+      <section><h2>Bảy ngày tới <small>{total ? `${total} thẻ, đông nhất là ${weekday(days[week.indexOf(most)], 'long')}` : 'chưa có thẻ nào đến hạn'}</small></h2>
+        <ol className="cars" data-level={lesson?.level ?? 'N5'}>{week.map((cards, i) => <li key={i}><span>{i ? weekday(days[i], 'short') : 'Mai'}</span>
+          <div><u style={{ height: cards * 100 / most + '%' }} /><b>{cards}</b></div></li>)}</ol>
+        <p>Mỗi toa là một ngày. Học thêm từ mới thì số này tăng lên.</p></section>
+      <section><h2>Từ hay quên</h2>
+        {weak.length ? <><ul className="word-list word-list-one">{weak.map(({ id, missed }) => { const entry = sources.entries.get(id); return entry &&
+          <WordRow key={id} entry={entry} picture={sources.pictures[id]}><small>quên {missed} lần trong 14 ngày</small></WordRow> })}</ul>
+          <Link className="button" to={'?muc=' + weak.map(({ id }) => id).join(',')}>Ôn riêng {weak.length} từ này</Link></>
+          : <p>Từ nào quên từ hai lần trong 14 ngày sẽ hiện ở đây.</p>}</section>
+    </div>
+  </>
 }

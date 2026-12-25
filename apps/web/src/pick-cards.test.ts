@@ -23,12 +23,12 @@ test('without a course it fills with new cards of the level, skipping known ones
 
 test('a lesson session keeps lesson order and skips learned and known items', async () => {
   const units = await memoryOf([['w0', ago(1)], ['w1', now], ['w2', now]], now)
-  const pick = { kind: 'lesson', lesson: fourteen, words: 3, grammar: 0 } as const
+  const pick = { kind: 'lesson', lesson: fourteen, words: 3, kanji: 0, grammar: 0 } as const
   expect(ids(pickCards(entries, units, { w4: { known: true } }, pick, now))).toEqual(['w3', 'w5', 'w6'])
 })
 
 test('lesson session respects separate word and grammar counts', () => {
-  const cards = ids(pickCards(entries, [], {}, { kind: 'lesson', lesson: fourteen, words: 7, grammar: 1 }, now))
+  const cards = ids(pickCards(entries, [], {}, { kind: 'lesson', lesson: fourteen, words: 7, kanji: 0, grammar: 1 }, now))
   expect(cards).toHaveLength(8)
   expect(cards.at(-1)).toBe('g')
 })
@@ -40,4 +40,12 @@ test('quick check draws ten distinct items of that lesson only', async () => {
   expect(cards.every((id) => fourteen.items.includes(id))).toBe(true)
   const seen = new Set(Array.from({ length: 60 }, () => ids(pickCards(entries, units, {}, { kind: 'check', lesson: fourteen }, now))).flat())
   expect(seen.has('w0')).toBe(true)
+})
+
+test('a session can keep to one part, or to chosen items in their given order', async () => {
+  const mixed = [entry('v'), entry('k', 'N5', 'kanji'), entry('g', 'N5', 'grammar')]
+  const units = await memoryOf([['v', ago(20)], ['k', ago(20)]], now)
+  expect(ids(pickCards(mixed, units, {}, { kind: 'due', limit: 15, only: 'kanji' }, now))).toEqual(['k'])
+  expect(ids(pickCards(mixed, units, {}, { kind: 'items', items: ['g', 'v', 'gone', 'g'] }, now))).toEqual(['g', 'v'])
+  expect(ids(pickCards(mixed, [], {}, { kind: 'lesson', lesson: lesson(1, 'N5', ['g', 'k', 'v']), words: 1, kanji: 1, grammar: 0 }, now))).toEqual(['v', 'k'])
 })

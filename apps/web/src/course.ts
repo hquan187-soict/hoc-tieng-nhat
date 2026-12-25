@@ -5,7 +5,17 @@ import { levels } from './curriculum-model'
 import type { Level } from './curriculum-model'
 import type { WorkspaceState } from './workspace'
 
-export type Lesson = { n: number; level: Level; title: string; ja: string; items: string[] }
+/** One place in the mini test. Each place holds a few interchangeable questions, made and checked when the content is built. */
+export type Slot =
+  | { k: 'words'; ids: string[] } | { k: 'pictures'; ids: string[] }
+  /** The right reading first, then the wrong ones. */
+  | { k: 'reading'; id: string; o: string[] }
+  /** Wrong choices only. The right one is the part in braces in `ruby[id]`. */
+  | { k: 'blank'; id: string; o: string[] }
+  | { k: 'type'; id: string } | { k: 'order'; id: string } | { k: 'listen'; id: string }
+export type Lesson = { n: number; level: Level; title: string; ja: string; items: string[]; listening?: string[]; test?: Slot[][] }
+/** Readings and pictures that the content packs have no room for. Keys are entry or listening ids. */
+export type Extras = { ruby: Record<string, string>; pictures: Record<string, string> }
 /** Keys are entry ids. */
 export type Progress = { learned: Set<string>; firstAt: Map<string, number> }
 
@@ -17,12 +27,34 @@ function isLesson(value: unknown): value is Lesson {
     Array.isArray(items) && items.every((item) => typeof item === 'string')
 }
 
+const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+function isSlot(value: unknown): value is Slot {
+  if (typeof value !== 'object' || value === null) return false
+  const { k, id, ids, o } = value as Record<string, unknown>
+  if (k === 'words' || k === 'pictures') return strings(ids)
+  return typeof id === 'string' && (k === 'type' || k === 'order' || k === 'listen' || (k === 'reading' || k === 'blank') && strings(o))
+}
+
+function table(value: unknown): Record<string, string> {
+  return typeof value === 'object' && value !== null && Object.values(value).every((item) => typeof item === 'string')
+    ? value as Record<string, string> : {}
+}
+
+export function readExtras(value: unknown): Extras {
+  const { ruby, pictures } = (value ?? {}) as Record<string, unknown>
+  return { ruby: table(ruby), pictures: table(pictures) }
+}
+
 export function readCourse(value: unknown, entries: ContentEntry[]): Lesson[] | undefined {
   const lessons: unknown = (value as { lessons?: unknown } | undefined)?.lessons
   if (!Array.isArray(lessons) || !lessons.length || !lessons.every(isLesson) ||
       new Set(lessons.map(({ n }) => n)).size !== lessons.length) return undefined
   const known = new Set(entries.map(({ id }) => id))
-  return lessons.map((lesson) => ({ ...lesson, items: lesson.items.filter((id) => known.has(id)) }))
+  // Older content has no listening or test. The lesson then opens without them.
+  return lessons.map((lesson) => ({ ...lesson, items: lesson.items.filter((id) => known.has(id)),
+    listening: strings(lesson.listening) ? lesson.listening : undefined,
+    test: Array.isArray(lesson.test) && lesson.test.every((slot) => Array.isArray(slot) && slot.every(isSlot)) ? lesson.test : undefined }))
     .sort((a, b) => a.n - b.n)
 }
 
@@ -81,4 +113,17 @@ export function pinLesson(state: WorkspaceState, course: Lesson[] = [], current?
 export function markLesson(state: WorkspaceState, lesson: Lesson, known: boolean): WorkspaceState {
   return { ...state, marks: { ...state.marks,
     ...Object.fromEntries(lesson.items.map((id) => [id, { ...state.marks[id], known }])) } }
+}
+
+/** Stamps and heard clips share the "known" marks, so they reach every device without a new kind of record. */
+export const stampKey = (n: number) => 'ga-' + n
+
+export function stampDate(state: WorkspaceState, n: number): Date | undefined {
+  if (!state.marks[stampKey(n)]?.known) return undefined
+  return new Date(state.courseSync?.at['known:' + stampKey(n)] ?? 0)
+}
+
+/** Sets a mark once. Setting it again would move the date of a stamp. */
+export function setMark(state: WorkspaceState, id: string): WorkspaceState {
+  return state.marks[id]?.known ? state : { ...state, marks: { ...state.marks, [id]: { ...state.marks[id], known: true } } }
 }

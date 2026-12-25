@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { loadPack } from './content'
-import { currentLesson, heldLesson, readCourse, readProgress } from './course'
+import type { Catalog } from './catalog'
+import { currentLesson, heldLesson, readCourse, readExtras, readProgress } from './course'
 import type { Lesson, Progress } from './course'
 import type { useDaily } from './Daily'
 import { threeDays } from './days'
 import type { Days } from './days'
+import type { OwnerSession } from './auth'
+import type { Sources } from './mini-test'
 import { defaultPlan } from './planner'
 import type { useAccount } from './use-account'
 import type { Workspace } from './workspace'
@@ -14,6 +17,8 @@ export type Study = {
   status: 'guest' | 'loading' | 'offline' | 'failed' | 'empty' | 'ready'
   pack?: Pack
   course?: Lesson[]; progress: Progress; lesson?: Lesson; held?: Lesson; days?: Days
+  /** What the lesson parts and the mini test draw on: words, clips, readings and pictures. */
+  sources: Sources; release?: Catalog; owner?: OwnerSession
   retry(): void
 }
 
@@ -34,7 +39,11 @@ export function useStudy({ owner }: ReturnType<typeof useAccount>, workspace: Wo
 
   const { marks, lesson: chosen, heldLesson: held, plan } = workspace.state
   const newCap = (plan ?? defaultPlan).newCap
-  const course = useMemo(() => pack ? readCourse('release' in pack ? pack.release.course : undefined, pack.entries) : undefined, [pack])
+  const release = pack && 'release' in pack ? pack.release : undefined
+  const course = useMemo(() => pack ? readCourse(release?.course, pack.entries) : undefined, [pack])
+  const sources = useMemo((): Sources => ({ ...readExtras(release?.course),
+    entries: new Map(pack?.entries.map((entry) => [entry.id, entry])),
+    listening: new Map(release?.lessons.filter(({ kind }) => kind === 'listening').map((row) => [row.id, row])) }), [pack])
   const progress = useMemo(() => readProgress(pack?.entries ?? [], memory?.units ?? [], marks), [pack, memory, marks])
   const lesson = useMemo(() => course && currentLesson(course, progress, chosen), [course, progress, chosen])
   const days = useMemo(() => pack && course && memory
@@ -46,7 +55,7 @@ export function useStudy({ owner }: ReturnType<typeof useAccount>, workspace: Wo
       : pack === null ? 'empty'
         : !pack ? !online ? 'offline' : failed ? 'failed' : 'loading'
           : !memory || !workspace.ready && !workspace.failed ? 'loading' : 'ready',
-    pack: pack ?? undefined, course, progress, lesson, days,
+    pack: pack ?? undefined, course, progress, lesson, days, sources, release, owner,
     held: course && heldLesson(course, progress, held, lesson?.n),
     retry: () => setAttempt((value) => value + 1),
   }

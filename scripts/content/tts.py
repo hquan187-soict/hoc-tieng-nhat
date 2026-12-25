@@ -55,12 +55,48 @@ def synthesize(text, path):
         return timeline(parts)
 
 
+# The tokenizer splits counters from their nouns and prefers formal readings.
+READINGS = [(re.compile(a), b) for a, b in (
+    (r'何\[なん\](?=[をがかしも])', '何[なに]'), (r'明日\[あす\]', '明日[あした]'), (r'私\[わたくし\]', '私[わたし]'),
+    (r'(?<!代理\[だいり\]の)方\[かた\]', '方[ほう]'), (r'読\[よ\]み方\[ほう\]', '読[よ]み方[かた]'), (r'番号\[ばんごう\]札\[さつ\]', '番号札[ばんごうふだ]'),
+    (r'\]日\[ひ\]', ']日[び]'), (r'(?<!\])箱\[ばこ\]', '箱[はこ]'), (r'お兄\[あに\]さん', 'お兄[にい]さん'),
+    (r'見積\[みつもり\]書\[かき\]', '見積書[みつもりしょ]'), (r'今日\[こんにち\]中\[ちゅう\]', '今日中[きょうじゅう]'),
+    (r'重\[じゅう\]そう', '重[おも]そう'), (r'四\[よん\]人\[にん\]', '四人[よにん]'),
+    (r'二\[に\]箱\[ばこ\]', '二箱[ふたはこ]'), (r'一\[いち\]階\[かい\]', '一階[いっかい]'),
+    (r'一\[いち\]分\[ふん\]', '一分[いっぷん]'), (r'二十\[にじゅう\]分\[ふん\]', '二十分[にじゅっぷん]'),
+    (r'一\[いち\]泊\[はく\]', '一泊[いっぱく]'), (r'一\[いち\]店舗\[てんぽ\]', '一店舗[いってんぽ]'),
+    (r'四\[よん\]日間\[かかん\]', '四日間[よっかかん]'), (r'何\[なん\]日間\[かかん\]', '何日間[なんにちかん]'),
+)]
+
+
+def align(text, reading):
+    """Split 飲み/のみ into 飲[の]み."""
+    runs = re.findall(r'[一-鿿々]+|[^一-鿿々]+', text)
+    kanji = [re.match(r'[一-鿿々]', r) is not None for r in runs]
+    kana = [re.sub('[ァ-ヶ]', lambda m: chr(ord(m[0]) - 96), r) for r in runs]
+    found = re.fullmatch(''.join('(.+?)' if k else re.escape(r) for k, r in zip(kanji, kana)), reading)
+    if not found:
+        return f'{text}[{reading}]'
+    parts = iter(found.groups())
+    return ''.join(f'{r}[{next(parts)}]' if k else r for k, r in zip(kanji, runs))
+
+
+def tidy(ruby):
+    text = ''.join(align(r['text'], r['reading']) if 'reading' in r else r['text'] for r in ruby)
+    for pattern, fixed in READINGS:
+        text = pattern.sub(fixed, text)
+    parts = []
+    for plain, kanji, reading in re.findall(r'([^\[\]一-鿿々]+)|([一-鿿々]+)(?:\[(.*?)\])?', text):
+        parts.append(dict(text=plain) if plain else dict(text=kanji, reading=reading) if reading else dict(text=kanji))
+    return parts
+
+
 def annotate(segments):
     lines = json.dumps([s['text'] for s in segments])
     output = subprocess.run(['swift', Path(__file__).with_name('furigana.swift')],
                             input=lines, text=True, capture_output=True, check=True)
     for segment, parts in zip(segments, output.stdout.splitlines(), strict=True):
-        segment['ruby'] = json.loads(parts)
+        segment['ruby'] = tidy(json.loads(parts))
 
 
 def regenerate(root):

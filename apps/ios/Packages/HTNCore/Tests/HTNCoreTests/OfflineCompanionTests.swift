@@ -252,9 +252,16 @@ private actor OfflineSyncFixture {
     let last = try await store.startQuickReview(minutes: 0, version: 1, cards: [ids[1]], lesson: 5, in: session)
     _ = try await store.revealQuickReview(id: last.id, eventId: last.eventId, in: session)
     #expect(try await store.rateQuickReview(id: last.id, eventId: last.eventId, exercise: cards[1], rating: 1, at: now, in: session).finished)
-    await #expect(throws: SyncStoreError.invalidEvent) {
-        try await store.startQuickReview(minutes: 0, version: 1, cards: ids, in: session)
-    }
+
+    // Due cards without a clock are picked up again, but never in place of cards picked one by one.
+    let due = try await store.startQuickReview(minutes: 0, version: 1, cards: ids, in: session)
+    #expect(try await store.startQuickReview(minutes: 0, version: 1, cards: ids, in: session) == due)
+    let kanji = try await store.startQuickReview(minutes: 0, version: 1, cards: ids, only: .kanji, in: session)
+    #expect(kanji.id != due.id)
+    let picked = try await store.startQuickReview(minutes: 0, version: 1, cards: [ids[0]], picked: true, in: session)
+    #expect(picked.cards == [ids[0]] && picked.picked == true)
+    #expect(try await store.startQuickReview(minutes: 0, version: 1, cards: [ids[1]], picked: true, in: session).cards == [ids[1]])
+    #expect(try await store.startQuickReview(minutes: 0, version: 1, cards: ids, in: session).cards == ids)
 }
 
 @Test func sessionsSavedByAnOlderVersionStillOpen() throws {

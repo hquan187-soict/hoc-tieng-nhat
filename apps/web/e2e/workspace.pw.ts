@@ -88,9 +88,9 @@ test('E05-01 every fixture exercise kind saves and reopens the matching revision
     await expect(page.getByText(question.explanation, { exact: true })).toBeVisible()
     await page.getByRole('link', { name: 'Tạm dừng' }).click()
     await expect(page.getByText(`${index + 1} lượt chờ đồng bộ`, { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: /^Đúng độc lập · Bản \d+/ }).first().click()
+    await page.getByRole('button', { name: /^Đúng độc lập/ }).first().click()
     const history = page.locator('article.exercise-feedback')
-    await expect(history.getByText(new RegExp(`^Bản \\d+ · p06-\\d+-${question.id}$`))).toBeVisible()
+    await expect(history).toHaveAttribute('data-question', new RegExp(`^p06-\\d+-${question.id}$`))
     await expect(history.getByText(question.explanation, { exact: true })).toBeVisible()
     console.log(`PASS E05-01 ${question.kind}: ${question.id}, correct and one queued review`)
   }
@@ -245,7 +245,7 @@ for (const { width, height } of [
     await page.getByRole('button', { name: 'Nộp', exact: true }).click()
     await page.getByRole('button', { name: 'Tiếp tục' }).click()
     const question = page.getByText(/^架空猫 nghĩa là gì\?/)
-    const position = page.getByText(/^Câu 2 \/ \d+ · Bản \d+$/)
+    const position = page.getByText(/^Câu 2 \/ \d+$/)
     const answer = page.getByLabel('Câu trả lời tiếng Việt')
     const draftAnswer = 'Mèo tưởng tượng – nháp thử cuộn'
     await expect(question).toBeVisible()
@@ -309,9 +309,10 @@ test('newest draft on the home screen, scoped Explorer actions, comparison, pale
   await expect(page.getByRole('heading', { name: '起きます' })).toBeVisible()
   await page.getByRole('link', { name: 'Về Tra cứu' }).click()
 
-  const filter = page.getByLabel('Loại học liệu')
-  await filter.selectOption('grammar')
+  const filter = page.getByRole('group', { name: 'Loại học liệu' })
+  await filter.getByRole('button', { name: 'Ngữ pháp' }).click()
   await expect(page.getByText(/2 kết quả/)).toBeVisible()
+  await page.getByRole('button', { name: 'Chọn nhiều mục' }).click()
   await page.getByLabel('Chọn tất cả kết quả lọc').check()
   await page.getByRole('button', { name: 'Đánh dấu đã biết' }).click()
   await expect(page.getByText('Đã biết', { exact: true })).toHaveCount(2)
@@ -335,9 +336,9 @@ test('newest draft on the home screen, scoped Explorer actions, comparison, pale
   expect(exported.items.every((item: { source: { license: string } }) => item.source.license === 'FIXTURE')).toBe(true)
   await page.reload()
   await openOwnerSection(page, 'Tra cứu')
-  await expect(filter).toHaveValue('grammar')
+  await expect(filter.getByRole('button', { name: 'Ngữ pháp' })).toHaveAttribute('aria-pressed', 'true')
 
-  await filter.selectOption('kanji')
+  await filter.getByRole('button', { name: 'Kanji' }).click()
   await expect(comparison).toHaveCount(0)
   const compare = page.getByRole('button', { name: 'So sánh', exact: true })
   const kanji = page.getByRole('region', { name: 'So sánh Kanji' })
@@ -350,12 +351,13 @@ test('newest draft on the home screen, scoped Explorer actions, comparison, pale
     await expect(panel.getByText(romaji, { exact: true })).toBeVisible()
     await expect(panel.getByRole('listitem')).toHaveText([meaning])
   }
+  await page.getByRole('button', { name: 'Chọn nhiều mục' }).click()
   for (const { width, height, layout } of [
     { width: 1280, height: 720, layout: 'desktop' },
     { width: 390, height: 844, layout: 'mobile' },
   ]) {
     await page.setViewportSize({ width, height })
-    await filter.selectOption('kanji')
+    await filter.getByRole('button', { name: 'Kanji' }).click()
     await expect(page.getByText('3 kết quả', { exact: false })).toBeVisible()
     const checkKanjiLayout = async (pair: string) => {
       const first = (await cards.first().boundingBox())!
@@ -395,7 +397,7 @@ test('newest draft on the home screen, scoped Explorer actions, comparison, pale
     await kanji.screenshot({ path: info.outputPath(`e09-compare-kanji-${layout}-replaced.png`) })
     console.log(`PASS E09-02 Kanji at ${width}x${height}: 猫 + 鳥 -> 猫 + 犬, readings and meanings scoped to each card`)
 
-    await filter.selectOption('vocabulary')
+    await filter.getByRole('button', { name: 'Từ vựng' }).click()
     await expect(kanji).toHaveCount(0)
   }
 

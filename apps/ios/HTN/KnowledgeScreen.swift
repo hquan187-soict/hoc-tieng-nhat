@@ -6,20 +6,27 @@ struct LookupScreen: View {
     let pack: KnowledgePack?
     @AppStorage("htn-study-level") private var level = "N5"
     @State private var query = ""
+    @State private var kind = ""
 
     var body: some View {
         PaperList {
-            Section { LevelPicker(level: $level) }
+            Section {
+                LevelPicker(level: $level)
+                Picker("Loại", selection: $kind) {
+                    ForEach([("", "Tất cả"), ("vocabulary", "Từ"), ("kanji", "Kanji"), ("grammar", "Ngữ pháp")], id: \.0) { Text($0.1).tag($0.0) }
+                }.pickerStyle(.segmented)
+            }.listRowSeparator(.hidden)
             if let pack {
-                Section("Kết quả") {
-                    let matches = pack.search(query).filter { $0.level == level }
-                    if matches.isEmpty { Text("Không tìm thấy học liệu ở cấp độ này.") }
+                let matches = pack.search(query).filter { $0.level == level && (kind.isEmpty || $0.kind == kind) }
+                Section("\(matches.count) kết quả") {
+                    if matches.isEmpty { Text("Không tìm thấy gì ở \(level).") }
                     ForEach(matches) { entry in
                         NavigationLink {
                             KnowledgeDetail(entry: entry, entries: pack.entries)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                JapaneseText([JapaneseSegment(entry.text)], furigana: false)
+                                WordText(entry: entry)
+                                if entry.kind == "kanji" { Text(entry.readings.prefix(4).joined(separator: "、")).font(.subheadline) }
                                 Text(entry.senses.map(\.meaning).joined(separator: " · "))
                                     .foregroundStyle(Paper.muted)
                             }
@@ -45,8 +52,7 @@ struct MaterialsSection: View {
     var body: some View {
         Section("Học liệu trên iPhone") {
             if let pack = model.pack {
-                Text("Bản \(pack.version) · \(pack.entries.count) mục · " +
-                     Set(pack.entries.map(\.level)).sorted().joined(separator: ", "))
+                Text("Đã có trên máy: " + Set(pack.entries.map(\.level)).sorted(by: >).joined(separator: ", "))
             } else { Text("Chưa tải học liệu.") }
             if let blocked = model.blocked {
                 Text(blocked)
@@ -55,9 +61,9 @@ struct MaterialsSection: View {
                 Button(model.pack == nil ? "Tải bản học liệu mới nhất" : "Cập nhật học liệu…") {
                     if model.pack == nil { model.startDownload() } else { confirmUpdate = true }
                 }.disabled(!model.online || model.downloading)
-                .confirmationDialog("Kiểm tra và cài gói mới?", isPresented: $confirmUpdate) {
-                    Button("Tải và xác minh") { model.startDownload() }
-                } message: { Text("Nếu tải hoặc kiểm tra lỗi, bạn vẫn dùng được bản hiện tại.") }
+                .confirmationDialog("Tải học liệu mới nhất?", isPresented: $confirmUpdate) {
+                    Button("Tải về") { model.startDownload() }
+                } message: { Text("Nếu tải lỗi, bạn vẫn dùng được học liệu hiện tại.") }
             }
             Toggle("Cho tải qua dữ liệu di động", isOn: $cellular)
             if model.downloading {
@@ -70,19 +76,19 @@ struct MaterialsSection: View {
                 if model.blocked == nil {
                     Button("Khôi phục bản trước") { Task { await model.rollback() } }.disabled(model.downloading)
                 }
-                Button("Xuất gói ra Tệp") { Task {
+                Button("Lưu học liệu ra Tệp") { Task {
                     exportStatus = ""
                     do {
                         guard let data = try await model.content?.exportActive() else { return }
                         exported = PackDocument(data: data)
                         showExport = true
-                    } catch { exportStatus = "Chưa đọc được gói để xuất." }
+                    } catch { exportStatus = "Chưa đọc được học liệu để lưu." }
                 } }
                 .fileExporter(isPresented: $showExport, document: exported, contentType: .json,
                               defaultFilename: exportFilename) { result in
                     switch result {
-                    case .success: exportStatus = "Đã lưu gói học liệu vào Tệp."
-                    case .failure: exportStatus = "Chưa lưu được gói học liệu vào Tệp. Thử lại."
+                    case .success: exportStatus = "Đã lưu học liệu vào Tệp."
+                    case .failure: exportStatus = "Chưa lưu được học liệu vào Tệp. Thử lại."
                     }
                 }
             }
@@ -146,7 +152,7 @@ struct KnowledgeDetail: View {
                     }
                 }
             }
-            Section("Nguồn đã rà soát") {
+            Section("Nguồn") {
                 Text(entry.source.attribution + " · " + entry.source.license)
                 Text(entry.source.url).foregroundStyle(Paper.muted)
             }

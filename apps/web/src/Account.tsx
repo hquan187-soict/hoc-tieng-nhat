@@ -5,6 +5,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { isObject, isUuid } from '@htn/contracts'
 import { accountRequest, readSession } from './auth'
 import type { useAccount } from './use-account'
+import { Icon } from './art'
+import { RubyControl } from './Ruby'
 import { OpsAdmin } from './OpsAdmin'
 import { ContentAdmin } from './ContentAdmin'
 
@@ -24,6 +26,21 @@ export function useTheme() {
     try { localStorage.setItem('htn-theme', theme) } catch { /* Preference is session-only. */ }
   }, [theme])
   return { theme, setTheme }
+}
+
+/** One tap between day and night. "Theo hệ thống" stays in the settings. */
+export function ThemeButton({ theme, setTheme }: ReturnType<typeof useTheme>) {
+  const [system, setSystem] = useState(false)
+  useEffect(() => {
+    const query = matchMedia('(prefers-color-scheme: dark)')
+    const change = () => setSystem(query.matches)
+    change()
+    query.addEventListener('change', change)
+    return () => query.removeEventListener('change', change)
+  }, [])
+  const dark = theme === 'system' ? system : theme === 'dark'
+  return <button type="button" onClick={() => setTheme(dark ? 'light' : 'dark')}>
+    <Icon name={dark ? 'sun' : 'moon'} /><span className="sr">Đổi sang nền {dark ? 'sáng' : 'tối'}</span></button>
 }
 
 function ThemeControl({ theme, setTheme }: ReturnType<typeof useTheme>) {
@@ -101,6 +118,7 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
         <section className="panel" aria-labelledby="settings-heading">
           <h2 id="settings-heading">Cài đặt</h2>
           <ThemeControl {...theme} />
+          <RubyControl />
           <DailyGoal />
           <label className="field">Chấm thẻ
             <select defaultValue={read('htn-rating') ?? 'buttons'} onChange={e => localStorage.setItem('htn-rating', e.target.value)}>
@@ -113,6 +131,7 @@ export function AccountScreen({ account, theme }: { account: Account; theme: Ret
             <summary>Nguồn học liệu</summary>
             <p>Từ điển JMdict và KANJIDIC2 của James William Breen và <a href="https://www.edrdg.org/edrdg/licence.html">EDRDG</a>, chọn lọc và dịch sang tiếng Việt theo <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
             <p>Nhãn cấp độ tham khảo <a href="https://github.com/evanclan/OpenJLPT/blob/v0.2.0/NOTICE.md">OpenJLPT</a>, Jonathan Waller và EDRDG.</p>
+            <p>Hình minh họa: All emojis designed by <a href="https://openmoji.org/">OpenMoji</a> – the open-source emoji and icon project. License: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
           </details>
         </section>
       </div>

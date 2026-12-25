@@ -89,6 +89,11 @@ function openMemory(page: Page) {
   return openSection(page, 'Ôn tập')
 }
 
+async function openAttention(page: Page) {
+  const fold = page.locator('details').filter({ hasText: /^Cần chú ý/ })
+  if (await fold.getAttribute('open') === null) await fold.locator('summary').click()
+}
+
 test('web review, lost ACK retry, paginated Pull and expired cursor recovery through local Worker', async ({ page }, info) => {
   await page.goto('/')
   await signIn(page)
@@ -488,10 +493,9 @@ test('E02 and CS-06 retain published provenance and exercise history after rollb
   expect(committed.events).toEqual(expect.arrayContaining([...before.events, queued]))
   await expect.poll(() => browserState(page)).toMatchObject({ cursor: committed.cursor, journal: committed.journal })
   await openSection(page, 'Bài tập')
-  await page.getByRole('button', { name: 'Tải lại học liệu' }).click()
-  await expect(page.getByText(new RegExp(`Bản ${baseline.version} · [0-9]+ câu`))).toBeVisible()
+  await expect(page.locator(`section[data-version="${baseline.version}"]`)).toBeVisible()
   const archived = page.waitForResponse((response) => response.url() === origin + '/api/v1/content/' + active.version)
-  await page.getByRole('button', { name: 'Đúng độc lập · Bản ' + active.version, exact: true }).click()
+  await page.locator(`button[data-version="${active.version}"]`).filter({ hasText: 'Đúng độc lập' }).click()
   expect((await archived).status()).toBe(200)
   await expect(page.locator('article').getByText('Nhập từ tiếng Nhật cho “mèo trong tưởng tượng”.', { exact: true })).toBeVisible()
   expect(await readPack(active.version)).toEqual({ ...active, generation: rolledBack.generation })
@@ -614,7 +618,7 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
   await expect(badCard.getByText(/Đến hạn/)).toHaveCount(0)
 
   await openSection(page, 'Bài tập')
-  await page.getByRole('button', { name: `Chưa đúng · Bản ${badVersion} · Đã vô hiệu`, exact: true }).click()
+  await page.locator(`button[data-version="${badVersion}"]`).filter({ hasText: 'Chưa đúng · Đã vô hiệu' }).click()
   await expect(page.getByText('Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.')).toBeVisible()
   await page.getByRole('link', { name: 'Tiếp tục Làm đề luyện', exact: true }).click()
   await expect(page).toHaveURL(attempt)
@@ -634,7 +638,7 @@ test('E04 and E05 measure the schedule and exam results after correcting a bad r
   console.log(`PASS E04-03 web notice ledger: 2/2 probes recorded; 0 native page notice calls through reload; ${badRevision}; bad ${badReview.eventId}; control ${control.eventId}`)
 
   await page.getByRole('link', { name: 'Tạm dừng' }).click()
-  await expect(page.getByText(`Bản ${fixedVersion} · 2 câu`, { exact: true })).toBeVisible()
+  await expect(page.locator(`section[data-version="${fixedVersion}"]`)).toBeVisible()
   await page.getByRole('button', { name: 'Làm đề luyện' }).click()
   await expect(page.getByText('Câu giả P09 bad', { exact: true })).toBeVisible()
   await page.getByLabel('Câu trả lời tiếng Nhật').fill('架空猫')
@@ -774,7 +778,7 @@ test('E04-02 recall, reveal, lookup and passive listening keep one target histor
   }
   const practice = async (kind: 'vn-jp' | 'listening') => {
     await openSection(page, 'Bài tập')
-    await expect(page.getByText('Bản ' + version + ' · 2 câu', { exact: true })).toBeVisible()
+    await expect(page.locator(`section[data-version="${version}"]`)).toBeVisible()
     await page.getByLabel('Dạng câu luyện').selectOption(kind)
     await page.getByRole('button', { name: 'Bắt đầu luyện' }).click()
     await expect(page.getByText(questions.find((question) => question.kind === kind)!.prompt, { exact: true })).toBeVisible()
@@ -1028,10 +1032,11 @@ test('E04-04 uses a different recall question for practice now and later without
   await openMemory(page)
   await memorySync(page).click()
   const article = (name: RegExp) => page.getByRole('article').filter({ has: page.getByRole('heading', { name }) })
-  const target = page.getByRole('region', { name: 'Cần chú ý' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^架空猫 / }) })
+  const target = page.locator('details').filter({ hasText: /^Cần chú ý/ }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^架空猫 / }) })
   const control = article(/^架空鳥 /)
   await openHistory(page)
   await expect(article(/^架空猫 /).getByText('2 sai · 0 có gợi ý · 3 lượt gọi nhớ')).toBeVisible()
+  await openAttention(page)
   await expect(target.getByText(/Nhầm với 架空鳥 .* · 2 lần · lần cuối/)).toBeVisible()
   await expect(target.getByText('So sánh hai mục đã nhầm.')).toBeVisible()
   await expect(control.getByText('0 sai · 0 có gợi ý · 1 lượt gọi nhớ')).toBeVisible()
@@ -1060,6 +1065,7 @@ test('E04-04 uses a different recall question for practice now and later without
   await target.getByRole('button', { name: 'Luyện ngay', exact: true }).click()
   const nowEvent = await submitAlternate()
   await openMemory(page)
+  await openAttention(page)
   await target.getByRole('button', { name: 'Luyện sau', exact: true }).click()
   await expect(target.getByText('Đã lưu bài luyện.')).toBeVisible()
   await expect(page).toHaveURL(/\/on-tap$/)
@@ -1071,6 +1077,7 @@ test('E04-04 uses a different recall question for practice now and later without
   expect(laterEvent).not.toBe(nowEvent)
   await openMemory(page)
   await memorySync(page).click()
+  await openAttention(page)
   await expect.poll(() => serverState().events.filter(({ eventId }) => [nowEvent, laterEvent].includes(eventId))
     .map(({ questionRevisionId }) => questionRevisionId)).toEqual([revision(alternative), revision(alternative)])
 
@@ -1104,6 +1111,7 @@ test('E04-04 uses a different recall question for practice now and later without
   expect(await browserState(page)).toEqual(queuedBeforeUpdate)
   await page.screenshot({ path: info.outputPath('p09-e04-saved-practice-withdrawn.png'), fullPage: true })
   await page.getByRole('link', { name: 'Về Ôn tập', exact: true }).click()
+  await openAttention(page)
   await target.getByRole('button', { name: 'Luyện ngay', exact: true }).click()
   await expect(target.getByText('Chưa có câu luyện thay thế cho mục này.')).toBeVisible()
   await expect(page).toHaveURL(/\/on-tap$/)

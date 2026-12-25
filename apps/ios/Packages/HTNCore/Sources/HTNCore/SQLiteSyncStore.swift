@@ -178,16 +178,17 @@ public actor SQLiteSyncStore {
         return event
     }
 
-    /// Zero minutes means no clock: a lesson or its check ends with its last card.
+    /// Zero minutes means no clock: the session ends with its last card.
     public func startQuickReview(minutes: Int, version: Int, cards: [String], lesson: Int? = nil, check: Bool = false,
-                                 only: NewItems? = nil,
+                                 only: NewItems? = nil, picked: Bool = false,
                                  in session: SyncSession) throws -> QuickReview {
-        guard [0, 1, 3, 5].contains(minutes), minutes > 0 || lesson != nil, version > 0, !cards.isEmpty,
+        guard [0, 1, 3, 5].contains(minutes), version > 0, !cards.isEmpty,
               cards.count <= 30, Set(cards).count == cards.count else { throw SyncStoreError.invalidEvent }
         return try update(session) { account in
-            if let previous = account.quickReview, !previous.finished, previous.minutes == minutes,
+            if !picked, let previous = account.quickReview, !previous.finished, previous.picked != true, previous.minutes == minutes,
                previous.lesson == lesson, (previous.check ?? false) == check, previous.only == only { return previous }
-            let quick = QuickReview(minutes: minutes, version: version, cards: cards, lesson: lesson, check: check ? true : nil, only: only)
+            let quick = QuickReview(minutes: minutes, version: version, cards: cards, lesson: lesson, check: check ? true : nil, only: only,
+                                    picked: picked ? true : nil)
             account.quickReview = quick
             return quick
         }

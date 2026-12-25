@@ -112,7 +112,7 @@ export function Contact({ owner }: { owner?: OwnerSession }) {
               ? 'Bạn đã gửi quá nhiều yêu cầu. Thử lại sau ít phút.' : 'Chưa gửi được. Hãy kiểm tra thông tin và thử lại.')
           } finally { setPending(false) }
         }}>
-          {report ? <p>Mục {item} · Bản {version}</p> : <>
+          {report ? <p>Bạn đang báo lỗi cho mục {item}.</p> : <>
             <label className="field">Loại yêu cầu<select name="kind"><option value="contact">Liên hệ</option>
               <option value="feedback">Góp ý chung</option></select></label>
             <label className="field">Email phản hồi (không bắt buộc)<input name="email" type="email" maxLength={254} /></label>

@@ -91,11 +91,18 @@ export async function openSection(page: Page, name: string) {
   if (!area) throw new Error('No menu entry called ' + name)
   await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: area.label, exact: true }).click()
   if (area.label !== name) await page.getByRole('navigation', { name: 'Trong mục' }).getByRole('link', { name, exact: true }).click()
+  if (name === 'Ôn tập') await openFolds(page)
+}
+
+/** Everything below the review board is folded. */
+async function openFolds(page: Page) {
+  await page.locator('details.fold').first().waitFor()
+  await page.locator('details.fold').evaluateAll((folds) => folds.forEach((fold) => { (fold as HTMLDetailsElement).open = true }))
 }
 
 /** The full review history is folded, so tests that read it open it first. */
 export async function openHistory(page: Page) {
-  await page.getByText('Xem tất cả lịch sử', { exact: true }).click()
+  await page.getByText('Xem từng mục', { exact: true }).click()
 }
 
 export async function connectFixture(page: Page) {

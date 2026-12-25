@@ -101,6 +101,17 @@ def place_words(level, words, seed, book):
     return {n: sorted(rows, key=lambda r: r['id']) for n, rows in lessons.items()}
 
 
+def chain(words, kanji, grammar):
+    """Each kanji follows the first word that uses it."""
+    items, left = [], list(kanji)
+    for word in words:
+        items.append(word['id'])
+        for row in [k for k in left if k['text'] in word['text']]:
+            items.append(row['id'])
+            left.remove(row)
+    return items + [k['id'] for k in left] + grammar
+
+
 def build(rows, seed, book):
     heads = {x['n']: x for x in seed['lessons']}
     rows = sorted(rows, key=lambda r: r['id'])
@@ -113,13 +124,7 @@ def build(rows, seed, book):
                        any(row['text'] in w['text'] for w in words[n])]
             kanji[holders[0] if holders else min(words, key=lambda n: (len(kanji[n]), n))].append(row)
         for n in range(first, last + 1):
-            items, left = [], list(kanji[n])
-            for word in words[n]:
-                items.append(word['id'])
-                for row in [k for k in left if k['text'] in word['text']]:
-                    items.append(row['id'])
-                    left.remove(row)
-            items += [k['id'] for k in left] + heads[n]['grammar']
+            items = chain(words[n], kanji[n], heads[n]['grammar'])
             result.append(dict(n=n, level=level, title=heads[n]['title'], ja=heads[n]['ja'], items=items))
     return dict(schemaVersion=1, lessons=result)
 
@@ -143,6 +148,8 @@ def validate(course, rows):
             raise ValueError(f'Lesson {x["n"]}: {words} words')
         if not x['title'].strip() or not x['ja'].strip():
             raise ValueError(f'Lesson {x["n"]}: missing title')
+        if 'test' in x and (len(x['test']) != 10 or not all(x['test'])):
+            raise ValueError(f'Lesson {x["n"]}: incomplete test')
 
 
 def catalog():

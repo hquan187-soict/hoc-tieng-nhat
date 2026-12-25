@@ -188,9 +188,9 @@ export function JLPTScreen({ workspace, release: supplied, draftKey: suppliedKey
       {draft ? <button className="primary" onClick={() => start(draft)}>Tiếp tục · {jlptModes[draft.mode]} · Câu {draft.answers.length + 1}</button>
         : <button className="primary" disabled={!workspace.ready || !questions.length} onClick={() => start()}>Bắt đầu</button>}
     </section>}
-    {session && question && <section className="panel fields" aria-labelledby="jlpt-question">
+    {session && question && <section className="panel fields" aria-labelledby="jlpt-question"
+      data-paper={session.mock && [session.mock.setId, session.mock.revision, session.mock.version].join(' · ')}>
       <h2 ref={heading} id="jlpt-question" tabIndex={-1}>{question.section} · Câu {index + 1}/{questions.length}</h2>
-      {session.mock && <p>{session.mock.setId} · {session.mock.revision} · Bản {session.mock.version}</p>}
       {question.passage && <p lang="ja">{question.passage}</p>}
       {question.trackId && published && owner && !reviewing &&
         <Recording key={question.trackId} id={question.trackId} owner={owner} release={published} />}

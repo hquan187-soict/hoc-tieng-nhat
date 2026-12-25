@@ -70,6 +70,16 @@ test('the whole jump works from the keyboard', async ({ page }) => {
   await expect(page).toHaveURL(/\/on-tap\?bai=26$/)
 })
 
+test('one part of a lesson can be learned on its own', async ({ page }) => {
+  await open(page)
+  await page.getByRole('link', { name: 'Đổi bài khác' }).click()
+  await page.getByRole('link', { name: /^Bài 14, / }).click()
+  await page.getByRole('link', { name: /^\d? ?Ngữ pháp/ }).click()
+  await page.getByRole('button', { name: 'Chỉ học ngữ pháp' }).click()
+  await expect(page).toHaveURL(/\/on-tap\?bai=14&loai=ngu-phap$/)
+  await expect(page.getByText('Thẻ 1 / 1')).toBeVisible()
+})
+
 test('content without lessons still leads to the cards', async ({ page }) => {
   await open(page, { course: false })
   await expect(page.getByRole('heading', { name: 'Học liệu chưa chia bài' })).toBeVisible()
@@ -100,21 +110,21 @@ test('new words count towards the lesson and survive a reload', async ({ page },
   await expect(page.getByText('Thẻ 1 / 8')).toBeVisible()
   await inspect(page, info, 'card-front')
   for (const word of ['例14-1', '例14-2', '例14-3']) {
-    await expect(page.locator('.front strong')).toHaveText(word)
+    await expect(page.locator('.front strong small')).toHaveText(word)
     await grade(page, 3)
   }
   await expect(page.getByText('Thẻ 4 / 8')).toBeVisible()
   await page.keyboard.press('Space')
   await inspect(page, info, 'card-back')
   await openOwnerSection(page, 'Trang chủ')
-  await expect(page.getByRole('link', { name: /Từ mới bài 14/ })).toContainText('3/7')
+  await expect(page.getByRole('link', { name: /Từ mới bài 14/ })).toContainText('3/5')
   await expect(page.getByRole('link', { name: 'Học tiếp bài 14' })).toBeVisible()
   await page.getByRole('link', { name: 'Đổi bài khác' }).click()
   await expect(page.getByRole('link', { name: 'Bài 14, Nhờ vả, đang học, 13%' })).toBeVisible()
   await openSection(page, 'Ôn tập')
   await inspect(page, info, 'review')
-  await page.getByRole('link', { name: /^Từ mới bài 14/ }).click()
-  await expect(page.locator('.front strong')).toHaveText('例14-4')
+  await page.getByRole('link', { name: 'Học tiếp bài 14' }).click()
+  await expect(page.locator('.front strong small')).toHaveText('例14-4')
 })
 
 test('a good quick check offers to mark the lesson, and saying yes moves on', async ({ page }, info) => {
@@ -180,7 +190,7 @@ test('a lesson number that does not exist leads back to the roadmap', async ({ p
   await expect(page.getByText('Không có bài này.')).toBeVisible()
 })
 
-const screens = ['/', '/lo-trinh', '/lo-trinh/14', '/on-tap', '/hoc', '/hoc/ky-nang', '/hoc/ky-nang?ky-nang=nghe', '/luyen-jlpt', '/kham-pha',
+const screens = ['/', '/lo-trinh', '/lo-trinh/0', '/lo-trinh/14', '/lo-trinh/14?phan=kanji', '/lo-trinh/14?phan=ngu-phap', '/lo-trinh/14?phan=nghe', '/on-tap', '/hoc', '/hoc/ky-nang', '/hoc/ky-nang?ky-nang=nghe', '/luyen-jlpt', '/kham-pha',
   '/kham-pha/course-14-1', '/ghi-chu', '/bo-the', '/thong-ke', '/lich-hoc', '/ca-nhan', '/lien-he', '/trang-thai']
 
 for (const [width, height] of [[360, 740], [1280, 800]])

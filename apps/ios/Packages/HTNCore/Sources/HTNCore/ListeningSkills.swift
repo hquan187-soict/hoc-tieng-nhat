@@ -50,11 +50,42 @@ import SwiftUI
 @MainActor
 public final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     @Published public private(set) var status = ""
+    /// The status then says why there was no sound.
+    @Published public private(set) var failed = false
     private let session = AVAudioSession.sharedInstance()
     private var player: AVAudioPlayer?
     private let speech = AVSpeechSynthesizer()
     private var utterance: ObjectIdentifier?
     private var active = false
+    private var voice: AVSpeechSynthesisVoice?
+    private var clips: [String: VerifiedPlaylist.Clip] = [:]
+
+    /// Opens the speaker and finds the voice when a card appears, so the first tap is neither late nor cut.
+    public func prepare(store: OfflineAudioStore? = nil) async {
+        speech.usesApplicationAudioSession = true
+        speech.delegate = self
+        try? activate()
+        voice = await Task.detached { AVSpeechSynthesisVoice.speechVoices().first { $0.language == "ja-JP" } }.value
+        if utterance == nil, player == nil, let voice {
+            // The voice itself loads with its first words, so those are silent.
+            let warm = AVSpeechUtterance(string: "あ")
+            warm.voice = voice
+            warm.volume = 0
+            speech.speak(warm)
+        }
+        if let list = try? await store?.active() {
+            clips = Dictionary(list.clips.filter { $0.language == "ja-JP" }.map { ($0.transcript ?? $0.label, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    /// Gives the speaker back when the screen goes away.
+    public func close() {
+        stop()
+        if active {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            active = false
+        }
+    }
 
     func sample(_ data: Data, rate: Float) {
         stop()
@@ -74,8 +105,9 @@ public final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegat
 
     func read(_ text: String, rate: Float) {
         stop()
-        guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language == "ja-JP" }) else {
-            status = "Máy chưa có giọng Nhật. Hãy dùng audio mẫu."
+        voice = voice ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language == "ja-JP" }
+        guard let voice else {
+            unavailable("Chưa có giọng Nhật trên máy.")
             return
         }
         do {
@@ -92,7 +124,9 @@ public final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegat
     }
 
     private func activate() throws {
-        try session.setCategory(.playback)
+        // Cards open the speaker before anyone asks for sound, so music from another app keeps playing.
+        if !active { try session.setCategory(.playback, options: .mixWithOthers) }
+        // Always asked for again: a phone call may have closed it.
         try session.setActive(true)
         active = true
     }
@@ -103,9 +137,7 @@ public final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegat
     }
 
     public func pronounce(_ text: String, store: OfflineAudioStore?) async {
-        if let store, let list = try? await store.active(),
-           let clip = list.clips.first(where: { $0.language == "ja-JP" && ($0.transcript ?? $0.label) == text }),
-           let data = try? await store.clip(clip) {
+        if let store, let clip = clips[text], let data = try? await store.clip(clip) {
             sample(data, rate: 1)
         } else { read(text, rate: 1) }
     }
@@ -114,17 +146,15 @@ public final class LessonAudio: NSObject, ObservableObject, AVAudioPlayerDelegat
         player?.stop()
         player = nil
         utterance = nil
-        speech.stopSpeaking(at: .immediate)
-        if active {
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            active = false
-        }
+        if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
+        failed = false
         status = ""
     }
 
     func unavailable(_ message: String) {
         stop()
         status = message
+        failed = true
     }
 
     public nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -154,7 +184,7 @@ public struct ExerciseRecordingView: View {
 
     public var body: some View {
         Button("Nghe tiếng Nhật") { player.sample(recording.wav, rate: 1) }
-            .onDisappear { player.stop() }
+            .onDisappear { player.close() }
         if !player.status.isEmpty { Text(player.status) }
         Text("\(recording.credit) · \(recording.license)").font(.caption)
         #if DEBUG && targetEnvironment(simulator)
@@ -285,10 +315,10 @@ public struct ListeningPracticeView: View {
         .onChange(of: level) { _, _ in index = 0; resetQuestion() }
         .onChange(of: index) { _, _ in resetQuestion() }
         .onChange(of: speed) { _, value in audio.changeSpeed(value) }
-        .onChange(of: phase) { _, value in if value != .active { audio.stop() } }
+        .onChange(of: phase) { _, value in if value != .active { audio.close() } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
             if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
-                audio.stop()
+                audio.close()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
@@ -296,7 +326,7 @@ public struct ListeningPracticeView: View {
                 audio.stop()
             }
         }
-        .onDisappear { audio.stop() }
+        .onDisappear { audio.close() }
     }
 
     private func resetQuestion() {

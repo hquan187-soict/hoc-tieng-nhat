@@ -31,7 +31,8 @@ struct QuickReviewScreen: View {
     @State private var marked: Int?
 
     private var title: String {
-        guard let quick = model.quick, let lesson = quick.lesson else { return "Ôn nhanh" }
+        guard let quick = model.quick else { return "Ôn thẻ" }
+        guard let lesson = quick.lesson else { return quick.picked == true ? "Ôn các từ đã chọn" : "Ôn thẻ" }
         return (quick.check == true ? "Kiểm tra nhanh bài " : "Bài ") + "\(lesson)"
     }
 
@@ -60,7 +61,7 @@ struct QuickReviewScreen: View {
                 Button("Học tiếp bài \(next.n)") { open(.lesson(next, .all)) }.buttonStyle(ActionStyle())
             }
             if quick.lesson == nil && due {
-                let again = Button("Ôn tiếp") { open(.due(minutes: quick.minutes)) }
+                let again = Button("Ôn tiếp") { open(.due(minutes: quick.minutes, limit: quick.minutes > 0 ? quick.minutes * 5 : 15, only: quick.only ?? .all)) }
                 if model.study?.lesson == nil { again.buttonStyle(ActionStyle()) } else { again.buttonStyle(PlainStyle()) }
             }
         }
@@ -145,6 +146,7 @@ private struct ReviewCard: View {
                     } label: { ArtIcon("speaker").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityLabel("Nghe tiếng Nhật")
                 }.dynamicTypeSize(...DynamicTypeSize.accessibility1) // Larger labels are cut in this row.
+                if audio.failed { Text(audio.status).font(.footnote) }
                 if quick.revealed {
                     Spacer()
                     if !entry.readings.isEmpty { Text(entry.readings.joined(separator: " · ")).foregroundStyle(.tint) }
@@ -153,13 +155,14 @@ private struct ReviewCard: View {
                         .font(.title3.bold())
                     Spacer()
                     VStack(spacing: 6) {
-                        Text(example).font(.headline)
+                        if example.hasPrefix("「") { Text(example).font(.headline) }
+                        else { RubyText(model.sources.sentence(entry), level: entry.level, size: 18, bold: true, center: true) }
                         if example.hasPrefix("「") { Text("“\(entry.text)” nghĩa là gì?").foregroundStyle(Paper.muted) }
                     }.padding().frame(maxWidth: .infinity).background(Paper.canvas, in: RoundedRectangle(cornerRadius: 12))
                 } else {
                     VStack {
                         Spacer()
-                        Text(entry.text).font(.system(size: entry.kind == "kanji" ? 94 : 68, weight: .bold)).minimumScaleFactor(0.45)
+                        WordText(entry: entry, size: entry.kind == "kanji" ? 94 : 64, stacked: true)
                         Spacer()
                         Button("Lật thẻ", action: reveal).buttonStyle(ActionStyle())
                     }.frame(maxWidth: .infinity).contentShape(Rectangle()).onTapGesture(perform: reveal)
@@ -191,8 +194,9 @@ private struct ReviewCard: View {
                     }
                 }
             }
-            if !audio.status.isEmpty { Text(audio.status).font(.caption) }
-        }.disabled(saving).onDisappear { audio.stop() }
+        }.disabled(saving)
+        .task { await audio.prepare(store: model.audioStore) }
+        .onDisappear { audio.close() }
         .onAppear {
             preview = model.projection?.units.first { $0.memoryUnitId == exercise.question.unitId }?.preview
                 ?? (try? MemoryEngine.firstPreview(config: model.projection?.config, now: now)) ?? []
@@ -255,37 +259,6 @@ private struct ReviewCard: View {
             feedback = 0
             drag = .zero
             saving = false
-        }
-    }
-}
-
-struct QuickReviewChoices: View {
-    @ObservedObject var model: OfflineModel
-    let open: (StudyStart) -> Void
-    @AppStorage("htn-study-level") private var level = "N5"
-
-    private var hasCards: Bool {
-        guard let pack = model.pack else { return false }
-        return pack.lessons != nil || pack.entries.contains { $0.level == level && !$0.senses.isEmpty }
-    }
-
-    var body: some View {
-        Section("Ôn nhanh") {
-            if let quick = model.quick, !quick.finished {
-                Button("Tiếp tục phiên") { open(.resume) }
-                Text("Thẻ \(quick.position + 1) / \(quick.cards.count) · \(quick.activeSeconds) giây đã học")
-                    .foregroundStyle(Paper.muted)
-            } else if hasCards {
-                ForEach([1, 3, 5], id: \.self) { minutes in Button("\(minutes) phút") { open(.due(minutes: minutes)) } }
-                if model.nothingDue {
-                    Text("Hết thẻ đến hạn.")
-                    if let lesson = model.study?.lesson { Button("Học bài \(lesson.n)") { open(.lesson(lesson, .all)) } }
-                }
-            } else {
-                Text(model.pack == nil ? "Tải học liệu ở tab Tôi để bắt đầu ôn."
-                     : "Chưa có thẻ ở cấp độ \(level).")
-            }
-            if !model.studyStatus.isEmpty { Text(model.studyStatus).foregroundStyle(Paper.muted) }
         }
     }
 }

@@ -87,7 +87,7 @@ test('P14 opens the active synthetic WAV from IndexedDB in a new page after shel
     await fresh.getByLabel('Chế độ').selectOption('skill')
     await fresh.getByRole('combobox', { name: 'Kỹ năng', exact: true }).selectOption('listening')
     await fresh.getByRole('button', { name: 'Bắt đầu' }).click()
-    await expect(fresh.getByText('p14-fixture-e08 · r2 · Bản 2')).toBeVisible()
+    await expect(fresh.locator('[data-paper="p14-fixture-e08 · r2 · 2"]')).toBeVisible()
     const audio = fresh.getByLabel('Bản thu câu nghe')
     await expect(audio).toHaveAttribute('src', /^blob:/)
     const played = await audio.evaluate(async (el: HTMLAudioElement) => {

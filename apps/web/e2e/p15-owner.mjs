@@ -35,7 +35,7 @@ try {
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await page.getByRole('button', { name: 'Đăng xuất', exact: true }).waitFor()
   await page.getByRole('link', { name: 'Sổ tay', exact: true }).first().click()
-  await page.getByText(`Bản ${version} · ${count} kết quả`, { exact: true }).waitFor()
+  await page.getByText(`${count} kết quả`, { exact: true }).waitFor()
   assert.ok(reads.includes('/api/v1/content'))
   console.log('Web UI: guest prompt, fixture login, verified current pack and result count')
   // Separate browser probe. P11 on web plays bundled files, not this Worker playlist.

@@ -1,5 +1,6 @@
 import { Lessons, useCatalog } from './catalog'
 import type { OwnerSession } from './auth'
+import type { Level } from './curriculum-model'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ReaderSkills } from './ReaderSkills'
@@ -25,7 +26,7 @@ function WritingSkills() {
   </section>
 }
 
-export function Skills({ owner }: { owner?: OwnerSession }) {
+export function Skills({ owner, level }: { owner?: OwnerSession; level: Level }) {
   const release = useCatalog(owner)
   const [params] = useSearchParams()
   const skill = params.get('ky-nang') ?? 'doc'
@@ -36,7 +37,7 @@ export function Skills({ owner }: { owner?: OwnerSession }) {
         <Link key={id} to={'?ky-nang=' + id} aria-current={skill === id ? 'page' : undefined}>{title}</Link>)}
     </nav>
     {release === false ? <p>Đang tải học liệu…</p> : release === null ? <p>Chưa tải được học liệu.</p> : release && owner && (skill === 'doc' || skill === 'nghe')
-      ? <Lessons key={skill} owner={owner} release={release} kind={skill === 'doc' ? 'reading' : 'listening'} />
+      ? <Lessons key={skill} owner={owner} release={release} kind={skill === 'doc' ? 'reading' : 'listening'} level={level} />
       : skill === 'nghe' ? <ListeningSkills /> : skill === 'noi' ? <RoleplaySkills />
       : skill === 'viet' ? <WritingSkills /> : <ReaderSkills />}
   </div>

@@ -59,7 +59,7 @@ test('local E08 reads multiple fixture packs and retains archive and replay acro
     const refresh = page.getByRole('button', { name: 'Tải lại bản fixture' })
     await refresh.click()
     await expect(active()).toHaveText('Bản đang dùng 2 · 2 pack')
-    await expect(page.getByText('p14-fixture-e08 · r1 · Bản 1')).toBeVisible()
+    await expect(page.locator('[data-paper="p14-fixture-e08 · r1 · 1"]')).toBeVisible()
     const answer = async (label: string, submit = 'Lưu và tiếp tục') => {
       await page.getByRole('radio', { name: label, exact: true }).check()
       await page.getByRole('button', { name: submit, exact: true }).click()
@@ -78,7 +78,7 @@ test('local E08 reads multiple fixture packs and retains archive and replay acro
     await page.getByRole('button', { name: 'Chọn đề khác' }).click()
     await page.getByLabel('Chế độ').selectOption('skill')
     await page.getByRole('button', { name: 'Bắt đầu' }).click()
-    await expect(page.getByText('p14-fixture-e08 · r2 · Bản 2')).toBeVisible()
+    await expect(page.locator('[data-paper="p14-fixture-e08 · r2 · 2"]')).toBeVisible()
     await answer('Đỏ', 'Nộp bài')
     await expect(page.getByText('1/1 câu đúng', { exact: true })).toBeVisible()
     expect(store.rollback(v2Active.generation).version).toBe(1)

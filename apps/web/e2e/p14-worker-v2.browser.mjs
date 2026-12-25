@@ -145,7 +145,7 @@ try {
     const refresh = page.getByRole('button', { name: 'Tải lại bản fixture' })
     await refresh.click()
     await expect(active).toHaveText('Bản đang dùng 3 · 2 pack')
-    await expect(page.getByText('p14-fixture-e08 · r1 · Bản 1')).toBeVisible()
+    await expect(page.locator('[data-paper="p14-fixture-e08 · r1 · 1"]')).toBeVisible()
     async function answer(option, button = 'Lưu và tiếp tục') {
       await page.getByRole('radio', { name: option, exact: true }).check()
       await page.getByRole('button', { name: button, exact: true }).click()

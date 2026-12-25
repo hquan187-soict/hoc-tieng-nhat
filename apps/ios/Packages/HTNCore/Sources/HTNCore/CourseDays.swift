@@ -5,6 +5,35 @@ public struct CourseCount: Equatable, Sendable {
     public var total: Int
 }
 
+/// New items by part of the lesson.
+public struct CourseSplit: Codable, Equatable, Sendable {
+    public var words: Int
+    public var kanji: Int
+    public var grammar: Int
+    public var total: Int { words + kanji + grammar }
+
+    public init(words: Int = 0, kanji: Int = 0, grammar: Int = 0) {
+        self.words = words
+        self.kanji = kanji
+        self.grammar = grammar
+    }
+
+    init(_ entries: [KnowledgeEntry]) {
+        func count(_ kind: String) -> Int { entries.count { $0.kind == kind } }
+        self.init(words: count("vocabulary"), kanji: count("kanji"), grammar: count("grammar"))
+    }
+
+    /// Keeps a place for grammar and a quarter for kanji, then fills up with words. A part that runs out leaves its places to the others.
+    static func plan(cap: Int, done: CourseSplit, left: CourseSplit) -> CourseSplit {
+        let grammarKeep = cap >= 2 && done.grammar + left.grammar > 0 ? 1 : 0
+        let kanjiKeep = min(cap / 4, done.kanji + left.kanji)
+        func fill(_ part: KeyPath<CourseSplit, Int>, _ room: Int) -> Int { max(done[keyPath: part], min(room, done[keyPath: part] + left[keyPath: part])) }
+        let words = fill(\.words, cap - grammarKeep - kanjiKeep)
+        let kanji = fill(\.kanji, cap - words - grammarKeep)
+        return CourseSplit(words: words, kanji: kanji, grammar: fill(\.grammar, cap - words - kanji))
+    }
+}
+
 /// Same rules as days.ts on the web; course-cases.json checks both.
 public struct CourseDays: Equatable, Sendable {
     public struct Yesterday: Equatable, Sendable {
@@ -20,6 +49,7 @@ public struct CourseDays: Equatable, Sendable {
         public var review: CourseCount
         public var again: Int
         public var words: CourseCount
+        public var kanji: CourseCount
         public var grammar: CourseCount
     }
 
@@ -81,19 +111,12 @@ public struct CourseDays: Equatable, Sendable {
             if count > studied.count { studied = (item, count) }
         }
 
-        let grammarIds = Set(entries.lazy.filter { $0.kind == "grammar" }.map(\.id))
-        let learnedToday = firstOn(today)
-        let doneGrammar = learnedToday.count { grammarIds.contains($0.id) }
-        let doneWords = learnedToday.count - doneGrammar
-        let left = lesson?.items.filter { !progress.learned.contains($0) } ?? []
-        let leftGrammar = left.count(where: grammarIds.contains)
-        let leftWords = left.count - leftGrammar
-        let reserved = newCap >= 2 && doneGrammar + leftGrammar > 0 ? 1 : 0
-        let words = max(doneWords, min(newCap - reserved, doneWords + leftWords))
-        let grammar = max(doneGrammar, min(newCap - words, doneGrammar + leftGrammar))
+        let done = CourseSplit(firstOn(today))
+        let left = CourseSplit.unlearned(lesson, entries, progress)
+        let total = CourseSplit.plan(cap: newCap, done: done, left: left)
 
         // Tomorrow assumes that today's new items get done.
-        var rest = left.count - (words - doneWords) - (grammar - doneGrammar)
+        var rest = left.total - (total.total - done.total)
         var next = lesson
         if let lesson, rest <= 0 {
             var after = progress
@@ -104,18 +127,43 @@ public struct CourseDays: Equatable, Sendable {
         return CourseDays(
             yesterday: .init(lesson: studied.lesson, fresh: firstOn(before).prefix(5).map(\.text), reviewed: reviewed, forgotten: forgotten,
                              lastStudied: lastStudied.map { calendar.startOfDay(for: Date(timeIntervalSince1970: Double($0) / 1000)) }),
-            today: .init(review: review, again: again, words: .init(done: doneWords, total: words), grammar: .init(done: doneGrammar, total: grammar)),
+            today: .init(review: review, again: again, words: .init(done: done.words, total: total.words),
+                         kanji: .init(done: done.kanji, total: total.kanji), grammar: .init(done: done.grammar, total: total.grammar)),
             tomorrow: .init(due: due, fresh: min(newCap, rest), lesson: next))
     }
 }
 
-public enum NewItems: String, Codable, Sendable { case all, words, grammar }
+extension CourseSplit {
+    public static func unlearned(_ lesson: CourseLesson?, _ entries: [KnowledgeEntry], _ progress: CourseProgress) -> CourseSplit {
+        let items = Set(lesson?.items ?? []).subtracting(progress.learned)
+        return CourseSplit(entries.filter { items.contains($0.id) })
+    }
+}
+
+public enum NewItems: String, Codable, Sendable {
+    case all, words, kanji, grammar
+
+    /// The kind of entry, nil for all of them.
+    public var kind: String? {
+        switch self {
+        case .all: nil
+        case .words: "vocabulary"
+        case .kanji: "kanji"
+        case .grammar: "grammar"
+        }
+    }
+}
 
 public extension CourseDays.Today {
-    /// What is left of today, or one more round when today is done.
-    func batch(newCap: Int, only: NewItems) -> (words: Int, grammar: Int) {
-        let left = (words: only == .grammar ? 0 : words.total - words.done, grammar: only == .words ? 0 : grammar.total - grammar.done)
-        if left.words + left.grammar > 0 { return left }
-        return (only == .grammar ? 0 : (newCap == 0 ? 8 : newCap), only == .words ? 0 : 1)
+    /// What the next session takes: the rest of today's items, or one more full batch when today is done.
+    func batch(newCap: Int, left: CourseSplit, only: NewItems) -> CourseSplit {
+        let rest = CourseSplit(words: words.total - words.done, kanji: kanji.total - kanji.done, grammar: grammar.total - grammar.done)
+        let cap = newCap == 0 ? 8 : newCap
+        return switch only {
+        case .all: rest.total > 0 ? rest : CourseSplit.plan(cap: cap, done: CourseSplit(), left: left)
+        case .words: CourseSplit(words: rest.words > 0 ? rest.words : cap)
+        case .kanji: CourseSplit(kanji: rest.kanji > 0 ? rest.kanji : 4)
+        case .grammar: CourseSplit(grammar: rest.grammar > 0 ? rest.grammar : 2)
+        }
     }
 }

@@ -226,7 +226,7 @@ export function ExerciseScreen({ study, account, workspace, online, streak }: { 
         : practiceBlock ? <><p role="status">{practiceBlock} Hãy chọn đề xuất mới trong Ôn tập.</p>
           <Link to="/on-tap">Về Ôn tập</Link></>
         : active ? <>
-          <p>Câu {activeDraft.results.length + 1} / {ordered.length} · Bản {active.version}</p>
+          <p>Câu {activeDraft.results.length + 1} / {ordered.length}</p>
           {!activeDraft.exam && activeDraft.answer.saved?.outcome.startsWith('correct_') &&
             <span className="badge">Đúng liền {activeDraft.results.length - activeDraft.results.map(r => r.outcome.startsWith('correct_')).lastIndexOf(false)}</span>}
           <QuestionScreen key={activeDraft.answer.id} question={active} exam={activeDraft.exam}
@@ -244,7 +244,7 @@ export function ExerciseScreen({ study, account, workspace, online, streak }: { 
             <Link to="/on-tap">Xem lịch sử ôn</Link></div>
         </> : <p role="status">{!account.owner ? contentLogin : archiveError || source ? 'Chưa đọc được câu đã ghim. Bản nháp vẫn được giữ.' : 'Đang tải bản học liệu của phiên…'}</p>}
     </section> : <>
-      <section className="panel exercise-panel">
+      <section className="panel" data-version={pack?.version}>
         <h2>Luyện thêm</h2>
         <p>Phần trăm bài tăng khi học thẻ. Bài tập trắc nghiệm là phần luyện thêm.</p>
         {draftId && workspace.ready && <p role="status">
@@ -254,7 +254,6 @@ export function ExerciseScreen({ study, account, workspace, online, streak }: { 
         </p>}
         {online && status && <p role="status">{status}</p>}
         {params.has('ke-hoach') && planStatus && <p role="status">{planStatus} <Link to="/on-tap">Về Ôn tập</Link></p>}
-        {online && bank.length > 0 && <p>Bản {pack!.version} · {bank.length} câu</p>}
         {online && bank.length > 0 && <label className="field knowledge-detail">Dạng câu luyện
           <select value={kind} onChange={(event) => setKind(event.target.value)}>
             <option value="">Tất cả dạng</option>
@@ -269,25 +268,24 @@ export function ExerciseScreen({ study, account, workspace, online, streak }: { 
             )}>Bắt đầu luyện</button>
             <button disabled={!workspace.ready} onClick={() => void start(bank, true, 'Làm đề luyện')}>Làm đề luyện</button>
           </>}
-          <button disabled={!online} onClick={() => setRefresh((value) => value + 1)}>Tải lại học liệu</button>
+          {online && status.startsWith('Chưa tải') && <button onClick={() => setRefresh((value) => value + 1)}>Thử lại</button>}
         </div>
         {Object.values(state.drafts).sort((a, b) => b.touchedAt - a.touchedAt).map((draft) => (
           <p key={draft.id}><Link to={`/hoc?nhap=${draft.id}`}>Tiếp tục {draft.title}</Link> · Câu {Math.min(draft.results.length + 1, draft.questionIds.length)} / {draft.questionIds.length}</p>
         ))}
       </section>
-      <section className="panel exercise-panel knowledge-detail">
+      <section className="panel">
         <h2>Lịch sử bài tập</h2>
         {count > 0 && <p>{count} lượt chờ đồng bộ</p>}
         {history.length === 0 && <div className="empty"><Cat /><p>Chưa có câu đã làm. Câu bạn trả lời sẽ nằm ở đây để xem lại.</p></div>}
         <ul>{history.map((row) => <li key={row.event.eventId}>
-          <button disabled={!online} onClick={() => void review(row)}>
-            {outcomeLabels[row.event.outcome as Outcome] ?? row.event.outcome} · Bản {row.event.contentVersion}
+          <button disabled={!online} data-version={row.event.contentVersion} onClick={() => void review(row)}>
+            {outcomeLabels[row.event.outcome as Outcome] ?? row.event.outcome}
             {row.invalidated && ' · Đã vô hiệu'}{row.status && ` · ${row.status}`}
           </button>
         </li>)}</ul>
-        {online && reviewed && <article className="exercise-feedback">
+        {online && reviewed && <article className="exercise-feedback" data-question={reviewed.event.questionRevisionId}>
           <h3>Xem lại câu đã làm</h3>
-          <p>Bản {reviewed.event.contentVersion} · {reviewed.event.questionRevisionId}</p>
           {reviewed.invalidated && <p>Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.</p>}
           {reviewed.question ? <>
             <p>{reviewed.question.prompt}</p>

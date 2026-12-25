@@ -87,7 +87,7 @@ function Sign({ study: { status, course, lesson, progress, retry } }: { study: S
   </Board>
 }
 
-function Board({ above, title, ja, ends, waiting, children }: {
+export function Board({ above, title, ja, ends, waiting, children }: {
   above?: string; title: string; ja?: string; ends?: ReactNode; waiting?: boolean; children?: ReactNode
 }) {
   return <>
@@ -96,7 +96,7 @@ function Board({ above, title, ja, ends, waiting, children }: {
       <div className="sign-band" />
       {ends && <div className="sign-ends">{ends}</div>}
     </div>
-    <div className="scene-actions">{children}</div>
+    {children && <div className="scene-actions">{children}</div>}
   </>
 }
 
@@ -118,11 +118,12 @@ function Yesterday({ lesson, fresh, reviewed, forgotten, lastStudied }: Days['ye
   </>
 }
 
-function Today({ review, again, words, grammar, lesson, plan }: Days['today'] & { lesson?: Lesson; plan: typeof defaultPlan }) {
+function Today({ review, again, words, kanji, grammar, lesson, plan }: Days['today'] & { lesson?: Lesson; plan: typeof defaultPlan }) {
   const rows = [
     { to: '/on-tap?the=15', label: 'Ôn thẻ đến hạn', ...review },
     ...lesson ? [
       { to: `/on-tap?bai=${lesson.n}&loai=tu`, label: 'Từ mới bài ' + lesson.n, ...words },
+      { to: `/on-tap?bai=${lesson.n}&loai=kanji`, label: 'Kanji mới', ...kanji },
       { to: `/on-tap?bai=${lesson.n}&loai=ngu-phap`, label: 'Ngữ pháp mới', ...grammar },
     ].filter(({ total }) => total > 0) : [],
   ]
@@ -133,7 +134,7 @@ function Today({ review, again, words, grammar, lesson, plan }: Days['today'] & 
     </Link></li>)}</ul>
     {plan.newCap === 0 && <p>Chế độ {planModes[plan.mode].label} không thêm mục mới.</p>}
     {again > 0 && <p><Link to="/on-tap?the=15">{again} thẻ vừa học cần xem lại</Link></p>}
-    <p>Có thời gian thì <Link to="/hoc/ky-nang?ky-nang=nghe">nghe một đoạn ngắn</Link>.</p>
+    <p>Có thời gian thì <Link to={lesson?.listening?.length ? `/lo-trinh/${lesson.n}?phan=nghe` : '/hoc/ky-nang?ky-nang=nghe'}>nghe một đoạn ngắn</Link>.</p>
   </>
 }
 

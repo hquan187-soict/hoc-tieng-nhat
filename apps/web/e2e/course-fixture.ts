@@ -14,11 +14,19 @@ function entry(n: number, i: number, level: ContentEntry['level'], kind: Content
   return { id, kind, level, text: `例${n}-${i}`, readings: ['れい'], romaji: ['rei'], relatedIds: [], visibility: 'public',
     formation: kind === 'grammar' ? `例${n}です。` : '',
     source: { license: 'FIXTURE', url: 'https://fixtures.example.invalid/course', attribution: 'Dữ liệu giả' },
-    senses: [{ id: id + '-sense', unitId: id + '-unit', meaningKey: id, meaning: `nghĩa ${n} số ${i}` }],
+    senses: [{ id: id + '-sense', unitId: id + '-unit', meaningKey: id, meaning: kind === 'grammar' ? `「例${n}-${i}」 — Mẫu giả. Nghĩa của câu là “Câu giả ${n}”` : `nghĩa ${n} số ${i}` }],
     questions: kind !== 'vocabulary' || i > 2 ? [] : [{ id: id + '-q', unitId: id + '-unit', kind: 'jp-vn',
       prompt: `Nghĩa của 例${n}-${i}?`, answers: [`nghĩa ${n} số ${i}`], hints: ['Gợi ý một', 'Gợi ý hai'], explanation: 'Câu giả.' }],
   }
 }
+
+const word = (i: number) => 'course-14-' + i
+const miniTest = [
+  { k: 'words', ids: [1, 2, 3, 4, 5].map(word) }, { k: 'pictures', ids: [1, 2, 3].map(word) },
+  { k: 'reading', id: word(6), o: ['れい', 'らい', 'れん', 'でい'] }, { k: 'blank', id: word(23), o: ['15', '16', '17'] },
+  { k: 'type', id: word(7) }, { k: 'order', id: word(23) }, { k: 'listen', id: 'n5-listening-1' },
+  { k: 'reading', id: word(8), o: ['れい', 'らい', 'れん', 'でい'] }, { k: 'type', id: word(9) }, { k: 'type', id: word(10) },
+].map((slot) => [slot])
 
 /**
  * Five short lessons of made-up content, served without a database. Reviews stay in the browser,
@@ -35,9 +43,11 @@ export async function connectCourse(page: Page, { course = true, live = false }:
   const manifestPayload = JSON.stringify({ fixture: false, schemaVersion: 2, version: 1, sets, tracks: [],
     packs: [{ id: 'pack-1', bytes: pack.bytes, sha256: pack.sha256 }],
     lessons: ['reading', 'listening'].map((kind) => ({ id: 'n5-' + kind + '-1', kind, level: 'N5', content: 'これは例です。',
-      question: '何ですか。', choices: ['例', '本'], answer: '例', explanation: 'Câu giả.' })),
+      question: '何ですか。', choices: ['例', '本', '山', '川'], answer: '例', explanation: 'Câu giả.' })),
     ...course && { course: { version: 1, lessons: lessons.map(([n, level, title, ja]) => ({ n, level, title, ja,
-      items: Array.from({ length: 23 }, (_, i) => `course-${n}-${i + 1}`) })) } },
+      items: Array.from({ length: 23 }, (_, i) => `course-${n}-${i + 1}`), ...n === 14 && { listening: ['n5-listening-1'], test: miniTest } })),
+      ruby: { 'course-14-23': '例[れい]|{14}|です。', 'n5-listening-1': '何[なん]ですか。|例[れい]|本[ほん]|山[やま]|川[かわ]' },
+      pictures: { 'course-14-1': '1F3E5', 'course-14-2': '1F4D6', 'course-14-3': '2615' } } },
   })
   const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization,content-type',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' }

@@ -80,11 +80,12 @@ struct RoadmapScreen: View {
             let share = Course.percent(lesson.items, study.progress.learned)
             let current = lesson.n == study.lesson?.n
             let state = current ? "đang học, \(share)%" : share == 100 ? "đã xong" : share > 0 ? "đã học \(share)%" : "chưa học"
+            let stamp = model.choices.stamp(lesson.n)
             NavigationLink { LessonScreen(lesson: lesson, model: model, open: open) } label: {
                 Stop(mark: "\(lesson.n)", title: lesson.title, state: state, share: share, level: level, current: current,
-                     first: index == 0 && level != "N5", last: index == lessons.count - 1)
+                     first: index == 0 && level != "N5", last: index == lessons.count - 1, lesson: lesson, stamp: stamp)
             }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Bài \(lesson.n), \(lesson.title), \(state)").id(lesson.n)
+                .accessibilityLabel("Bài \(lesson.n), \(lesson.title), \(state)" + (stamp == nil ? "" : ", có dấu ga")).id(lesson.n)
         }
     }
 
@@ -105,6 +106,8 @@ private struct Stop: View {
     let current: Bool
     let first: Bool
     let last: Bool
+    var lesson: CourseLesson?
+    var stamp: Date?
     @ScaledMetric private var size: CGFloat = 44
 
     var body: some View {
@@ -121,116 +124,16 @@ private struct Stop: View {
                     .overlay(Text(mark).font(.subheadline.bold()).foregroundStyle(share == 100 ? Paper.onAction : Paper.text).minimumScaleFactor(0.6).padding(7))
                     .frame(width: size, height: size)
             }.frame(width: size).frame(minHeight: 72)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(state).font(.subheadline).foregroundStyle(current ? Paper.text : Paper.muted)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(state).font(.subheadline).foregroundStyle(current ? Paper.text : Paper.muted)
+                }
+                if let lesson, let stamp { Spacer(minLength: 0); StampView(lesson: lesson, date: stamp).frame(width: 52, height: 52).rotationEffect(.degrees(-7)) }
             }.multilineTextAlignment(.leading).padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
                 .paperCard(current ? route.tint : Paper.surface, line: current ? Paper.here : Paper.thin, width: current ? 3 : 2)
                 .padding(.vertical, 5)
         }.fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
-    }
-}
-
-struct LessonScreen: View {
-    let lesson: CourseLesson
-    @ObservedObject var model: OfflineModel
-    let open: (StudyStart) -> Void
-    @State private var asking = false
-    @State private var message = ""
-
-    var body: some View {
-        let learned = model.study?.progress.learned ?? []
-        let done = lesson.items.count { learned.contains($0) }
-        let left = lesson.items.count - done
-        let byId = Dictionary((model.pack?.entries ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let entries = lesson.items.compactMap { byId[$0] }
-        PaperList {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        LineTag(level: lesson.level)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(lesson.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                            Text(lesson.ja).font(.headline)
-                        }
-                    }
-                    ProgressLine(share: Course.percent(lesson.items, learned), level: lesson.level)
-                    Text("Đã học \(done)/\(lesson.items.count) mục, \(Course.percent(lesson.items, learned))%")
-                    if left > 0 { Button("Học bài này") { open(.lesson(lesson, .all)) }.buttonStyle(ActionStyle()) }
-                    let check = Button("Kiểm tra nhanh \(min(10, lesson.items.count)) câu") { open(.check(lesson)) }
-                    if left > 0 { check.buttonStyle(PlainStyle()) } else { check.buttonStyle(ActionStyle()) }
-                    if left > 0 {
-                        Button("Tôi đã biết bài này") { asking = true }.buttonStyle(PlainStyle())
-                            .confirmationDialog("Đánh dấu \(left) mục là đã biết?", isPresented: $asking, titleVisibility: .visible) {
-                                Button("Đánh dấu đã biết") { mark(true) }
-                                Button("Thôi", role: .cancel) {}
-                            } message: { Text("Các mục này sẽ không vào phần từ mới nữa.") }
-                    } else if lesson.items.contains(where: model.choices.known.contains) {
-                        Button("Bỏ đánh dấu đã biết") { mark(false) }.buttonStyle(PlainStyle())
-                    }
-                    if !message.isEmpty { Text(message) }
-                }.padding(.vertical, 6)
-            }
-            ForEach([("vocabulary", "Từ vựng"), ("kanji", "Kanji"), ("grammar", "Ngữ pháp")], id: \.0) { kind, label in
-                let rows = entries.filter { $0.kind == kind }
-                if !rows.isEmpty {
-                    Section("\(label) · \(rows.count)") {
-                        ForEach(rows) { entry in
-                            NavigationLink { KnowledgeDetail(entry: entry, entries: model.pack?.entries ?? []) } label: { row(entry, learned.contains(entry.id)) }
-                        }
-                    }
-                }
-            }
-        }.navigationTitle("Bài \(lesson.n)").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func row(_ entry: KnowledgeEntry, _ learned: Bool) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.text).font(.title3.bold())
-                let readings = entry.readings.filter { $0 != entry.text }.prefix(3)
-                if !readings.isEmpty { Text(readings.joined(separator: "、")).font(.subheadline).foregroundStyle(Paper.muted) }
-                Text(entry.senses.map(\.meaning).joined(separator: " · "))
-            }
-            Spacer(minLength: 4)
-            if learned {
-                ArtIcon("check", size: 16).foregroundStyle(Paper.onAction).padding(4).background(Paper.route(lesson.level).fill, in: Circle())
-                    .accessibilityElement().accessibilityLabel("Đã học")
-            }
-        }
-    }
-
-    private func mark(_ known: Bool) {
-        Task { message = await model.mark(lesson, known: known) ? "" : "Chưa lưu được. Thử lại." }
-    }
-}
-
-struct KanaScreen: View {
-    // The same rows as `kana` in apps/web/src/curriculum-model.ts.
-    private let tables = [
-        ("Hiragana", ["あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの", "はひふへほ", "まみむめも", "やゆよ", "らりるれろ", "わをん"]),
-        ("Katakana", ["アイウエオ", "カキクケコ", "サシスセソ", "タチツテト", "ナニヌネノ", "ハヒフヘホ", "マミムメモ", "ヤユヨ", "ラリルレロ", "ワヲン"]),
-    ]
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(tables, id: \.0) { name, rows in
-                    Text(name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-                        ForEach(rows, id: \.self) { row in
-                            GridRow {
-                                ForEach(Array(row).map(String.init), id: \.self) { letter in
-                                    Text(letter).font(.title2.bold()).minimumScaleFactor(0.5).frame(maxWidth: .infinity, minHeight: 48).paperCard(line: Paper.thin)
-                                }
-                                ForEach(row.count..<5, id: \.self) { _ in Color.clear.frame(height: 1) }
-                            }
-                        }
-                    }
-                }
-                Text("Đọc được bảng này thì các bài sau nhẹ hơn nhiều. Bảng chữ không tính vào tiến độ.").foregroundStyle(Paper.muted)
-            }.padding(16)
-        }.foregroundStyle(Paper.text).studySurface().navigationTitle("Bảng chữ").navigationBarTitleDisplayMode(.inline)
     }
 }

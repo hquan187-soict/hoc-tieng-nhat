@@ -130,6 +130,15 @@ public struct CourseChoices: Codable, Equatable, Sendable {
         }
     }
 
+    /// Stamps and heard clips share the "known" marks, so they reach every device without a new kind of record.
+    public static func stampKey(_ n: Int) -> String { "ga-\(n)" }
+
+    /// The day the lesson's stamp was earned.
+    public func stamp(_ n: Int) -> Date? {
+        let key = Self.stampKey(n)
+        return known.contains(key) ? Date(timeIntervalSince1970: Double(at[Self.known + key] ?? 0) / 1000) : nil
+    }
+
     var batch: CourseBatch {
         CourseBatch(cursor: cursor, changes: Array(pending.values.sorted { ($0.at, $0.key) < ($1.at, $1.key) }.prefix(200)))
     }

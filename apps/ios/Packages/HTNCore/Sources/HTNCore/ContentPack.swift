@@ -36,6 +36,7 @@ public struct KnowledgePack: Decodable, Sendable {
     public var invalidQuestionRevisions: [String]?
     /// In lesson order; nil when the release has no lesson table or a broken one.
     public internal(set) var lessons: [CourseLesson]?
+    public internal(set) var extras: CourseExtras?
 
     public func search(_ input: String) -> [KnowledgeEntry] {
         let keywords = searchKey(input).split(whereSeparator: \.isWhitespace)
@@ -72,6 +73,7 @@ struct PackEnvelope: Codable {
     let payload: String
     let invalidQuestionRevisions: [String]?
     var course: [CourseLesson]?
+    var extras: CourseExtras?
 
     private func lessons(_ entries: [KnowledgeEntry]) -> [CourseLesson]? {
         guard let course, !course.isEmpty, Set(course.map(\.n)).count == course.count,
@@ -96,7 +98,7 @@ struct PackEnvelope: Codable {
             let entries = try parts.flatMap { try $0.verified().entries }
             guard Set(entries.map(\.id)).count == entries.count else { throw ContentPackError.invalidPack }
             return KnowledgePack(schemaVersion: 2, version: version, entries: entries,
-                                 invalidQuestionRevisions: invalidQuestionRevisions, lessons: lessons(entries))
+                                 invalidQuestionRevisions: invalidQuestionRevisions, lessons: lessons(entries), extras: extras)
         }
         guard schemaVersion == 1, generation > 0, version > 0, bytes == data.count,
               (1...524_288).contains(bytes),
@@ -279,9 +281,13 @@ private struct CatalogManifest: Decodable {
     /// A broken lesson table must not cost the learner the content.
     struct Course: Decodable {
         let lessons: [CourseLesson]?
-        private enum CodingKeys: CodingKey { case lessons }
+        let extras: CourseExtras
+        private enum CodingKeys: CodingKey { case lessons, ruby, pictures }
         init(from decoder: Decoder) throws {
-            lessons = try? decoder.container(keyedBy: CodingKeys.self).decode([CourseLesson].self, forKey: .lessons)
+            let values = try? decoder.container(keyedBy: CodingKeys.self)
+            lessons = try? values?.decode([CourseLesson].self, forKey: .lessons)
+            extras = CourseExtras(ruby: (try? values?.decode([String: String].self, forKey: .ruby)) ?? [:],
+                                  pictures: (try? values?.decode([String: String].self, forKey: .pictures)) ?? [:])
         }
     }
     let version: Int
@@ -344,7 +350,7 @@ public struct ContentPackClient: Sendable {
             let payload = try JSONEncoder().encode(parts)
             let envelope = PackEnvelope(schemaVersion: 2, generation: header.generation, version: manifest.version,
                                         bytes: payload.count, sha256: catalogDigest(payload),
-                                        payload: String(decoding: payload, as: UTF8.self), invalidQuestionRevisions: [], course: manifest.course?.lessons)
+                                        payload: String(decoding: payload, as: UTF8.self), invalidQuestionRevisions: [], course: manifest.course?.lessons, extras: manifest.course?.extras)
             if let audioStore {
                 await progress(downloaded, nil)
                 let clips = manifest.tracks.map { clip in

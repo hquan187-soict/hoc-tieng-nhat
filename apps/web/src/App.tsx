@@ -2,7 +2,7 @@ import { Confetti, useDaily } from './Daily'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router'
 import { searchKey } from '@htn/content'
-import { AccountScreen, AdminScreen, useTheme } from './Account'
+import { AccountScreen, AdminScreen, ThemeButton, useTheme } from './Account'
 import { LessonScreen, Roadmap } from './Roadmap'
 import { ComponentDemo } from './Japanese'
 import { ExerciseScreen } from './ExerciseScreen'
@@ -19,6 +19,7 @@ import { Contact, Registration, ServiceStatus } from './Community'
 import { JLPTScreen } from './JLPTScreen'
 import { Skills } from './Skills'
 import { contentLogin, searchPaletteEntries } from './content'
+import { RubyProvider } from './Ruby'
 import { useAccount } from './use-account'
 import { useCourseSync } from './use-course-sync'
 import { useWorkspace } from './workspace'
@@ -119,7 +120,7 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
   const draft = workspace.state.drafts[new URLSearchParams(location.search).get('nhap') ?? '']
   // The exercise panel owns in-question lookups so assisted evidence is written with the same draft.
   const inQuestion = studying && Boolean(draft && draft.results.length < draft.questionIds.length)
-  const inCards = location.pathname === '/on-tap' && ['the', 'bai', 'kiem-tra'].some((key) => new URLSearchParams(location.search).has(key))
+  const inCards = location.pathname === '/on-tap' && ['the', 'bai', 'kiem-tra', 'muc'].some((key) => new URLSearchParams(location.search).has(key))
 
   useEffect(() => {
     let composing = false
@@ -150,19 +151,20 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
     if (move !== 'POP') window.scrollTo(0, 0)
   }, [location.pathname])
 
-  return <>
+  return <RubyProvider entries={study.pack?.entries}>
     <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
     <header className="masthead">
-      <Link className="brand" to="/"><img src="/logo.png" width="38" height="38" alt="" />Học Tiếng Nhật</Link>
+      <Link className="brand" to="/"><img src="/logo.png" width="38" height="38" alt="" /><span>Học Tiếng Nhật</span></Link>
       <div className="badges"><span className="badge"><Icon name="flame" />{daily.streak} ngày</span><Link className="badge" to="/on-tap">{daily.due} cần ôn</Link></div>
       <div className="workspace-toolbar" aria-label="Công cụ workspace">
-        {!focused && <button type="button" aria-controls="workspace-navigation" aria-expanded={!collapsed}
+        {!focused && <button type="button" className="wide-only" aria-controls="workspace-navigation" aria-expanded={!collapsed}
           onClick={() => setCollapsed(!collapsed)}><Icon name="menu" /><span className="sr">{collapsed ? 'Mở điều hướng' : 'Thu gọn điều hướng'}</span></button>}
         {!inQuestion && <button ref={paletteButton} type="button" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPalette(true)}>
           <Icon name="search" /><span className="sr">Tìm trang hoặc kiến thức</span> <kbd>Ctrl / ⌘ K</kbd></button>}
-        {studying && <button type="button" aria-pressed={focused} onClick={() => setFocus(!focused)}>
+        <ThemeButton {...theme} />
+        {studying && <button type="button" className={focused ? undefined : 'wide-only'} aria-pressed={focused} onClick={() => setFocus(!focused)}>
           {focused ? 'Thoát tập trung' : 'Chế độ tập trung'}</button>}
-        {!focused && <Link to={account.owner ? '/on-tap' : '/ca-nhan'}>Đồng bộ</Link>}
+        {!focused && <Link className="wide-only" to={account.owner ? '/on-tap' : '/ca-nhan'}>Đồng bộ</Link>}
       </div>
     </header>
     {!online && <p className="workspace-message" role="status">Mất kết nối. Bản nháp và lượt chờ đồng bộ vẫn được giữ trên thiết bị. Kết nối lại để học và đồng bộ.</p>}
@@ -203,9 +205,10 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
           <Route path="/lich-hoc" element={<StudyCalendar account={account} workspace={workspace} />} />
           <Route path="/lo-trinh" element={<Roadmap study={study} workspace={workspace} />} />
           <Route path="/lo-trinh/:n" element={<LessonScreen key={location.pathname} study={study} workspace={workspace} />} />
+          <Route path="/lo-trinh/:n/mini-test" element={<LessonScreen key={location.key} test study={study} workspace={workspace} />} />
           <Route path="/on-tap" element={<MemoryScreen study={study} daily={daily} account={account} workspace={workspace} online={online} />} />
           <Route path="/luyen-jlpt" element={<JLPTScreen owner={account.owner} key={account.owner?.ownerId ?? 'guest'} workspace={workspace} />} />
-          <Route path="/hoc/ky-nang" element={<Skills key={account.owner?.ownerId} owner={account.owner} />} />
+          <Route path="/hoc/ky-nang" element={<Skills key={account.owner?.ownerId} owner={account.owner} level={study.lesson?.level ?? workspace.state.level ?? 'N5'} />} />
           <Route path="/hoc" element={<ExerciseScreen study={study} streak={daily.streak} account={account} workspace={workspace} online={online} />} />
           <Route path="*" element={<><h1>Không tìm thấy trang</h1><Link to="/">Về trang chủ</Link></>} />
         </Routes>
@@ -213,5 +216,5 @@ function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAcco
     </div>
     {daily.celebrate && <><Confetti /><div role="status" className="toast"><Icon name="flame" /> Bạn đã đạt mục tiêu ngày!</div></>}
     {palette && <SearchPalette study={study} online={online} trigger={() => paletteButton.current} onClose={() => setPalette(false)} />}
-  </>
+  </RubyProvider>
 }

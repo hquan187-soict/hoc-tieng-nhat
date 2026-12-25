@@ -8,6 +8,8 @@ public struct QuickReview: Codable, Equatable, Sendable {
     public let lesson: Int?
     public let check: Bool?
     public let only: NewItems?
+    /// Cards picked one by one, such as the misses of a mini test.
+    public let picked: Bool?
     public internal(set) var position = 0
     public internal(set) var activeSeconds = 0
     public internal(set) var revealed = false
@@ -19,7 +21,7 @@ public struct QuickReview: Codable, Equatable, Sendable {
     }
     public internal(set) var finished = false
 
-    init(minutes: Int, version: Int, cards: [String], lesson: Int?, check: Bool?, only: NewItems?) {
+    init(minutes: Int, version: Int, cards: [String], lesson: Int?, check: Bool?, only: NewItems?, picked: Bool? = nil) {
         self.id = UUID()
         self.minutes = minutes
         self.version = version
@@ -27,6 +29,7 @@ public struct QuickReview: Codable, Equatable, Sendable {
         self.lesson = lesson
         self.check = check
         self.only = only
+        self.picked = picked
     }
 
     public var revision: String? { finished || !cards.indices.contains(position) ? nil : cards[position] }

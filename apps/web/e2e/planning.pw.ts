@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
 test('E03 keeps known items after signing in again and still opens kana and the older session links', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openOwnerSection(page, 'Tra cứu')
+  await page.getByRole('button', { name: 'Chọn nhiều mục' }).click()
   await page.getByRole('checkbox', { name: 'Chọn 架空猫', exact: true }).check()
   await page.getByRole('button', { name: 'Đánh dấu đã biết' }).click()
   const known = page.getByText('Đã biết', { exact: true })
@@ -22,8 +23,8 @@ test('E03 keeps known items after signing in again and still opens kana and the 
 
   await openSection(page, 'Lộ trình')
   await page.getByRole('link', { name: 'Bảng chữ, Hiragana và Katakana' }).click()
-  await expect(page.getByRole('heading', { name: 'Hiragana', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Katakana', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Hiragana', exact: true }).click()
+  await page.getByRole('button', { name: 'Katakana', exact: true }).click()
   await page.screenshot({ path: info.outputPath('e03-kana-mobile.png'), fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
 

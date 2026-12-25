@@ -5,10 +5,35 @@ import type { Lesson, Progress } from './course'
 import { localDay } from './workspace'
 
 export type Count = { done: number; total: number }
+/** New items by part of the lesson. */
+export type Split = { words: number; kanji: number; grammar: number }
 export type Days = {
   yesterday: { lesson?: Lesson; fresh: string[]; reviewed: number; forgotten: number; lastStudied?: string }
-  today: { review: Count; again: number; words: Count; grammar: Count }
+  today: { review: Count; again: number; words: Count; kanji: Count; grammar: Count }
   tomorrow: { due: number; fresh: number; lesson?: Lesson }
+}
+
+const part = { vocabulary: 'words', kanji: 'kanji', grammar: 'grammar' } as const
+
+export function countParts(entries: Pick<ContentEntry, 'kind'>[]): Split {
+  const counts = { words: 0, kanji: 0, grammar: 0 }
+  for (const { kind } of entries) counts[part[kind]]++
+  return counts
+}
+
+export function unlearned(lesson: Lesson | undefined, entries: ContentEntry[], { learned }: Progress): Split {
+  const items = new Set(lesson?.items.filter((id) => !learned.has(id)))
+  return countParts(entries.filter(({ id }) => items.has(id)))
+}
+
+/** Keeps a place for grammar and a quarter for kanji, then fills up with words. A part that runs out leaves its places to the others. */
+export function split(cap: number, done: Split, left: Split): Split {
+  const grammarKeep = Number(cap >= 2 && done.grammar + left.grammar > 0)
+  const kanjiKeep = Math.min(Math.floor(cap / 4), done.kanji + left.kanji)
+  const fill = (part: keyof Split, room: number) => Math.max(done[part], Math.min(room, done[part] + left[part]))
+  const words = fill('words', cap - grammarKeep - kanjiKeep)
+  const kanji = fill('kanji', cap - words - grammarKeep)
+  return { words, kanji, grammar: fill('grammar', cap - words - kanji) }
 }
 
 export function threeDays({ course, entries, units, progress, lesson, newCap, now }: {
@@ -54,19 +79,14 @@ export function threeDays({ course, entries, units, progress, lesson, newCap, no
   const studied = course.map((item) => ({ item, count: item.items.filter((id) => yesterdayIds.has(id)).length }))
     .reduce<{ item?: Lesson; count: number }>((best, row) => row.count > best.count ? row : best, { count: 0 })
 
-  const grammarIds = new Set(entries.filter(({ kind }) => kind === 'grammar').map(({ id }) => id))
-  const learnedToday = firstOn(today)
-  const doneGrammar = learnedToday.filter(({ id }) => grammarIds.has(id)).length
-  const doneWords = learnedToday.length - doneGrammar
-  const left = lesson?.items.filter((id) => !progress.learned.has(id)) ?? []
-  const leftGrammar = left.filter((id) => grammarIds.has(id)).length
-  const leftWords = left.length - leftGrammar
-  const reserved = Number(newCap >= 2 && doneGrammar + leftGrammar > 0)
-  const words = Math.max(doneWords, Math.min(newCap - reserved, doneWords + leftWords))
-  const grammar = Math.max(doneGrammar, Math.min(newCap - words, doneGrammar + leftGrammar))
+  const done = countParts(firstOn(today))
+  const left = unlearned(lesson, entries, progress)
+  const total = split(newCap, done, left)
+  const count = (part: keyof Split): Count => ({ done: done[part], total: total[part] })
+  const sum = ({ words, kanji, grammar }: Split) => words + kanji + grammar
 
   // Tomorrow assumes that today's new items get done.
-  let rest = left.length - (words - doneWords) - (grammar - doneGrammar)
+  let rest = sum(left) - (sum(total) - sum(done))
   let next = lesson
   if (lesson && rest <= 0) {
     next = currentLesson(course, { ...progress, learned: new Set([...progress.learned, ...lesson.items]) }, lesson.n)
@@ -74,14 +94,26 @@ export function threeDays({ course, entries, units, progress, lesson, newCap, no
   }
   return {
     yesterday: { lesson: studied.item, fresh: firstOn(before).slice(0, 5).map(({ text }) => text), reviewed, forgotten, lastStudied },
-    today: { review, again, words: { done: doneWords, total: words }, grammar: { done: doneGrammar, total: grammar } },
+    today: { review, again, words: count('words'), kanji: count('kanji'), grammar: count('grammar') },
     tomorrow: { due, fresh: Math.min(newCap, rest), lesson: next },
   }
 }
 
-export function batch(today: Days['today'], newCap: number, only?: 'tu' | 'ngu-phap') {
-  const left = { words: only === 'ngu-phap' ? 0 : today.words.total - today.words.done,
-    grammar: only === 'tu' ? 0 : today.grammar.total - today.grammar.done }
-  return left.words + left.grammar > 0 ? left
-    : { words: only === 'ngu-phap' ? 0 : newCap || 8, grammar: Number(only !== 'tu') }
+/** What the next session takes: the rest of today's items, or one more full batch when today is done. */
+export function batch(today: Days['today'], newCap: number, left: Split, only?: keyof Split): Split {
+  const none = { words: 0, kanji: 0, grammar: 0 }
+  const rest = { words: today.words.total - today.words.done, kanji: today.kanji.total - today.kanji.done,
+    grammar: today.grammar.total - today.grammar.done }
+  const cap = newCap || 8
+  if (only) return { ...none, [only]: rest[only] || { words: cap, kanji: 4, grammar: 2 }[only] }
+  return rest.words + rest.kanji + rest.grammar > 0 ? rest : split(cap, none, left)
+}
+
+/** Today's counts belong to the lesson the learner is on. Any other lesson gets a full batch. */
+export function lessonBatch({ lesson, days, entries, progress, newCap }: {
+  lesson?: Lesson; days: Days; entries: ContentEntry[]; progress: Progress; newCap: number
+}, target: Lesson, only?: keyof Split): Split {
+  const none = { done: 0, total: 0 }
+  return batch(target.n === lesson?.n ? days.today : { ...days.today, words: none, kanji: none, grammar: none },
+    newCap, unlearned(target, entries, progress), only)
 }

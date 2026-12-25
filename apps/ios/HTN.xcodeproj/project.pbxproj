@@ -28,6 +28,11 @@
 		B10000000000000000000062 /* HTN/PracticeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000052 /* HTN/PracticeScreen.swift */; };
 		B10000000000000000000063 /* HTN/HomeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000053 /* HTN/HomeScreen.swift */; };
 		B10000000000000000000064 /* HTN/RoadmapScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000054 /* HTN/RoadmapScreen.swift */; };
+		B10000000000000000000065 /* HTN/Japanese.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000055 /* HTN/Japanese.swift */; };
+		B10000000000000000000066 /* HTN/LessonScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000056 /* HTN/LessonScreen.swift */; };
+		B10000000000000000000067 /* HTN/MiniTestScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000057 /* HTN/MiniTestScreen.swift */; };
+		B10000000000000000000068 /* HTN/KanaScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000058 /* HTN/KanaScreen.swift */; };
+		B100000000000000000000B4 /* HTN/Pictures.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000B5 /* HTN/Pictures.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -84,6 +89,11 @@
 		B10000000000000000000052 /* HTN/PracticeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/PracticeScreen.swift; sourceTree = "<group>"; };
 		B10000000000000000000053 /* HTN/HomeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/HomeScreen.swift; sourceTree = "<group>"; };
 		B10000000000000000000054 /* HTN/RoadmapScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/RoadmapScreen.swift; sourceTree = "<group>"; };
+		B10000000000000000000055 /* HTN/Japanese.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/Japanese.swift; sourceTree = "<group>"; };
+		B10000000000000000000056 /* HTN/LessonScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/LessonScreen.swift; sourceTree = "<group>"; };
+		B10000000000000000000057 /* HTN/MiniTestScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/MiniTestScreen.swift; sourceTree = "<group>"; };
+		B10000000000000000000058 /* HTN/KanaScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/KanaScreen.swift; sourceTree = "<group>"; };
+		B100000000000000000000B5 /* HTN/Pictures.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = HTN/Pictures.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -115,9 +125,14 @@
 				B10000000000000000000052 /* HTN/PracticeScreen.swift */,
 				B10000000000000000000053 /* HTN/HomeScreen.swift */,
 				B10000000000000000000054 /* HTN/RoadmapScreen.swift */,
+				B10000000000000000000055 /* HTN/Japanese.swift */,
+				B10000000000000000000056 /* HTN/LessonScreen.swift */,
+				B10000000000000000000057 /* HTN/MiniTestScreen.swift */,
+				B10000000000000000000058 /* HTN/KanaScreen.swift */,
 				B10000000000000000000015 /* HTN/OfflineFixture */,
 				B100000000000000000000A6 /* Config.xcconfig */,
 				B100000000000000000000A5 /* HTN/Assets.xcassets */,
+				B100000000000000000000B5 /* HTN/Pictures.xcassets */,
 				B1000000000000000000001F /* HTNWidget/KnowledgeWidget.swift */,
 				B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */,
 				A00000000000000000000005 /* Products */,
@@ -237,6 +252,7 @@
 			files = (
 				B10000000000000000000014 /* HTN/OfflineFixture in Resources */,
 				B100000000000000000000A4 /* HTN/Assets.xcassets in Resources */,
+				B100000000000000000000B4 /* HTN/Pictures.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -268,6 +284,10 @@
 				B10000000000000000000062 /* HTN/PracticeScreen.swift in Sources */,
 				B10000000000000000000063 /* HTN/HomeScreen.swift in Sources */,
 				B10000000000000000000064 /* HTN/RoadmapScreen.swift in Sources */,
+				B10000000000000000000065 /* HTN/Japanese.swift in Sources */,
+				B10000000000000000000066 /* HTN/LessonScreen.swift in Sources */,
+				B10000000000000000000067 /* HTN/MiniTestScreen.swift in Sources */,
+				B10000000000000000000068 /* HTN/KanaScreen.swift in Sources */,
 				A00000000000000000000029 /* HTN/ExerciseScreen.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

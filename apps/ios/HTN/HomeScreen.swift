@@ -81,44 +81,16 @@ struct HomeScreen: View {
     private var scene: some View {
         let lesson = model.study?.lesson
         let step = lesson == nil ? NextStep(model, go: go) : nil
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 0) {
-                VStack(spacing: 3) {
-                    if let lesson {
-                        Text("Bạn đang ở \(lesson.level), bài \(lesson.n)").font(.subheadline.bold()).foregroundStyle(Sign.muted)
-                        Text(lesson.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text(lesson.ja).font(.headline)
-                    } else if let step {
-                        Text(step.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        if let detail = step.detail { Text(detail).font(.subheadline.bold()).foregroundStyle(Sign.muted) }
-                    }
-                }.multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity)
-                Paper.route(lesson?.level ?? "N5").fill.frame(height: 20).overlay {
-                    if lesson != nil {
-                        RoundedRectangle(cornerRadius: 4).fill(Sign.paper).strokeBorder(Paper.here, lineWidth: 4).frame(width: 18, height: 18)
-                    }
-                }
-                if let lesson, let study = model.study { ends(lesson, study) }
+        return StationScene(level: lesson?.level ?? "N5", minHeight: 300, stop: lesson?.n) {
+            if let lesson, let study = model.study {
+                StationSign(level: lesson.level, above: "Bạn đang ở \(lesson.level), bài \(lesson.n)", title: lesson.title, ja: lesson.ja) { ends(lesson, study) }
+            } else if let step {
+                StationSign(level: "N5", title: step.title, detail: step.detail) {}
             }
-            .foregroundStyle(Paper.onAction)
-            .background(Sign.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Sign.frame, lineWidth: 3))
-            .background(alignment: .top) {
-                HStack { hanger; Spacer(); hanger }.padding(.horizontal, 48).offset(y: -44)
-            }
-            .padding(.top, 40)
-            Spacer(minLength: 72)
+            Spacer(minLength: 60)
             actions(lesson, step)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 330)
-        .background(StationView(level: lesson?.level ?? "N5").id(lesson?.n))
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Paper.line, lineWidth: 3))
     }
-
-    private var hanger: some View { Sign.frame.frame(width: 7, height: 46) }
 
     private func ends(_ lesson: CourseLesson, _ study: CourseStudy) -> some View {
         let at = study.lessons.firstIndex(of: lesson) ?? 0
@@ -226,14 +198,15 @@ struct HomeScreen: View {
 
     @ViewBuilder private func today(_ day: CourseDays.Today, _ lesson: CourseLesson?) -> some View {
         VStack(spacing: 0) {
-            task("Ôn thẻ đến hạn", day.review) { open(.due(minutes: 3)) }
+            task("Ôn thẻ đến hạn", day.review) { open(.due()) }
             if let lesson {
                 if day.words.total > 0 { divider; task("Từ mới bài \(lesson.n)", day.words) { open(.lesson(lesson, .words)) } }
+                if day.kanji.total > 0 { divider; task("Kanji mới", day.kanji) { open(.lesson(lesson, .kanji)) } }
                 if day.grammar.total > 0 { divider; task("Ngữ pháp mới", day.grammar) { open(.lesson(lesson, .grammar)) } }
             }
             if day.again > 0 {
                 divider
-                Button { open(.due(minutes: 3)) } label: {
+                Button { open(.due()) } label: {
                     Text("\(day.again) thẻ vừa học cần xem lại").underline().frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.buttonStyle(.plain)
             }
@@ -291,10 +264,63 @@ struct HomeScreen: View {
 }
 
 /// The station sign stays cream at night, like the real thing.
-private enum Sign {
-    static let paper = Color(uiColor: UIColor { UIColor(Color(rgb: $0.userInterfaceStyle == .dark ? 0xF7F1E4 : 0xFFFDF7)) })
+enum Sign {
+    static let paper = Paper.pair(0xFFFDF7, 0xF7F1E4)
     static let frame = Color(rgb: 0x4B3F36)
     static let muted = Color(rgb: 0x5D4D40)
+}
+
+struct StationSign<Ends: View>: View {
+    let level: String
+    var above: String?
+    let title: String
+    var ja: String?
+    var detail: String?
+    @ViewBuilder let ends: Ends
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 3) {
+                if let above { Text(above).font(.subheadline.bold()).foregroundStyle(Sign.muted) }
+                Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                if let ja { Text(ja).font(.headline) }
+                if let detail { Text(detail).font(.subheadline.bold()).foregroundStyle(Sign.muted) }
+            }.multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity)
+            Paper.route(level).fill.frame(height: 20).overlay {
+                if above != nil {
+                    RoundedRectangle(cornerRadius: 4).fill(Sign.paper).strokeBorder(Paper.here, lineWidth: 4).frame(width: 18, height: 18)
+                }
+            }
+            ends
+        }
+        .foregroundStyle(Paper.onAction)
+        .background(Sign.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Sign.frame, lineWidth: 3))
+        .background(alignment: .top) {
+            HStack { hanger; Spacer(); hanger }.padding(.horizontal, 48).offset(y: -44)
+        }
+        .padding(.top, 40)
+    }
+
+    private var hanger: some View { Sign.frame.frame(width: 7, height: 46) }
+}
+
+struct StationScene<Content: View>: View {
+    let level: String
+    let minHeight: CGFloat
+    /// The train comes in again at another stop.
+    var stop: Int?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .top)
+            .background(StationView(level: level).id(stop))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Paper.line, lineWidth: 3))
+    }
 }
 
 private struct Line: Shape {

@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The ways to open a card session.
 enum StudyStart {
-    case resume, due(minutes: Int), lesson(CourseLesson, NewItems), check(CourseLesson)
+    /// Zero minutes means no clock. `only` is the kind of entry.
+    case resume, due(minutes: Int = 0, limit: Int = 15, only: NewItems = .all), lesson(CourseLesson, NewItems), check(CourseLesson), items([String])
 }
 
 @MainActor
@@ -15,6 +16,12 @@ final class OfflineModel: ObservableObject {
     /// Nil when the pack has no lessons.
     @Published private(set) var study: CourseStudy?
     @Published private(set) var choices = CourseChoices()
+    @Published private(set) var board: ReviewBoard?
+    /// Everything a lesson page and its mini test read, by id.
+    @Published private(set) var sources = MiniSources()
+    @Published private(set) var kanji: [Character: String] = [:]
+    /// Recorded clips with a question, by id.
+    @Published private(set) var clips: [String: VerifiedPlaylist.Clip] = [:]
     @Published private(set) var nothingDue = false
     @Published private(set) var quick: QuickReview?
     @Published private(set) var cardEntry: KnowledgeEntry?
@@ -116,6 +123,8 @@ final class OfflineModel: ObservableObject {
         pack = nil
         study = nil
         choices = CourseChoices()
+        board = nil
+        clips = [:]
         nothingDue = false
         packStatus = ""
         studyStatus = ""
@@ -130,12 +139,24 @@ final class OfflineModel: ObservableObject {
         do {
             let saved = try await cached.active()
             if session == next { pack = saved }
-        } catch { packStatus = "Không đọc được gói trên máy. Tải lại để tiếp tục." }
+        } catch { packStatus = "Không đọc được học liệu trên máy. Tải lại để tiếp tục." }
+        await loadClips()
+    }
+
+    func loadClips() async {
+        let store = audioStore
+        let list = try? await store?.active()
+        guard store === audioStore else { return }
+        clips = Dictionary((list?.clips ?? []).filter { $0.lesson != nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        sources.listening = clips.compactMapValues(\.lesson)
     }
 
     private func nameUnits() {
         names = Dictionary((pack?.entries ?? []).flatMap { entry in entry.senses.map { ($0.unitId, (entry.text, $0.meaning)) } },
                            uniquingKeysWith: { first, _ in first })
+        kanji = Ruby.levels(pack?.entries ?? [])
+        sources = MiniSources(entries: Dictionary((pack?.entries ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                              listening: clips.compactMapValues(\.lesson), extras: pack?.extras ?? CourseExtras())
     }
 
     func reloadLocal() async {
@@ -261,7 +282,7 @@ final class OfflineModel: ObservableObject {
             }
             try? credentials.write(nil, for: owner.ownerId)
             remembered = false
-            syncStatus = "Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."
+            syncStatus = "Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến."
         } catch {
             syncStatus = "Chưa đồng bộ xong. Lượt học trên máy vẫn được giữ."
         }
@@ -285,8 +306,11 @@ final class OfflineModel: ObservableObject {
         studyTurn += 1
         let turn = studyTurn
         let (pack, units, choices) = (pack, projection?.units ?? [], choices)
-        let value = await Task.detached { CourseStudy(pack: pack, units: units, choices: choices, now: .now, calendar: .current) }.value
-        if turn == studyTurn { study = value }
+        let (value, due) = await Task.detached {
+            (CourseStudy(pack: pack, units: units, choices: choices, now: .now, calendar: .current),
+             ReviewBoard(entries: pack?.entries ?? [], units: units, now: .now, calendar: .current))
+        }.value
+        if turn == studyTurn { (study, board) = (value, due) }
     }
 
     /// Opens lesson `n`; the lesson left behind is held when it was started.
@@ -299,6 +323,12 @@ final class OfflineModel: ObservableObject {
     func mark(_ lesson: CourseLesson, known: Bool) async -> Bool {
         await choose { $0.mark(lesson.items, known: known, now: Self.nowMs) }
     }
+
+    func stamp(_ lesson: CourseLesson) async -> Bool {
+        await choose { $0.mark([CourseChoices.stampKey(lesson.n)], known: true, now: Self.nowMs) }
+    }
+
+    func heard(_ id: String) async { _ = await choose { $0.mark([id], known: true, now: Self.nowMs) } }
 
     private nonisolated static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -320,17 +350,17 @@ final class OfflineModel: ObservableObject {
         nothingDue = false
         switch kind {
         case .resume: return quick?.finished == false
-        case let .due(minutes):
+        case let .due(minutes, limit, only):
             // Packs without lessons have no other way to bring in new cards.
             let fill = pack?.lessons == nil ? UserDefaults.standard.string(forKey: "htn-study-level") ?? "N5" : nil
-            let started = await start(.due(limit: minutes * 5, fill: fill), minutes: minutes)
+            let started = await start(.due(limit: limit, only: only.kind, fill: fill), minutes: minutes, only: only == .all ? nil : only)
             nothingDue = !started && pack != nil && studyStatus.isEmpty
             return started
         case let .lesson(lesson, only):
             if lesson.n != study?.lesson?.n, await !jump(to: lesson.n) { return false }
-            guard let today = study?.days.today else { return false }
-            let count = today.batch(newCap: CourseStudy.newCap, only: only)
-            let started = await start(.lesson(lesson, words: count.words, grammar: count.grammar), minutes: 0, lesson: lesson.n, only: only)
+            guard let study, let pack else { return false }
+            let count = study.batch(lesson, entries: pack.entries, only: only)
+            let started = await start(.lesson(lesson, count), minutes: 0, lesson: lesson.n, only: only)
             if !started && studyStatus.isEmpty { studyStatus = "Bài này không còn mục mới." }
             return started
         case let .check(lesson):
@@ -338,11 +368,13 @@ final class OfflineModel: ObservableObject {
             if let study, let guess = study.lesson, !study.lessons.contains(where: { $0.n == choices.place.lesson }),
                await !choose({ $0.pin(guess.n) }) { return false }
             return await start(.check(lesson), minutes: 0, lesson: lesson.n, check: true)
+        case let .items(ids):
+            return await start(.items(ids), minutes: 0, picked: true)
         }
     }
 
     private func start(_ pick: CoursePick, minutes: Int, lesson: Int? = nil, check: Bool = false,
-                       only: NewItems? = nil) async -> Bool {
+                       only: NewItems? = nil, picked: Bool = false) async -> Bool {
         guard let store = reviewStore, let session, let pack else { return false }
         let (units, known) = (projection?.units ?? [], choices.known)
         let cards = await Task.detached { pack.cards(pick, units: units, known: known, now: .now).prefix(30).map(\.id) }.value
@@ -350,10 +382,10 @@ final class OfflineModel: ObservableObject {
         guard !cards.isEmpty else { return false }
         do {
             _ = try await store.startQuickReview(minutes: minutes, version: pack.version, cards: cards,
-                                                 lesson: lesson, check: check, only: only, in: session)
+                                                 lesson: lesson, check: check, only: only, picked: picked, in: session)
             await reloadLocal()
             return quick?.finished == false
-        } catch { studyStatus = "Chưa tạo được phiên. Kiểm tra gói học liệu đã tải."; return false }
+        } catch { studyStatus = "Chưa tạo được phiên. Thử tải lại học liệu."; return false }
     }
 
     func reveal(_ item: QuickReview) async {
@@ -421,16 +453,16 @@ final class OfflineModel: ObservableObject {
             let installed = try await content.install(data)
             guard self.content === content else { return }
             pack = installed
-            packStatus = "Đã xác minh gói và lưu trên iPhone."
+            await loadClips()
+            packStatus = "Đã lưu học liệu trên iPhone."
             await reloadLocal()
-        } catch ContentPackError.noPack { packStatus = "Chưa có gói được phát hành." }
-        catch is CancellationError { packStatus = "Đã dừng tải. Gói trên máy vẫn dùng được." }
-        catch { packStatus = "Tải hoặc xác minh thất bại. Gói đang dùng vẫn được giữ." }
+        } catch ContentPackError.noPack { packStatus = "Chưa có học liệu mới." }
+        catch is CancellationError { packStatus = "Đã dừng tải. Học liệu trên máy vẫn dùng được." }
+        catch { packStatus = "Tải chưa xong. Học liệu đang dùng vẫn được giữ." }
     }
 
     private func receivedPackBytes(_ total: Int, expected: Int?) {
         packProgress = expected.map { Double(total) / Double($0) }
-        packStatus = "Đã nhận \(total / 1024) KB"
     }
 
     func rollback() async {
@@ -440,7 +472,7 @@ final class OfflineModel: ObservableObject {
             guard self.content === content else { return }
             if let prior = previous { pack = prior; packStatus = "Đã khôi phục bản trước." }
             else { packStatus = "Chưa có bản trước." }
-        } catch { packStatus = "Chưa khôi phục được. Gói đang dùng vẫn được giữ." }
+        } catch { packStatus = "Chưa khôi phục được. Học liệu đang dùng vẫn được giữ." }
         await reloadLocal()
     }
 

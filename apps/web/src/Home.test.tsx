@@ -13,10 +13,10 @@ const titled = (n: number, title: string, level: Lesson['level'] = 'N5') => ({ .
 const course = [titled(13, 'Điều mình muốn'), titled(14, 'Nhờ vả'), titled(15, 'Đang làm gì'), titled(26, 'Giải thích', 'N4')]
 const days: Days = {
   yesterday: { lesson: course[0], fresh: ['泳ぐ', '遊ぶ'], reviewed: 21, forgotten: 3, lastStudied: '2026-12-24' },
-  today: { review: { done: 18, total: 18 }, again: 0, words: { done: 0, total: 7 }, grammar: { done: 0, total: 1 } },
+  today: { review: { done: 18, total: 18 }, again: 0, words: { done: 0, total: 5 }, kanji: { done: 0, total: 2 }, grammar: { done: 0, total: 1 } },
   tomorrow: { due: 12, fresh: 8, lesson: course[1] },
 }
-const ready: Study = { status: 'ready', course, lesson: course[1], days, retry() {},
+const ready: Study = { status: 'ready', course, lesson: course[1], days, retry() {}, sources: { ruby: {}, pictures: {}, entries: new Map(), listening: new Map() },
   progress: { learned: new Set(['13-a', '13-b', '14-a']), firstAt: new Map([['13-a', 1]]) } }
 
 function show(change: Partial<Study> = {}, state: Partial<WorkspaceState> = {}) {
@@ -51,7 +51,8 @@ test('three tickets show counts and links', () => {
   const html = show()
   expect(text(html)).toMatch(/Hôm qua .*Điều mình muốn .*泳ぐ .*21 thẻ.*quên 3/)
   expect(html).toMatch(/href="\/on-tap\?the=15"[^>]*>.*?Ôn thẻ đến hạn.*?18\/18/)
-  expect(html).toMatch(/href="\/on-tap\?bai=14&amp;loai=tu"[^>]*>.*?Từ mới.*?0\/7/)
+  expect(html).toMatch(/href="\/on-tap\?bai=14&amp;loai=tu"[^>]*>.*?Từ mới.*?0\/5/)
+  expect(html).toMatch(/href="\/on-tap\?bai=14&amp;loai=kanji"[^>]*>.*?Kanji mới.*?0\/2/)
   expect(html).toMatch(/href="\/on-tap\?bai=14&amp;loai=ngu-phap"[^>]*>.*?Ngữ pháp.*?0\/1/)
   expect(text(html)).toMatch(/Ngày mai .*dự kiến/i)
   expect(text(html)).toMatch(/Xong .*Ôn thẻ đến hạn .*Chưa xong .*Từ mới/)
@@ -64,7 +65,7 @@ test('cards due again appear on their own line', () => {
 
 test('a plan without new items says which mode does it', () => {
   const none = { done: 0, total: 0 }
-  const html = show({ days: { ...days, today: { ...days.today, words: none, grammar: none } } },
+  const html = show({ days: { ...days, today: { ...days.today, words: none, kanji: none, grammar: none } } },
     { plan: { mode: 'vacation', reviewCap: 5, newCap: 0 } })
   expect(text(html)).toContain('Chế độ Kỳ nghỉ không thêm mục mới')
 })

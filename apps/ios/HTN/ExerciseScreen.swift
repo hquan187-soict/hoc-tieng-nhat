@@ -1,4 +1,3 @@
-import AVFoundation
 import HTNCore
 import SwiftUI
 import UIKit
@@ -78,7 +77,7 @@ struct ExerciseLibrary: View {
                     ExerciseReview(attempt: row, content: model.content, owner: model.owner)
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(row.outcome.title + " · Bản \(row.version)")
+                        Text(row.outcome.title)
                         if !row.status.isEmpty { Text(row.status).foregroundStyle(Paper.muted) }
                     }
                 }
@@ -147,7 +146,6 @@ private struct ExerciseReview: View {
 
     var body: some View {
         PaperList {
-            Text("Bản \(attempt.version) · \(attempt.revision)")
             if invalid || attempt.status == "Đã vô hiệu" {
                 Text("Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.")
             }
@@ -222,7 +220,7 @@ private struct ExerciseSession: View {
         PaperList {
             if results.count < questions.count {
                 let exercise = questions[results.count]
-                Section("Câu \(results.count + 1) / \(questions.count) · Bản \(exercise.version)") {
+                Section("Câu \(results.count + 1) / \(questions.count)") {
                     ExerciseForm(exercise: exercise, exam: exam, record: record,
                                  combo: results.reversed().prefix { $0.outcome == .correctIndependent || $0.outcome == .correctAssisted }.count) { results.append($0) }
                         .id(exercise.id)
@@ -293,7 +291,7 @@ private struct ExerciseForm: View {
     @State private var feedback: ExerciseResult?
     @State private var pending: (SyncReviewEvent, ExerciseResult)?
     @State private var opened = Date()
-    @State private var speaker = AVSpeechSynthesizer()
+    @StateObject private var speaker = LessonAudio()
 
     private var question: ExerciseQuestion { exercise.question }
     private var answer: String {
@@ -321,14 +319,11 @@ private struct ExerciseForm: View {
                 ExerciseRecordingView(recording)
             } else if let audio = question.audio {
                 Button("Nghe tiếng Nhật") {
-                    guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language.hasPrefix("ja") }) else {
-                        message = "Thiết bị chưa có giọng tiếng Nhật."; return
-                    }
-                    speaker.stopSpeaking(at: .immediate)
-                    let utterance = AVSpeechUtterance(string: audio)
-                    utterance.voice = voice
-                    speaker.speak(utterance)
+                    Task { await speaker.pronounce(audio, store: nil) }
                 }
+                .task { await speaker.prepare() }
+                .onDisappear { speaker.close() }
+                if speaker.failed { Text(speaker.status) }
             }
             if exercise.recording != nil || question.audio != nil {
                 Button("Bỏ qua câu nghe") { submit(.ungradable, skipping: true) }
@@ -419,10 +414,12 @@ private struct ExerciseForm: View {
     }
 }
 
-private struct CompositionField: UIViewRepresentable {
+struct CompositionField: UIViewRepresentable {
     @Binding var text: String
     @Binding var composing: Bool
     let label: String
+    /// Opens the keyboard at once.
+    var focus = false
     let submit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -438,6 +435,7 @@ private struct CompositionField: UIViewRepresentable {
         field.adjustsFontForContentSizeCategory = true
         field.delegate = context.coordinator
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        if focus { DispatchQueue.main.async { field.becomeFirstResponder() } }
         return field
     }
 

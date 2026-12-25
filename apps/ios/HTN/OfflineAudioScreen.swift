@@ -347,12 +347,12 @@ struct OfflineAudioScreen: View {
                     Text(playlist.title).font(.headline)
                     ForEach(playlist.clips) { track in
                         if let store = model.audioStore, track.transcript != nil {
-                            NavigationLink(track.label) {
+                            NavigationLink("\(track.lesson?.level ?? String(track.id.prefix(2)).uppercased()) · Bài nghe \(track.id.suffix(3))") {
                                 ListeningCard(player: player, clip: track, store: store)
                             }
                         } else { LabeledContent(track.label, value: track.language) }
                     }
-                    Text(playlist.id.hasPrefix("catalog-") ? "Đã xác minh âm thanh trên máy." : "Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(Paper.muted)
+                    Text(playlist.id.hasPrefix("catalog-") ? "Bài nghe đã có sẵn trên máy." : "Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(Paper.muted)
                 }
                 Button(playlist == nil ? "Tải playlist" : "Tải lại playlist") {
                     download = Task { await install() }
@@ -361,7 +361,7 @@ struct OfflineAudioScreen: View {
                 Button("Cài audio thử P08") { Task { await install(sample: true) } }.disabled(busy || model.audioStore == nil)
                 #endif
                 if busy {
-                    ProgressView("Đang tải và xác minh từng đoạn…")
+                    ProgressView("Đang tải từng đoạn…")
                     Button("Dừng tải") { download?.cancel() }
                 }
                 if !status.isEmpty { Text(status).foregroundStyle(Paper.muted) }
@@ -391,8 +391,9 @@ struct OfflineAudioScreen: View {
                     try await client.audioClip(track, owner: owner, allowsCellular: cellular)
                 }
             }
+            await model.loadClips()
             status = "Đã lưu playlist trên iPhone."
-        } catch is CancellationError { status = "Đã dừng tải. Có thể tiếp tục từ các đoạn đã xác minh." }
+        } catch is CancellationError { status = "Đã dừng tải. Lần sau tải tiếp phần còn lại." }
         catch { status = "Tải hoặc kiểm tra thất bại. Playlist trước vẫn được giữ." }
     }
 }
@@ -402,7 +403,7 @@ struct ListeningCard: View {
     let clip: VerifiedPlaylist.Clip
     let store: OfflineAudioStore
     @AppStorage("htn-hide-transcript") private var hidden = false
-    @AppStorage("htn-listen-ruby") private var ruby = false
+    @AppStorage("htn-ruby") private var ruby = RubyMode.level
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var answer = ""
     private var active: Double? { clip.lesson?.sentence(at: player.position)?.start }
@@ -454,7 +455,7 @@ struct ListeningCard: View {
 
     @ViewBuilder private var switches: some View {
         Toggle("Ẩn lời thoại", isOn: $hidden)
-        Toggle("Furigana", isOn: $ruby)
+        Picker("Phiên âm", selection: $ruby) { ForEach(RubyMode.allCases, id: \.self) { Text($0.label).tag($0) } }
     }
 
     @ViewBuilder private var controls: some View {
@@ -487,8 +488,8 @@ struct ListeningCard: View {
                     VStack(spacing: 4) {
                         ForEach(segments, id: \.start) { line in
                             Button { player.seek(line.start) } label: {
-                                JapaneseText(line.ruby?.map { JapaneseSegment($0.text, reading: $0.reading) }
-                                    ?? [JapaneseSegment(line.text)], furigana: ruby)
+                                RubyText(parts: line.ruby?.map { JapaneseSegment($0.text, reading: $0.reading) }
+                                    ?? [JapaneseSegment(line.text)], level: clip.lesson?.level ?? "N5", center: true)
                                     .allowsHitTesting(false).padding(8).frame(maxWidth: .infinity)
                                     .contentShape(Rectangle())
                                     .background(active == line.start ? Paper.route("N4").tint : .clear, in: RoundedRectangle(cornerRadius: 14))

@@ -7,6 +7,7 @@ import { batch, threeDays } from './days'
 const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => prefix + i)
 const course = [lesson(1, 'N5', [...ids('a', 20), 'ag0', 'ag1']), lesson(26, 'N4', [...ids('b', 20), ...ids('bg', 9)])]
 const entries = course.flatMap(({ items, level }) => items.map((id) => entry(id, level, id[1] === 'g' ? 'grammar' : 'vocabulary')))
+const none = { words: 0, kanji: 0, grammar: 0 }
 const now = new Date(2026, 11, 25, 10)
 const at = (day: number, hour = 9, minute = 0) => new Date(2026, 11, day, hour, minute)
 
@@ -67,16 +68,21 @@ test('today counts new items from the previous lesson after a jump', async () =>
 test('finishing the cap still offers another batch', async () => {
   const { today } = await days([...ids('a', 7), 'ag0'].map((id): Review => [id, at(25)]))
   expect(today).toMatchObject({ words: { done: 7, total: 7 }, grammar: { done: 1, total: 1 } })
-  expect(batch(today, 8)).toEqual({ words: 8, grammar: 1 })
-  expect(batch(today, 0)).toEqual({ words: 8, grammar: 1 })
-  expect(batch(today, 8, 'ngu-phap')).toEqual({ words: 0, grammar: 1 })
-  expect(batch(today, 8, 'tu')).toEqual({ words: 8, grammar: 0 })
+  const left = { words: 13, kanji: 9, grammar: 1 }
+  expect(batch(today, 8, left)).toEqual({ words: 5, kanji: 2, grammar: 1 })
+  expect(batch(today, 0, left)).toEqual({ words: 5, kanji: 2, grammar: 1 })
+  expect(batch(today, 8, left, 'grammar')).toEqual({ ...none, grammar: 2 })
+  expect(batch(today, 8, left, 'kanji')).toEqual({ ...none, kanji: 4 })
+  expect(batch(today, 8, left, 'words')).toEqual({ ...none, words: 8 })
+  // A part that has run out leaves its places to the others.
+  expect(batch(today, 8, { words: 13, kanji: 0, grammar: 0 })).toEqual({ ...none, words: 8 })
+  expect(batch(today, 8, { words: 1, kanji: 9, grammar: 3 })).toEqual({ words: 1, kanji: 6, grammar: 1 })
 })
 
 test('a batch finishes what is left of today first', async () => {
   const { today } = await days(ids('a', 3).map((id): Review => [id, at(25)]))
-  expect(batch(today, 8)).toEqual({ words: 4, grammar: 1 })
-  expect(batch(today, 8, 'tu')).toEqual({ words: 4, grammar: 0 })
+  expect(batch(today, 8, none)).toEqual({ words: 4, kanji: 0, grammar: 1 })
+  expect(batch(today, 8, none, 'words')).toEqual({ ...none, words: 4 })
 })
 
 test('tomorrow counts cards due after now and before the end of tomorrow', async () => {
@@ -95,7 +101,7 @@ test('tomorrow moves to the next lesson when today finishes this one', async () 
 })
 
 test('asking for one finished kind still offers more of it', () => {
-  const today = { review: { done: 0, total: 0 }, again: 0, words: { done: 7, total: 7 }, grammar: { done: 0, total: 1 } }
-  expect(batch(today, 8, 'tu')).toEqual({ words: 8, grammar: 0 })
-  expect(batch(today, 8)).toEqual({ words: 0, grammar: 1 })
+  const today = { review: { done: 0, total: 0 }, again: 0, words: { done: 7, total: 7 }, kanji: { done: 0, total: 0 }, grammar: { done: 0, total: 1 } }
+  expect(batch(today, 8, none, 'words')).toEqual({ ...none, words: 8 })
+  expect(batch(today, 8, none)).toEqual({ ...none, grammar: 1 })
 })

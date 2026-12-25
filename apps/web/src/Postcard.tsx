@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './art'
-import { Japanese, type JapaneseSegment } from './Japanese'
+import type { Level } from './curriculum-model'
+import type { JapaneseSegment } from './Japanese'
+import { Ruby, RubyControl } from './Ruby'
 
 export type Segment = { text: string; start: number; end: number; ruby?: JapaneseSegment[] }
 
@@ -30,7 +32,6 @@ export function Postcard({ src, lesson, onError }: {
   const [playing, setPlaying] = useState(false)
   const [repeat, setRepeat] = useState(false)
   const [hidden, toggleHidden] = useSwitch('htn-hide-transcript')
-  const [ruby, toggleRuby] = useSwitch('htn-listen-ruby')
   const parts = lesson.segments ?? []
   const active = currentSentence(parts, time)
 
@@ -39,7 +40,7 @@ export function Postcard({ src, lesson, onError }: {
     const line = box?.querySelector<HTMLElement>('[aria-current=true]')
     if (box && line) box.scrollTo({ top: line.offsetTop + (line.offsetHeight - box.clientHeight) / 2,
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-  }, [active, hidden, ruby])
+  }, [active, hidden])
 
   function seek(t: number) {
     const player = audio.current!
@@ -93,12 +94,12 @@ export function Postcard({ src, lesson, onError }: {
     </div>
     <div className="switches">
       <label className="remember">Ẩn lời thoại<input role="switch" type="checkbox" checked={hidden} onChange={toggleHidden} /></label>
-      <label className="remember">Furigana<input role="switch" type="checkbox" checked={ruby} onChange={toggleRuby} /></label>
+      <RubyControl />
     </div>
     {!hidden && (parts.length ? <div ref={lines} className="transcript">
       {parts.map(part => <button key={part.start} aria-current={part === active} disabled={!duration}
         onClick={() => seek(part.start)}>
-        <Japanese segments={part.ruby ?? [part]} furigana={ruby} />
+        <Ruby text={part.ruby ?? [part]} level={lesson.level as Level} />
       </button>)}
     </div> : <p lang="ja">{lesson.content}</p>)}
   </div>

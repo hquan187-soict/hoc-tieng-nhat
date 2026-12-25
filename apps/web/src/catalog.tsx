@@ -1,12 +1,13 @@
 import { Postcard, type Segment } from './Postcard'
 import { useEffect, useState } from 'react'
+import type { Level } from './curriculum-model'
 import { accountRequest, apiOrigin, clearLogin, type OwnerSession } from './auth'
 import type { MockRelease } from './jlpt'
 
 type Reference = { id: string; bytes: number; sha256: string }
-type Lesson = { id: string; kind: 'reading' | 'listening'; level: string; content: string; question: string
+export type Track = { id: string; kind: 'reading' | 'listening'; level: string; content: string; question: string
   segments?: Segment[]; choices: string[]; answer: string; explanation: string }
-export type Catalog = MockRelease & { generation: number; packs: Reference[]; tracks: Reference[]; lessons: Lesson[]; course?: unknown }
+export type Catalog = MockRelease & { generation: number; packs: Reference[]; tracks: Reference[]; lessons: Track[]; course?: unknown }
 
 async function digest(data: ArrayBuffer) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
@@ -50,7 +51,7 @@ export async function recordingBlob(owner: OwnerSession, release: Catalog, id: s
   return new Blob([data], { type: 'audio/mp4' })
 }
 
-export function Recording({ owner, release, id, lesson }: { lesson?: Lesson; owner: OwnerSession; release: Catalog; id: string }) {
+export function Recording({ owner, release, id, lesson }: { lesson?: Track; owner: OwnerSession; release: Catalog; id: string }) {
   const [src, set] = useState('')
   const [failed, fail] = useState(false)
   useEffect(() => {
@@ -69,15 +70,20 @@ export function Recording({ owner, release, id, lesson }: { lesson?: Lesson; own
     ? lesson ? <Postcard src={src} lesson={lesson} onError={() => fail(true)} /> : <audio controls onError={() => fail(true)} src={src} aria-label="Bản thu câu nghe" /> : <p>Đang tải âm thanh…</p>
 }
 
-export function Lessons({ owner, release, kind }: { owner: OwnerSession; release: Catalog; kind: Lesson['kind'] }) {
-  const items = release.lessons.filter(item => item.kind === kind)
+export function Lessons({ owner, release, kind, level }: { owner: OwnerSession; release: Catalog; kind: Track['kind']; level: Level }) {
+  const all = release.lessons.filter(item => item.kind === kind)
+  const levels = [...new Set(all.map(item => item.level))].sort().reverse()
+  const [line, setLine] = useState(levels.includes(level) ? level as string : levels[0])
+  const items = all.filter(item => item.level === line)
   const [id, select] = useState('')
   const [answer, choose] = useState('')
   const lesson = items.find(item => item.id === id) ?? items[0]
   return <section className="panel knowledge-detail fields lesson-panel">
+    <div className="seg" role="group" aria-label="Cấp độ">{levels.map(item => <button key={item} type="button" aria-pressed={line === item}
+      onClick={() => { setLine(item); select(''); choose('') }}>{item}</button>)}</div>
     <label className="field">{kind === 'reading' ? 'Bài đọc' : 'Bài nghe'}
       <select value={lesson.id} onChange={event => { select(event.target.value); choose('') }}>
-        {items.map(item => <option key={item.id} value={item.id}>{item.level} · {item.id.split('-').at(-1)}</option>)}
+        {items.map(item => <option key={item.id} value={item.id}>Bài {Number(item.id.split('-').at(-1))}</option>)}
       </select>
     </label>
     {kind === 'reading' ? <p lang="ja">{lesson.content}</p> :

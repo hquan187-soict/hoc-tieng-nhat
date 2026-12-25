@@ -24,9 +24,16 @@ enum Paper {
     static let onAction = Color(rgb: Theme.light.onAction)
     static let lip = Color(rgb: Theme.light.lip)
     static let here = Color(rgb: Theme.light.here)
+    /// A wrong answer.
+    static let miss = pair(0xA92B1D, 0xFF9D8D)
+    static let missTint = pair(0xF8DCD2, 0x472823)
 
     static func route(_ level: String) -> (fill: Color, text: Color, tint: Color) {
         (color { $0.route(level).fill }, color { $0.route(level).text }, color { $0.route(level).tint })
+    }
+
+    static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { UIColor(Color(rgb: $0.userInterfaceStyle == .dark ? dark : light)) })
     }
 
     private static func color(_ value: @escaping @Sendable (Theme) -> UInt32) -> Color {

@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { Level } from './curriculum-model'
 
 const icons = {
@@ -15,6 +16,8 @@ const icons = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   play: 'M8 5v14l11-7Z',
   pause: 'M8.500 5v14M15.500 5v14',
+  sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M18.400 5.600 17 7M7 17l-1.400 1.400',
+  moon: 'M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10Z',
 }
 export type IconName = keyof typeof icons
 
@@ -94,4 +97,54 @@ export function Station({ level }: { level: Level }) {
     <path d="M0 0h1200v52H0z" fill="var(--roof)" /><path d="M0 52h1200v8H0z" fill="var(--beam)" />
     <g transform="translate(690 372)"><CatShape /></g>
   </svg>
+}
+
+const fuji = <><path d="M560 300Q690 250 760 130q22-20 60 0Q900 250 1060 300Z" fill="var(--far)" />
+  <path d="M728 180q24-34 32-50 22-20 60 0 12 22 34 52l-24-10-16 18-20-20-22 18-18-18Z" fill="var(--snow)" /></>
+
+function Sky({ id }: { id: string }) {
+  return <><defs><linearGradient id={id} x2="0" y2="1"><stop stopColor="var(--sky1)" /><stop offset="1" stopColor="var(--sky2)" /></linearGradient></defs>
+    <path fill={`url(#${id})`} d="M0 0h1200v520H0z" /></>
+}
+
+/** A stretch of open track. The mini test runs its train along it. */
+export function Track() {
+  return <svg viewBox="0 0 1200 150" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><Sky id="track-sky" />
+    <g transform="translate(120 -82) scale(.7)">{fuji}</g><circle cx="960" cy="42" r="20" fill="var(--orb)" />
+    <path d="M0 104q160-56 330-20t330 0 300-10 240 10v80H0Z" fill="var(--hill)" /><path d="M0 116q200-30 420-6t420-6 360 6v50H0Z" fill="var(--hill2)" />
+    <path d="M0 122h1200v28H0z" fill="var(--plat)" /><path d="M0 122h1200" stroke="var(--roof)" strokeWidth="4" /></svg>
+}
+
+/** The train that carries today's cards, beside the departure board. */
+export function Departure({ level }: { level: Level }) {
+  return <svg data-level={level} viewBox="640 60 420 340" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><Sky id="departure-sky" />
+    <circle cx="1000" cy="142" r="26" fill="var(--orb)" />{fuji}
+    <path d="M0 300q160-80 330-30t330 0 300-10 240 10v140H0Z" fill="var(--hill)" /><path d="M0 335q200-60 420-10t420-10 360 10v90H0Z" fill="var(--hill2)" />
+    <g className="train"><g transform="translate(800 196) scale(.72)"><Cars level={level} /></g></g>
+    <path d="M0 338h1200v90H0z" fill="var(--plat)" /><path d="M0 338h1200v5H0z" fill="var(--plat2)" /><path d="M0 348h1200v8H0z" fill="#e9b72f" />
+    <g transform="translate(700 282)"><CatShape /></g></svg>
+}
+
+/** The ink stamp a station gives. Its edges wobble a little, like a real one. */
+export function Stamp({ n, level, title, ja, date }: { n: number; level: Level; title: string; ja: string; date?: Date }) {
+  const id = useId()
+  const day = date && date.getTime() > 1 ? ' · ' + date.toLocaleDateString('vi', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
+  return <svg className="stamp" data-level={level} viewBox="0 0 200 200" role="img" aria-label={`Dấu ga bài ${n}${day}`}>
+    <defs><path id={id + 'top'} d="M21 100a79 79 0 0 1 158 0" /><path id={id + 'low'} d="M14 100a86 86 0 0 0 172 0" />
+      <filter id={id + 'ink'}><feTurbulence baseFrequency=".09" numOctaves="3" seed={n} /><feDisplacementMap in="SourceGraphic" scale="2.6" /></filter></defs>
+    <g filter={`url(#${id}ink)`} fill="none" stroke="currentColor"><circle cx="100" cy="100" r="95" strokeWidth="5" /><circle cx="100" cy="100" r="70" strokeWidth="2.5" />
+      <path d="M62 92q18-10 28-34 10-9 20 0 10 24 28 34" strokeWidth="3.5" /><path d="M84 71l8-6 8 7 8-7 8 6" strokeWidth="2.5" />
+      <path d="M36 92h128M36 126h128" strokeWidth="3" />
+      <path d="M58 160v-18q0-10 10-10h64q10 0 10 10v18ZM58 149h84M68 137h13v8H68zM87 137h26v8H87zM119 137h13v8h-13z" strokeWidth="2.5" /></g>
+    <g fill="currentColor" textAnchor="middle" fontWeight="800">
+      <text x="100" y="117" fontSize={ja.length > 9 ? 13 : ja.length > 6 ? 17 : 22} lang="ja">{ja}</text>
+      <text fontSize={title.length > 22 ? 11 : 13} letterSpacing=".6"><textPath href={`#${id}top`} startOffset="50%">{title}</textPath></text>
+      <text fontSize="13"><textPath href={`#${id}low`} startOffset="50%">{level} · bài {n}{day}</textPath></text></g></svg>
+}
+
+export function Hanko() {
+  return <svg className="hanko" viewBox="0 0 150 190" aria-hidden="true">
+    <path d="M58 20q17-20 34 0 8 14-2 40l-4 52H64l-4-52q-10-26-2-40Z" fill="#b98452" /><path d="M78 12q12 4 12 20l-8 78h-6Z" fill="#8d5f38" opacity=".55" />
+    <rect x="18" y="110" width="114" height="34" rx="9" fill="#8d5f38" /><rect x="18" y="110" width="114" height="11" rx="5" fill="#b98452" />
+    <rect x="24" y="144" width="102" height="13" fill="#4b3f36" /></svg>
 }

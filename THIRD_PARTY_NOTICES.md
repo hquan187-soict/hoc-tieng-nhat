@@ -7,6 +7,7 @@ Tác giả giữ bản quyền mặc định đối với mã nguồn và tài s
 - **FSRS-6** sử dụng [TS-FSRS](packages/fsrs/TS-FSRS-LICENSE) và [FSRS binding](packages/fsrs/BINDING-LICENSE) của Open Spaced Repetition, cùng [Swift FSRS](apps/ios/Packages/HTNCore/Vendor/FSRS-LICENSE) của Ben Smiley. Giữ nguyên các thông báo MIT khi phân phối lại các thành phần này.
 - **Âm thanh luyện nghe mẫu** được tổng hợp từ lời thoại tiếng Nhật với HTS Voice Mei của MMDAgent Project Team, © Nagoya Institute of Technology, Department of Computer Science. Các đoạn được kết xuất thành tệp WAV. Xem [thông báo gốc](apps/ios/HTN/OfflineFixture/P11/MEI-LICENSE.txt) và [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 - **Rounded M+ 1c** (Medium và ExtraBold), © 2016 The Rounded M+ Project Authors, dùng cho chữ trên web. Bộ chữ đã rút gọn còn chữ Latin, dấu tiếng Việt và kana. Xem [SIL Open Font License 1.1](apps/web/src/fonts/OFL.txt).
+- **Tranh từ vựng** trong [apps/web/public/hinh](apps/web/public/hinh) và danh mục ảnh `Pictures` của ứng dụng iPhone: All emojis designed by [OpenMoji](https://openmoji.org/) – the open-source emoji and icon project. License: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Tranh giữ nguyên, chỉ chọn lọc và đặt trên nền màu giấy.
 - Các thư viện cài qua pnpm có phiên bản cụ thể trong [lockfile](pnpm-lock.yaml). Giấy phép nằm trong từng gói. Kiểm tra lại thông báo cần đi kèm trước khi phân phối bản biên dịch.
 
 ## Nguồn dùng để biên soạn học liệu riêng

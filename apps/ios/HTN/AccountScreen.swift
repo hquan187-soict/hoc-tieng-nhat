@@ -27,6 +27,8 @@ struct AccountScreen: View {
     @ObservedObject var reminders: LocalReminders
     let now: Date
     let open: (StudyStart) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("htn-ruby") private var ruby = RubyMode.level
     @State private var email = ""
     @State private var password = ""
     @State private var visible = false
@@ -109,6 +111,9 @@ struct AccountScreen: View {
                     Picker("Giao diện", selection: $theme) {
                         ForEach(DeviceTheme.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    Picker("Phiên âm", selection: $ruby) {
+                        ForEach(RubyMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
                     Picker("Chấm thẻ", selection: $swipe) {
                         Text("Nút").tag(false)
                         Text("Vuốt").tag(true)
@@ -119,10 +124,14 @@ struct AccountScreen: View {
                     DisclosureGroup("Nguồn học liệu") {
                         Text("JMdict và KANJIDIC2 của James William Breen và [EDRDG](https://www.edrdg.org/edrdg/licence.html), chọn lọc và dịch sang tiếng Việt theo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).")
                         Text("Nhãn cấp độ tham khảo [OpenJLPT](https://github.com/evanclan/OpenJLPT/blob/v0.2.0/NOTICE.md), Jonathan Waller và EDRDG.")
+                        Text("Hình minh họa: All emojis designed by [OpenMoji](https://openmoji.org/) – the open-source emoji and icon project. License: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).")
                         Text("Audio mẫu tổng hợp bằng HTS Voice Mei · Nagoya Institute of Technology · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)")
                     }
                 }
-            }.navigationTitle("Tôi")
+            }.navigationTitle("Tôi").toolbar {
+                Button { theme = scheme == .dark ? .light : .dark } label: { ArtIcon(scheme == .dark ? "sun" : "moon", size: 24).frame(minWidth: 44, minHeight: 44) }
+                    .accessibilityLabel(scheme == .dark ? "Đổi sang nền sáng" : "Đổi sang nền tối")
+            }
         }
     }
 }
@@ -150,7 +159,7 @@ private struct RhythmSection: View {
                                 .accessibilityIdentifier("forecast-\(window.days)")
                         }
                     } footer: {
-                        Text("Dựa vào lịch FSRS trên máy, gồm mục quá hạn. Chưa tính lần lặp hoặc học liệu mới.")
+                        Text("Tính cả mục đã quá hạn. Chưa tính lần lặp hoặc từ mới.")
                     }
                 }.navigationTitle("Dự báo tải ôn")
             }

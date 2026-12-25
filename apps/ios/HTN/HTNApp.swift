@@ -55,6 +55,8 @@ struct LearningTabs: View {
                 .tabItem { Label("Tôi", image: "icon-me") }.tag(Tab.me)
         }
         .paperText()
+        .environmentObject(player)
+        .environment(\.kanjiLevels, model.kanji)
         .buttonBorderShape(.roundedRectangle(radius: 14))
         .overlay { if !showQuick && celebrating { Celebration() } }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { now = $0; Task { await model.refreshStudy() } }
@@ -69,7 +71,8 @@ struct LearningTabs: View {
             try? await Task.sleep(for: .seconds(3))
             celebrating = false
         }
-        .sheet(isPresented: $showQuick) { QuickReviewScreen(model: model, home: { selection = .station }, open: open).overlay { if celebrating { Celebration() } }.paperText() }
+        .sheet(isPresented: $showQuick) { QuickReviewScreen(model: model, home: { selection = .station }, open: open).overlay { if celebrating { Celebration() } }.paperText()
+            .environment(\.kanjiLevels, model.kanji) }
         .sheet(isPresented: $showStarter) { NavigationStack { OfflineStarter() }.paperText() }
         .task {
             await model.open()
@@ -134,7 +137,7 @@ struct LearningTabs: View {
         guard pendingBedtime, model.pack != nil, model.reviews != nil else { return }
         pendingBedtime = false
         if model.quick?.finished == false && model.quick?.minutes != 1 { return }
-        open(.due(minutes: 1))
+        open(.due(minutes: 1, limit: 5))
     }
 }
 

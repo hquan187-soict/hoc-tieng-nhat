@@ -23,10 +23,10 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
   await nav('Tra cứu')
   await expect(page.getByText(/4820 kết quả/)).toBeVisible({ timeout: 45000 })
   for (const level of levels) {
-    await page.getByLabel('Cấp độ').selectOption(level)
+    await page.getByRole('group', { name: 'Cấp độ' }).getByRole('button', { name: level }).click()
     for (const kind of ['vocabulary', 'kanji', 'grammar']) {
       const entry = rows(level, kind)[0]
-      await page.getByLabel('Loại học liệu').selectOption(kind)
+      await page.getByRole('group', { name: 'Loại học liệu' }).getByRole('button', { name: { vocabulary: 'Từ vựng', kanji: 'Kanji', grammar: 'Ngữ pháp' }[kind] }).click()
       await page.getByPlaceholder('Kana, romaji hoặc tiếng Việt').fill(entry.text ?? entry.point)
       await expect(page.locator('.explorer-grid a[href="/kham-pha/' + entry.id + '"]')).toBeVisible()
     }
@@ -59,6 +59,8 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     await route.fulfill({ response, json: header })
   })
   await nav('Nghe đọc nói viết')
+  const level = (id: string) => page.locator('.lesson-panel').getByRole('button', { name: id.slice(0, 2).toUpperCase(), exact: true }).click()
+  await level('n5-reading-001')
   await page.getByRole('combobox', { name: 'Bài đọc', exact: true }).selectOption('n5-reading-001')
   await expect(page.getByText(rows('N5', 'reading')[0].content, { exact: true })).toBeVisible()
   // Vite does not apply the Pages response headers during local tests.
@@ -74,6 +76,7 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
   await page.getByRole('link', { name: 'Nghe', exact: true }).click()
   const lesson = page.getByRole('combobox', { name: 'Bài nghe', exact: true })
   for (const id of ['n5-listening-001', 'n3-listening-003']) {
+    await level(id)
     await lesson.selectOption(id)
     const item = rows(id.slice(0, 2), 'listening').find(row => row.id === id)
     const question = page.getByRole('heading', { name: item.question, exact: true })
@@ -93,6 +96,7 @@ test('owner studies the published N5–N3 catalog and completes three full mocks
     await click(item.choices[0])
     await expect(page.getByText(item.explanation, { exact: false })).toBeVisible()
   }
+  await level('n5')
   await lesson.selectOption('n5-listening-002')
   await click('Phát')
   await expect.poll(() => page.locator('audio').evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.2)

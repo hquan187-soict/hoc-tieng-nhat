@@ -31,9 +31,10 @@ def entry(row):
                               answers=[q['answer']], explanation=q.get('explanation', meaning),
                               hints=['Đọc lại câu hỏi.', 'Đối chiếu từng lựa chọn.']))
     if not questions:
+        reading = row['readings'][0] if row['kind'] == 'vocabulary' else row['reading']
         questions.append(dict(id=key+'-recall', unitId=key, kind='jp-vn',
-                              prompt=f"Nghĩa của {row['text']}（{row['reading']}）là gì?",
-                              answers=[meaning], explanation=meaning, hints=[row['reading'], row['text']]))
+                              prompt=f"Nghĩa của {row['text']}（{reading}）là gì?",
+                              answers=[meaning], explanation=meaning, hints=[reading, row['text']]))
     return dict(id=key, level=row['level'], kind=row['kind'], visibility='public',
                 text=row['point'] if grammar else row['text'], readings=row.get('readings', []),
                 romaji=[], formation=row.get('content', ''), relatedIds=[],

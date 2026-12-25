@@ -8,6 +8,7 @@ import type { Lesson } from './course'
 import { pickCards } from './pick-cards'
 import type { Pick } from './pick-cards'
 import { Cat, Icon } from './art'
+import { Ruby, Word } from './Ruby'
 import type { Study } from './use-study'
 import type { Workspace } from './workspace'
 import { Confetti, dailyStats, read } from './Daily'
@@ -66,6 +67,7 @@ export function Flashcards({ account, study, workspace, pick }: { account: Accou
   const entry = current?.entry
   const grammar = entry?.kind === 'grammar'
   const example = grammar && entry.formation.endsWith('。') ? entry.formation : '「' + entry?.text + '」はどういう意味ですか。'
+  const ruby = grammar ? study.sources.ruby[entry.id]?.replace(/[{}|]/g, '') : undefined
   const speech = !entry ? '' : back ? [entry.readings[0] || entry.text, example].join('。') : entry.text
   useEffect(() => {
     const player = audio.current
@@ -133,7 +135,7 @@ export function Flashcards({ account, study, workspace, pick }: { account: Accou
 
   if (!current || !entry) return !cards || !ratings.length
     ? <section className="panel deck">{cards && <Cat />}
-      <p role="status">{message || (cards ? pick.kind === 'due' ? 'Hết thẻ đến hạn.' : 'Bài này không còn mục mới.' : 'Đang tải thẻ…')}</p>
+      <p role="status">{message || (cards ? pick.kind === 'due' ? 'Hết thẻ đến hạn.' : pick.kind === 'items' ? 'Các mục này không còn trong học liệu.' : 'Bài này không còn mục mới.' : 'Đang tải thẻ…')}</p>
       {cards && <Next study={study} workspace={workspace} pick={pick} />}</section>
     : <section className="panel deck done"><Confetti /><Cat /><h1>Hoàn thành!</h1>
       <p>{ratings.length} thẻ · Nhớ {Math.round(100 * ratings.filter(r => r > 1).length / ratings.length)}%</p>
@@ -178,13 +180,13 @@ export function Flashcards({ account, study, workspace, pick }: { account: Accou
           if (audio.current?.src) void audio.current.play().catch(speak)
           else speak()
         }}><Icon name="speaker" /></button></header>
-      <button aria-hidden={back} tabIndex={back ? -1 : 0} className="front" onClick={() => flip(true)}><strong lang="ja">{entry.text}</strong>
+      <button aria-hidden={back} tabIndex={back ? -1 : 0} className="front" onClick={() => flip(true)}><strong><Word entry={entry} /></strong>
         <span>Lật thẻ</span></button>
       {back &&
         <div className="reverse">
           <ruby lang="ja">{entry.text}<rt>{entry.readings.join(' · ')}</rt></ruby>
           <h2>{sense.meaning}</h2>
-          <div><strong lang="ja">{example}</strong>
+          <div><strong>{ruby ? <Ruby text={ruby} level={entry.level} /> : <span lang="ja">{example}</span>}</strong>
             {example.startsWith('「') && <p>“{entry.text}” nghĩa là gì?</p>}</div>
         </div>}
     </div>
@@ -200,11 +202,12 @@ export function Flashcards({ account, study, workspace, pick }: { account: Accou
 /** One way forward after a session: more of this lesson, else the lesson the learner is on, else home. */
 function Next({ study, workspace, pick }: { study: Study; workspace: Workspace; pick: Pick }) {
   const { lesson, progress, days, course } = study
-  const open = pick.kind !== 'due' && pick.lesson.items.some(id => !progress.learned.has(id)) ? pick.lesson : lesson
+  const open = 'lesson' in pick && pick.lesson.items.some(id => !progress.learned.has(id)) ? pick.lesson : lesson
   const waiting = !course || Boolean(days && days.today.review.total - days.today.review.done + days.today.again)
   return <div className="actions">
     {open && <StudyLesson target={open} study={study} workspace={workspace} className="primary">Học tiếp bài {open.n}</StudyLesson>}
     {pick.kind === 'due' && waiting && <Link className="button" replace to="/on-tap?the=15">Ôn tiếp</Link>}
+    {pick.kind === 'items' && <Link className="button" to="/on-tap">Về Ôn tập</Link>}
     <Link className={open ? 'button' : 'primary'} to="/">Về trang chủ</Link>
   </div>
 }

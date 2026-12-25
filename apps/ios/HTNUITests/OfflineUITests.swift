@@ -5,9 +5,12 @@ private extension XCUIApplication {
     @discardableResult
     func reach(_ element: XCUIElement, above: Bool = false) -> XCUIElement {
         func ready() -> Bool { element.exists && element.isHittable }
+        if ready() { return element }
         _ = element.waitForExistence(timeout: 1)
-        for turn in 0..<18 where !ready() {
+        var turn = 0
+        while turn < 18, !ready() {
             if (turn < 9) == above { swipeDown() } else { swipeUp() }
+            turn += 1
         }
         XCTAssertTrue(element.waitForExistence(timeout: 3) && element.isHittable, "Expected \(element)\n\(debugDescription)")
         return element
@@ -19,6 +22,12 @@ private extension XCUIApplication {
         for _ in 0..<4 where !navigationBars["Ôn tập"].waitForExistence(timeout: 1) {
             navigationBars.buttons.element(boundBy: 0).tap()
         }
+    }
+
+    func openHistory() {
+        openReview()
+        reach(buttons["Lịch sử ôn"]).tap()
+        XCTAssertTrue(navigationBars["Lịch sử ôn"].waitForExistence(timeout: 5))
     }
 
     func openPractice() {
@@ -127,7 +136,7 @@ final class OfflineUITests: XCTestCase {
             password.typeText(credentials["password"]!)
             app.buttons["Đăng nhập"].tap()
             XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
-            app.tabBars.buttons["Ôn tập"].tap()
+            app.openHistory()
         }
 
         func row(_ unit: String, due: Int64) -> XCUIElement {
@@ -263,7 +272,7 @@ final class OfflineUITests: XCTestCase {
         }
 
         app.reach(app.buttons["Tải bản học liệu mới nhất"]).tap()
-        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Đã lưu học liệu trên iPhone."].waitForExistence(timeout: 12))
         app.openPractice()
         choose("Nhật → Việt")
         start()
@@ -299,7 +308,7 @@ final class OfflineUITests: XCTestCase {
         start()
         XCTAssertTrue(app.staticTexts["Nghe từ giả."].waitForExistence(timeout: 5))
         app.buttons["Nghe tiếng Nhật"].tap()
-        let voiceMissing = app.staticTexts["Thiết bị chưa có giọng tiếng Nhật."].exists
+        let voiceMissing = app.staticTexts["Chưa có giọng Nhật trên máy."].exists
         app.navigationBars.buttons.element(boundBy: 0).tap()
         synchronize()
         let afterListening = try await api("sync/snapshot", token: token)
@@ -307,7 +316,7 @@ final class OfflineUITests: XCTestCase {
         let after = try await memory()
         XCTAssertEqual(after as NSDictionary, assisted as NSDictionary)
 
-        app.openReview()
+        app.openHistory()
         let unit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "架空猫, Mèo tưởng tượng, Đến hạn")).firstMatch
         reveal(unit)
         unit.tap()
@@ -353,7 +362,7 @@ final class OfflineUITests: XCTestCase {
         }
 
         func checkPreview(due: Int64, preview: [Int64], reviews: Int) {
-            app.openReview()
+            app.openHistory()
             let summary = app.buttons["fixture-unit, Đến hạn " + date(due)]
             reveal(summary)
             summary.tap()
@@ -408,7 +417,7 @@ final class OfflineUITests: XCTestCase {
         app.tabBars.buttons["Tôi"].tap()
         app.reach(app.buttons["Đồng bộ ngay"], above: true).tap()
         XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 12))
-        app.openReview()
+        app.openHistory()
         let summary = app.buttons["fixture-unit, Đến hạn " + date(savedPreview[2])]
         reveal(summary)
         summary.tap()
@@ -551,7 +560,7 @@ final class OfflineUITests: XCTestCase {
         }
         login()
         app.reach(app.buttons["Tải bản học liệu mới nhất"]).tap()
-        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Đã lưu học liệu trên iPhone."].waitForExistence(timeout: 10))
         app.openPractice()
         let exam = app.buttons["Làm đề luyện"]
         app.reach(exam)
@@ -576,7 +585,7 @@ final class OfflineUITests: XCTestCase {
         app.launch()
         login()
         app.openPractice()
-        let former = app.staticTexts["Chưa đúng · Bản 3"]
+        let former = app.staticTexts["Chưa đúng"].firstMatch
         app.reach(former)
         former.tap()
         XCTAssertTrue(app.staticTexts["Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá."].waitForExistence(timeout: 8))
@@ -631,7 +640,7 @@ final class OfflineUITests: XCTestCase {
         let baseline = try await reviewEvents(token: token)
         XCTAssertTrue(baseline.isEmpty)
         app.reach(app.buttons["Tải bản học liệu mới nhất"]).tap()
-        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Đã lưu học liệu trên iPhone."].waitForExistence(timeout: 12))
 
         app.terminate()
         app.launchArguments = offline
@@ -666,7 +675,7 @@ final class OfflineUITests: XCTestCase {
         let pendingReview = app.staticTexts["Chờ đồng bộ"]
         for _ in 0..<4 where !pendingReview.isHittable { app.swipeUp() }
         XCTAssertTrue(pendingReview.isHittable)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Đúng độc lập · Bản ")).count, 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Đúng độc lập")).count, 1)
         let whileOffline = try await reviewEvents(token: token)
         XCTAssertTrue(whileOffline.isEmpty)
         print("PASS offline relaunch retains one review in owner history and zero server events")
@@ -730,7 +739,7 @@ final class OfflineUITests: XCTestCase {
         XCTAssertFalse(reauthenticate.exists)
         capture("P09 iOS empty Pull for a fresh account")
         app.reach(app.buttons["Tải bản học liệu mới nhất"]).tap()
-        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Đã lưu học liệu trên iPhone."].waitForExistence(timeout: 10))
         app.openPractice()
         let exam = app.buttons["Làm đề luyện"]
         app.reach(exam)
@@ -745,7 +754,7 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Kết quả phiên"].waitForExistence(timeout: 8))
         account.tap()
         XCTAssertTrue(reauthenticate.waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."].exists)
+        XCTAssertTrue(app.staticTexts["Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến."].exists)
         XCTAssertTrue(pending.exists)
         capture("P09 iOS revoked session with two pending reviews")
 
@@ -763,11 +772,11 @@ final class OfflineUITests: XCTestCase {
         capture("P09 iOS rejected empty snapshot")
         app.buttons["Đồng bộ ngay"].tap()
         XCTAssertTrue(reauthenticate.waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học từ gói đã tải."].exists)
+        XCTAssertTrue(app.staticTexts["Cần đăng nhập lại để đồng bộ. Bạn vẫn có thể học ngoại tuyến."].exists)
         XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].exists)
         capture("P09 iOS revoked read requests reauthentication")
         app.openPractice()
-        let former = app.staticTexts["Chưa đúng · Bản 3"]
+        let former = app.staticTexts["Chưa đúng"].firstMatch
         app.reach(former)
     }
 
@@ -780,12 +789,12 @@ final class OfflineUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["Tôi"].tap()
         app.reach(app.buttons["Cài gói thử P08"]).tap()
-        let pack = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Bản ")).firstMatch
+        let pack = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Đã có trên máy: ")).firstMatch
         app.reach(pack, above: true)
         let packLabel = pack.label
-        let export = app.buttons["Xuất gói ra Tệp"]
-        let error = app.staticTexts["Chưa lưu được gói học liệu vào Tệp. Thử lại."]
-        let saved = app.staticTexts["Đã lưu gói học liệu vào Tệp."]
+        let export = app.buttons["Lưu học liệu ra Tệp"]
+        let error = app.staticTexts["Chưa lưu được học liệu vào Tệp. Thử lại."]
+        let saved = app.staticTexts["Đã lưu học liệu vào Tệp."]
         func saveLocally() {
             let local = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["On My iPhone", "Trên iPhone"])).firstMatch
             let localRoot = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@",
@@ -832,7 +841,7 @@ final class OfflineUITests: XCTestCase {
         let tabs = app.tabBars
         app.installSample()
         tabs.buttons["Ôn tập"].tap()
-        app.buttons["3 phút"].tap()
+        app.buttons["Ôn thẻ"].tap()
         XCTAssertTrue(app.buttons["Lật thẻ"].waitForExistence(timeout: 5))
         app.buttons["Để sau"].tap()
         tabs.buttons["Tôi"].tap()
@@ -881,13 +890,13 @@ final class OfflineUITests: XCTestCase {
         app.buttons["Đăng nhập"].tap()
         XCTAssertTrue(app.staticTexts["Đã cập nhật lịch sử."].waitForExistence(timeout: 15))
         app.reach(app.buttons["Tải bản học liệu mới nhất"]).tap()
-        XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 240))
+        XCTAssertTrue(app.staticTexts["Đã lưu học liệu trên iPhone."].waitForExistence(timeout: 240))
         app.terminate()
         app.launchArguments = offline
         app.launch()
         tabs["Tôi"].tap()
         XCTAssertTrue(app.staticTexts["Ngoại tuyến"].waitForExistence(timeout: 15))
-        app.reach(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "4820 mục")).firstMatch)
+        app.reach(app.staticTexts["Đã có trên máy: N5, N4, N3"])
         app.openPractice()
         app.buttons["Playlist ngoại tuyến"].tap()
         let play = app.buttons["Phát"]
@@ -896,7 +905,7 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Đang phát ngoại tuyến"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "-listening-")).firstMatch.exists)
         app.buttons["Dừng"].tap()
-        app.buttons["n3-listening-001"].tap()
+        app.reach(app.buttons["N3 · Bài nghe 001"]).tap()
         let sentence = app.buttons["金額の確認は済みましたが、まだです。"]
         XCTAssertTrue(sentence.waitForExistence(timeout: 8))
         sentence.tap()
@@ -907,6 +916,17 @@ final class OfflineUITests: XCTestCase {
         tabs["Lộ trình"].tap()
         XCTAssertTrue(button(app, starting: "Bài 26, ").waitForExistence(timeout: 10))
         capture(app, "ios-roadmap")
+        button(app, starting: "Bài 26, ").tap()
+        app.reach(app.buttons["Nghe, 0/2 đã nghe"]).tap()
+        app.reach(app.buttons["Phát bài nghe"].firstMatch).tap()
+        XCTAssertTrue(app.buttons["Dừng bài nghe"].waitForExistence(timeout: 5))
+        app.reach(app.buttons["二時半"]).tap()
+        XCTAssertTrue(app.reach(app.buttons["Nghe, 1/2 đã nghe"], above: true).exists)
+        capture(app, "ios-listening")
+        app.reach(app.buttons["Làm mini test"]).tap()
+        XCTAssertTrue(app.staticTexts["Câu 1/10"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         button(app, starting: "Tuyến N3").tap()
         XCTAssertTrue(button(app, starting: "Bài 110, ").waitForExistence(timeout: 5))
         tabs["Sân ga"].tap()
@@ -919,7 +939,7 @@ final class OfflineUITests: XCTestCase {
         app.reach(app.buttons["Đăng xuất"], above: true).tap()
         XCTAssertTrue(app.staticTexts["Đã thoát trên máy."].waitForExistence(timeout: 10))
         app.reach(app.staticTexts["Chưa tải học liệu."])
-        XCTAssertFalse(app.buttons["Xuất gói ra Tệp"].exists)
+        XCTAssertFalse(app.buttons["Lưu học liệu ra Tệp"].exists)
         app.openPractice()
         app.buttons["Playlist ngoại tuyến"].tap()
         XCTAssertTrue(app.buttons["Tải playlist"].waitForExistence(timeout: 10))
@@ -937,10 +957,7 @@ final class OfflineUITests: XCTestCase {
         }
         app.installSample()
         tabs.buttons["Ôn tập"].tap()
-        for length in [1, 3, 5] {
-            XCTAssertTrue(app.buttons["\(length) phút"].exists)
-        }
-        app.buttons["3 phút"].tap()
+        app.buttons["Ôn thẻ"].tap()
         XCTAssertTrue(app.buttons["Lật thẻ"].waitForExistence(timeout: 8))
         app.buttons["Lật thẻ"].tap()
         XCTAssertTrue(app.buttons["Được"].waitForExistence(timeout: 5))
@@ -998,7 +1015,7 @@ extension OfflineUITests {
         let tabs = app.tabBars
         app.installSample()
         tabs.buttons["Ôn tập"].tap()
-        app.buttons["1 phút"].tap()
+        app.buttons["Ôn thẻ"].tap()
         XCTAssertTrue(app.buttons["Lật thẻ"].waitForExistence(timeout: 8))
         app.buttons["Lật thẻ"].tap()
         XCTAssertTrue(app.buttons["Được"].waitForExistence(timeout: 5))
@@ -1106,7 +1123,7 @@ extension OfflineUITests {
         XCTAssertTrue(app.staticTexts["Bạn đang ở N5, bài 13"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Điều mình muốn"].exists)
         XCTAssertTrue(app.buttons["Học bài 13"].isHittable)
-        for row in ["Ôn thẻ đến hạn", "Từ mới bài 13, 0/7", "Ngữ pháp mới, 0/1"] {
+        for row in ["Ôn thẻ đến hạn", "Từ mới bài 13, 0/5", "Kanji mới, 0/2", "Ngữ pháp mới, 0/1"] {
             XCTAssertTrue(button(app, starting: row).isHittable, row)
         }
         capture(app, "station")
@@ -1126,7 +1143,7 @@ extension OfflineUITests {
         let app = course("-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssertTrue(app.staticTexts["Bạn đang ở N5, bài 13"].waitForExistence(timeout: 10))
         capture(app, "station-large-text")
-        app.reach(button(app, starting: "Từ mới bài 13, 0/7"))
+        app.reach(button(app, starting: "Từ mới bài 13, 0/5"))
         capture(app, "station-large-text-today")
         app.reach(button(app, starting: "Ngữ pháp mới, 0/1"))
         app.reach(app.buttons["Học bài 13"], above: true).tap()
@@ -1145,7 +1162,7 @@ extension OfflineUITests {
         XCTAssertTrue(app.tabBars.buttons["Tôi"].isSelected)
         app.installSample()
         app.openReview()
-        app.buttons["3 phút"].tap()
+        app.buttons["Ôn thẻ"].tap()
         rate(app, "Được", next: "Thẻ 2 /")
         app.buttons["Để sau"].tap()
         app.tabBars.buttons["Sân ga"].tap()
@@ -1204,7 +1221,11 @@ extension OfflineUITests {
         XCTAssertTrue(app.staticTexts["Đã học 0/12 mục, 0%"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.reach(app.buttons["Bảng chữ, Hiragana và Katakana"]).tap()
-        XCTAssertTrue(app.staticTexts["Hiragana"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Nghe あ, a"].waitForExistence(timeout: 5))
+        app.buttons["Katakana"].tap()
+        app.reach(app.buttons["Nghe シャ, sha"]).tap()
+        app.reach(app.buttons["Bắt đầu đố"], above: true).tap()
+        XCTAssertTrue(app.staticTexts["Đúng 0/0"].waitForExistence(timeout: 5))
         capture(app, "kana")
     }
 
@@ -1217,7 +1238,7 @@ extension OfflineUITests {
         for n in 1...8 { rate(app, "Được", next: n < 8 ? "Thẻ \(n + 1) / 8" : "Hoàn thành!") }
         capture(app, "finished")
         app.reach(app.buttons["Về Sân ga"]).tap()
-        for row in ["Từ mới bài 13, 7/7", "Ngữ pháp mới, 1/1"] {
+        for row in ["Từ mới bài 13, 5/5", "Kanji mới, 2/2", "Ngữ pháp mới, 1/1"] {
             XCTAssertTrue(button(app, starting: row).waitForExistence(timeout: 5), row)
         }
         capture(app, "station-done")
@@ -1256,8 +1277,8 @@ extension OfflineUITests {
     func testNothingDueOffersLesson() {
         let app = course()
         app.openReview()
-        app.buttons["3 phút"].tap()
-        XCTAssertTrue(app.staticTexts["Hết thẻ đến hạn."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Hôm nay đã hết thẻ đến hạn."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Tất cả, 0 thẻ"].isSelected)
         capture(app, "nothing-due")
         app.buttons["Học bài 13"].tap()
         XCTAssertTrue(app.staticTexts["Thẻ 1 / 8"].waitForExistence(timeout: 8))
@@ -1274,7 +1295,7 @@ extension OfflineUITests {
         rate(app, "Quên", next: "Thẻ 2 / 8")
         app.buttons["Để sau"].tap()
         app.openReview()
-        XCTAssertTrue(app.staticTexts["Cần chú ý"].waitForExistence(timeout: 5))
+        app.reach(app.buttons["Cần chú ý"]).tap()
         let item = button(app, starting: "買い物, mua sắm, Ôn lại bằng một câu khác")
         app.reach(item)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "-unit")).count, 0)
@@ -1305,5 +1326,90 @@ extension OfflineUITests {
         XCTAssertFalse(app.buttons["Khôi phục bản trước"].exists)
         app.reach(app.buttons["Làm tiếp"]).tap()
         XCTAssertTrue(app.staticTexts["Thẻ 2 / 8"].waitForExistence(timeout: 8))
+    }
+
+    func testMiniTestEarnsAStampThatStays() {
+        let app = course()
+        // Answers of the ten questions of lesson 13 in the fixture.
+        let words = ["買い物": "mua sắm", "食堂": "nhà ăn", "美術館": "bảo tàng mỹ thuật", "週末": "cuối tuần", "川": "sông"]
+        let pictures = ["買い物", "食堂", "川", "結婚"]
+        let choices = ["しょくどう", "びじゅつかん", "しゅうまつ", "けっこん", "おまつり"]
+        let typed = ["kaimono", "ichiba", "sanpo"]
+        app.tabBars.buttons["Lộ trình"].tap()
+        XCTAssertTrue(button(app, starting: "Bài 13, ").waitForExistence(timeout: 10))
+        button(app, starting: "Bài 13, ").tap()
+        for part in ["Từ vựng, 0/9 đã học", "Kanji, 0/2 đã học", "Ngữ pháp, 0/1 đã học"] { XCTAssertTrue(app.reach(app.buttons[part]).exists) }
+        app.buttons["Kanji, 0/2 đã học"].tap()
+        XCTAssertTrue(app.staticTexts["Kanji của bài"].waitForExistence(timeout: 5))
+        app.reach(app.buttons["Làm mini test"]).tap()
+
+        func next(_ label: String) {
+            let button = app.buttons[label]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "\(label)\n\(app.debugDescription)")
+            button.tap()
+        }
+        XCTAssertTrue(app.staticTexts["Nối từ với nghĩa"].waitForExistence(timeout: 5))
+        for (word, meaning) in words { app.reach(app.buttons[word]).tap(); app.reach(app.buttons[meaning]).tap() }
+        next("Câu tiếp")
+        XCTAssertTrue(app.staticTexts["Nối hình với từ"].waitForExistence(timeout: 5))
+        for (row, word) in pictures.enumerated() { app.reach(app.buttons["Hình \(row + 1)"]).tap(); app.reach(app.buttons[word]).tap() }
+        next("Câu tiếp")
+        for (index, reading) in choices.prefix(4).enumerated() {
+            if index == 0 {
+                // A miss counts once. The learner may try again at once.
+                app.reach(app.buttons["しょくとう"]).tap()
+                XCTAssertTrue(app.staticTexts["Chưa đúng. Đáp án:"].waitForExistence(timeout: 5))
+                capture(app, "mini-test-wrong")
+                next("Làm lại câu này")
+            }
+            app.reach(app.buttons[reading]).tap()
+            next("Câu tiếp")
+        }
+        for (index, answer) in typed.enumerated() {
+            let field = app.textFields["Cách đọc"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            if index == 1 { field.tap() }
+            field.typeText(answer + "\n")
+            next("Câu tiếp")
+        }
+        app.reach(app.buttons[choices[4]]).tap()
+        next("Xem kết quả")
+        XCTAssertTrue(app.staticTexts["9/10 câu đúng"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Ôn các từ vừa sai"].exists)
+        app.buttons["Đóng dấu"].tap()
+        let stamp = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Dấu ga bài 13")).firstMatch
+        XCTAssertTrue(stamp.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1.2)
+        capture(app, "mini-test-stamp")
+
+        // The misses open as normal cards.
+        app.reach(app.buttons["Ôn các từ vừa sai"]).tap()
+        XCTAssertTrue(app.staticTexts["Thẻ 1 / 1"].waitForExistence(timeout: 8))
+        app.buttons["Để sau"].tap()
+        app.reach(app.buttons["Về bài 13"], above: true).tap()
+        XCTAssertTrue(app.reach(app.buttons["Làm lại"]).exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Bài 13, Điều mình muốn, đang học, 0%, có dấu ga"].waitForExistence(timeout: 5))
+        capture(app, "roadmap-stamp")
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Lộ trình"].tap()
+        XCTAssertTrue(app.buttons["Bài 13, Điều mình muốn, đang học, 0%, có dấu ga"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Tôi"].tap()
+        XCTAssertTrue(app.staticTexts["0 lượt chờ đồng bộ"].waitForExistence(timeout: 5))
+    }
+
+    func testReadingsAndThemeCanBeChanged() {
+        let app = course("-htn-theme", "light")
+        app.tabBars.buttons["Lộ trình"].tap()
+        XCTAssertTrue(button(app, starting: "Bài 13, ").waitForExistence(timeout: 10))
+        button(app, starting: "Bài 13, ").tap()
+        app.reach(app.buttons["Ẩn"]).tap()
+        capture(app, "lesson-no-readings")
+        app.buttons["Luôn hiện"].tap()
+        XCTAssertTrue(app.buttons["Luôn hiện"].isSelected)
+        capture(app, "lesson-all-readings")
+        app.tabBars.buttons["Tôi"].tap()
+        XCTAssertTrue(app.navigationBars.buttons["Đổi sang nền tối"].waitForExistence(timeout: 5))
     }
 }

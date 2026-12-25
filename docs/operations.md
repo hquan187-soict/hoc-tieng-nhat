@@ -30,8 +30,11 @@ Bảng 110 bài nằm ở `content/course.json`, tạo từ `content/course-seed
 mkdir -p build/minna
 curl -fsSL https://raw.githubusercontent.com/vitto4/MinnaNoDS/19ceb018cabd5487c41a70aae4271eb7e362e554/minna-no-ds.yaml -o build/minna/minna-no-ds.yaml
 python3 -B scripts/content/course.py --book build/minna/minna-no-ds.yaml
+python3 -B scripts/content/lesson_tests.py --dictionary JMdict_e.gz --emoji openmoji.json
 python3 -B scripts/content/course.py --show 14
 ```
+
+`lesson_tests.py` xếp từ dễ lên trước, rồi thêm phiên âm, tranh, bài nghe và mini test vào `course.json`. Nó đọc bốn bảng viết tay `content/course-first.txt`, `course-grammar.txt`, `course-listening.txt`, `course-pictures.txt` và dừng nếu một câu không khớp học liệu. `JMdict_e.gz` lấy từ EDRDG, `openmoji.json` lấy từ [OpenMoji](https://github.com/hfg-gmuend/openmoji/blob/master/data/openmoji.json). Tranh mới phải có tệp SVG cùng mã trong `apps/web/public/hinh/`, sau đó chạy `node scripts/ios_art.mjs` cho iPhone.
 
 Lệnh đầu cũng in các từ chỉ khớp cách đọc để rà. Bộ từ ngoài chỉ dùng để lấy số bài, không đưa vào Git hay gói phát hành. Lệnh xuất dừng nếu bảng thiếu mục, trùng mục hoặc có bài ngoài khoảng 20–50 từ.
 
