@@ -24,6 +24,7 @@ struct RoadmapScreen: View {
                                 if let detail = step.detail { Text(detail) }
                                 if let label = step.label { Button(label, action: step.act).buttonStyle(ActionStyle()) }
                             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).paperCard().padding(.bottom, 14)
+                            ResumeStrip(model: model, open: open).padding(.bottom, 14)
                             kana(level: "N5", last: true)
                         }
                     }.padding(16)

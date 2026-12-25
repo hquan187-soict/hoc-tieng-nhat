@@ -24,8 +24,8 @@ const paint = (svg, night, level) => svg.replace(/var\(--([\w-]+)\)/g, (_, name)
   return color[night]
 })
 const inner = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
-const file = ([x, y, width, height], body, extra = '') =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}"${extra}>${body}</svg>\n`
+const file = ([x, y, width, height, shown = width], body, extra = '') =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${shown}" height="${shown * height / width}" viewBox="${x} ${y} ${width} ${height}"${extra}>${body}</svg>\n`
 
 function save(name, versions, properties) {
   const folder = new URL(name + '.imageset/', assets)
@@ -50,6 +50,11 @@ if (!front || rest.length) throw new Error('The train is not where this script e
 save('station-back', both([0, 0, 1200, 520], back))
 save('station-front', both([0, 0, 1200, 520], front))
 for (const level of ['N5', 'N4', 'N3']) save('train-' + level, both([-4, -4, 438, 212], render(art.Train, { level }), level))
+// Widgets refuse large images, so each size has its own small scene, made for the bottom right of the widget.
+for (const level of ['N5', 'N4', 'N3']) {
+  save('widget-small-' + level, both([640, 40, 440, 440, 170], render(art.Station, { level }), level), { 'preserves-vector-representation': false })
+  save('widget-medium-' + level, both([180, 40, 942, 440, 364], render(art.Station, { level }), level), { 'preserves-vector-representation': false })
+}
 save('cat', [file([-4, 0, 84, 64], render(art.Cat))])
 for (const [, name] of source.slice(0, source.indexOf('export type IconName')).matchAll(/^ {2}(\w+): '/gm)) {
   save('icon-' + name, [file([0, 0, 24, 24], render(art.Icon, { name }),

@@ -51,7 +51,7 @@ struct LearningTabs: View {
                 .tabItem { Label("Lộ trình", image: "icon-line") }.tag(Tab.line)
             MemoryScreen(model: model, player: player, open: open).id(model.session?.ownerId)
                 .tabItem { Label("Ôn tập", image: "icon-cards") }.tag(Tab.review)
-            AccountScreen(theme: $deviceTheme, model: model, reminders: reminders, now: now)
+            AccountScreen(theme: $deviceTheme, model: model, reminders: reminders, now: now, open: open)
                 .tabItem { Label("Tôi", image: "icon-me") }.tag(Tab.me)
         }
         .paperText()
@@ -109,8 +109,10 @@ struct LearningTabs: View {
 
     private func publish(_ value: DailyProgress) {
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.hoctiengnhat.app") != nil else { return }
-        var counts = ["streak": value.streak, "due": value.due]
-        counts["lesson"] = model.study?.lesson?.n
+        var counts: [String: Any] = ["streak": value.streak, "due": value.due]
+        if let lesson = model.study?.lesson {
+            counts.merge(["lesson": lesson.n, "level": lesson.level, "title": lesson.title]) { $1 }
+        }
         UserDefaults(suiteName: "group.dev.hoctiengnhat.app")?.set(counts, forKey: "progress")
         WidgetCenter.shared.reloadTimelines(ofKind: "htn-knowledge")
     }

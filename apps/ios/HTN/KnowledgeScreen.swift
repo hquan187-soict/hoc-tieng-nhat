@@ -35,6 +35,7 @@ struct LookupScreen: View {
 
 struct MaterialsSection: View {
     @ObservedObject var model: OfflineModel
+    let open: (StudyStart) -> Void
     @AppStorage("htn-cellular-download") private var cellular = false
     @State private var confirmUpdate = false
     @State private var exported: PackDocument?
@@ -47,12 +48,17 @@ struct MaterialsSection: View {
                 Text("Bản \(pack.version) · \(pack.entries.count) mục · " +
                      Set(pack.entries.map(\.level)).sorted().joined(separator: ", "))
             } else { Text("Chưa tải học liệu.") }
-            Button(model.pack == nil ? "Tải bản học liệu mới nhất" : "Cập nhật học liệu…") {
-                if model.pack == nil { model.startDownload() } else { confirmUpdate = true }
-            }.disabled(!model.online || model.downloading)
-            .confirmationDialog("Kiểm tra và cài gói mới?", isPresented: $confirmUpdate) {
-                Button("Tải và xác minh") { model.startDownload() }
-            } message: { Text("Nếu tải hoặc kiểm tra lỗi, bạn vẫn dùng được bản hiện tại.") }
+            if let blocked = model.blocked {
+                Text(blocked)
+                Button("Làm tiếp") { open(.resume) }.buttonStyle(ActionStyle())
+            } else {
+                Button(model.pack == nil ? "Tải bản học liệu mới nhất" : "Cập nhật học liệu…") {
+                    if model.pack == nil { model.startDownload() } else { confirmUpdate = true }
+                }.disabled(!model.online || model.downloading)
+                .confirmationDialog("Kiểm tra và cài gói mới?", isPresented: $confirmUpdate) {
+                    Button("Tải và xác minh") { model.startDownload() }
+                } message: { Text("Nếu tải hoặc kiểm tra lỗi, bạn vẫn dùng được bản hiện tại.") }
+            }
             Toggle("Cho tải qua dữ liệu di động", isOn: $cellular)
             if model.downloading {
                 if let progress = model.packProgress { ProgressView(value: progress) }
@@ -61,7 +67,9 @@ struct MaterialsSection: View {
             }
             if !model.packStatus.isEmpty { Text(model.packStatus).foregroundStyle(Paper.muted) }
             if model.pack != nil {
-                Button("Khôi phục bản trước") { Task { await model.rollback() } }.disabled(model.downloading)
+                if model.blocked == nil {
+                    Button("Khôi phục bản trước") { Task { await model.rollback() } }.disabled(model.downloading)
+                }
                 Button("Xuất gói ra Tệp") { Task {
                     exportStatus = ""
                     do {

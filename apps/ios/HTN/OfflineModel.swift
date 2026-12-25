@@ -388,6 +388,12 @@ final class OfflineModel: ObservableObject {
         } catch { if self.session == session { studyStatus = "Chưa lưu được thời lượng phiên." } }
     }
 
+    /// Why the materials cannot change now: a session keeps the pack it was made from.
+    var blocked: String? {
+        guard pack != nil, let quick, !quick.finished else { return nil }
+        return "Bạn đang làm dở một phiên, thẻ \(quick.position + 1)/\(quick.cards.count). Làm xong phiên này rồi mới đổi được học liệu."
+    }
+
     func startDownload() {
         transfer = Task { await downloadPack(allowsCellular: UserDefaults.standard.bool(forKey: "htn-cellular-download")) }
     }
@@ -395,11 +401,7 @@ final class OfflineModel: ObservableObject {
     func stopDownload() { transfer?.cancel() }
 
     private func downloadPack(allowsCellular: Bool) async {
-        guard let content, !downloading else { return }
-        guard pack == nil || quick?.finished != false else {
-            packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
-            return
-        }
+        guard let content, !downloading, blocked == nil else { return }
         guard let owner else { packStatus = "Đăng nhập để tải học liệu."; return }
         downloading = true
         packProgress = nil
@@ -432,10 +434,7 @@ final class OfflineModel: ObservableObject {
     }
 
     func rollback() async {
-        guard quick?.finished != false, let content else {
-            packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
-            return
-        }
+        guard blocked == nil, let content else { return }
         do {
             let previous = try await content.rollback()
             guard self.content === content else { return }

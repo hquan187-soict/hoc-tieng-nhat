@@ -1290,4 +1290,20 @@ extension OfflineUITests {
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", old)).firstMatch.exists)
         }
     }
+
+    func testUnfinishedSessionExplainsTheBlockedUpdate() {
+        let app = course()
+        XCTAssertTrue(app.buttons["Học bài 13"].waitForExistence(timeout: 10))
+        app.buttons["Học bài 13"].tap()
+        rate(app, "Được", next: "Thẻ 2 / 8")
+        app.buttons["Để sau"].tap()
+        app.tabBars.buttons["Tôi"].tap()
+        let reason = app.staticTexts["Bạn đang làm dở một phiên, thẻ 2/8. Làm xong phiên này rồi mới đổi được học liệu."]
+        app.reach(reason)
+        capture(app, "blocked-update")
+        XCTAssertFalse(app.buttons["Cập nhật học liệu…"].exists)
+        XCTAssertFalse(app.buttons["Khôi phục bản trước"].exists)
+        app.reach(app.buttons["Làm tiếp"]).tap()
+        XCTAssertTrue(app.staticTexts["Thẻ 2 / 8"].waitForExistence(timeout: 8))
+    }
 }

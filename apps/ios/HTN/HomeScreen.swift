@@ -36,6 +36,9 @@ struct NextStep {
             if model.pack != nil { (label, act) = ("Ôn tập", { go(.review) }) }
         } else if !signedIn {
             (label, act) = ("Đăng nhập", { go(.me) })
+        } else if let blocked = model.blocked {
+            // ResumeStrip, right below, has the button.
+            detail = blocked
         } else {
             (label, act) = (model.pack == nil ? "Tải học liệu" : "Tải bản mới", { model.startDownload() })
             if !model.packStatus.isEmpty { detail = model.packStatus }
@@ -57,7 +60,7 @@ struct HomeScreen: View {
                     VStack(spacing: 12) {
                         scene
                         HeldStrip(model: model)
-                        if let quick = model.quick, !quick.finished { resume(quick) }
+                        ResumeStrip(model: model, open: open)
                         if !model.studyStatus.isEmpty { Text(model.studyStatus).foregroundStyle(Paper.muted) }
                     }.padding(.horizontal, 16)
                     if let study = model.study {
@@ -145,10 +148,6 @@ struct HomeScreen: View {
         } else if let step, let label = step.label {
             Button(label, action: step.act).buttonStyle(ActionStyle())
         }
-    }
-
-    private func resume(_ quick: QuickReview) -> some View {
-        StripView(text: Text("Đang làm dở, thẻ \(quick.position + 1)/\(quick.cards.count)"), label: "Làm tiếp") { open(.resume) }
     }
 
     // MARK: Three days
@@ -344,6 +343,16 @@ struct StripView: View {
         .padding(.horizontal, 14).padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .paperCard(dash: [6, 4])
+    }
+}
+
+struct ResumeStrip: View {
+    @ObservedObject var model: OfflineModel
+    let open: (StudyStart) -> Void
+    var body: some View {
+        if let quick = model.quick, !quick.finished {
+            StripView(text: Text("Đang làm dở, thẻ \(quick.position + 1)/\(quick.cards.count)"), label: "Làm tiếp") { open(.resume) }
+        }
     }
 }
 

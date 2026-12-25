@@ -26,6 +26,7 @@ struct AccountScreen: View {
     @ObservedObject var model: OfflineModel
     @ObservedObject var reminders: LocalReminders
     let now: Date
+    let open: (StudyStart) -> Void
     @State private var email = ""
     @State private var password = ""
     @State private var visible = false
@@ -101,7 +102,7 @@ struct AccountScreen: View {
                     if let time = model.lastSync { LabeledContent("Lần cập nhật", value: time.formatted(date: .omitted, time: .shortened)) }
                     if !model.online { Text("Ngoại tuyến").foregroundStyle(muted) }
                 }.disabled(model.connecting)
-                MaterialsSection(model: model)
+                MaterialsSection(model: model, open: open)
                 if let projection = model.projection { RhythmSection(projection: projection, now: now) }
                 ReminderSettings(reminders: reminders, completed: model.reviews?.lastQuickCompletion)
                 Section("Cài đặt") {
