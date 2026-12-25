@@ -19,9 +19,15 @@
 		B1000000000000000000000E /* HTN/OfflineAudioScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* HTN/OfflineAudioScreen.swift */; };
 		B10000000000000000000014 /* HTN/OfflineFixture in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000015 /* HTN/OfflineFixture */; };
 		B100000000000000000000A4 /* HTN/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000A5 /* HTN/Assets.xcassets */; };
+		B10000000000000000000071 /* HTN/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000A5 /* HTN/Assets.xcassets */; };
 		B1000000000000000000001E /* HTNWidget/KnowledgeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001F /* HTNWidget/KnowledgeWidget.swift */; };
 		B10000000000000000000020 /* HTNWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* HTNWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B10000000000000000000032 /* HTNUITests/OfflineUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */; };
+		B10000000000000000000060 /* HTN/Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000050 /* HTN/Style.swift */; };
+		B10000000000000000000061 /* HTN/Art.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000051 /* HTN/Art.swift */; };
+		B10000000000000000000062 /* HTN/PracticeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000052 /* HTN/PracticeScreen.swift */; };
+		B10000000000000000000063 /* HTN/HomeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000053 /* HTN/HomeScreen.swift */; };
+		B10000000000000000000064 /* HTN/RoadmapScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000054 /* HTN/RoadmapScreen.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +79,11 @@
 		B10000000000000000000021 /* HTNWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = HTNWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000033 /* HTNUITests/OfflineUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTNUITests/OfflineUITests.swift; sourceTree = "<group>"; };
 		B10000000000000000000034 /* HTNUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = HTNUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000050 /* HTN/Style.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/Style.swift; sourceTree = "<group>"; };
+		B10000000000000000000051 /* HTN/Art.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/Art.swift; sourceTree = "<group>"; };
+		B10000000000000000000052 /* HTN/PracticeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/PracticeScreen.swift; sourceTree = "<group>"; };
+		B10000000000000000000053 /* HTN/HomeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/HomeScreen.swift; sourceTree = "<group>"; };
+		B10000000000000000000054 /* HTN/RoadmapScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTN/RoadmapScreen.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,6 +110,11 @@
 				B10000000000000000000002 /* HTN/QuickReviewScreen.swift */,
 				B10000000000000000000003 /* HTN/Reminders.swift */,
 				B10000000000000000000004 /* HTN/OfflineAudioScreen.swift */,
+				B10000000000000000000050 /* HTN/Style.swift */,
+				B10000000000000000000051 /* HTN/Art.swift */,
+				B10000000000000000000052 /* HTN/PracticeScreen.swift */,
+				B10000000000000000000053 /* HTN/HomeScreen.swift */,
+				B10000000000000000000054 /* HTN/RoadmapScreen.swift */,
 				B10000000000000000000015 /* HTN/OfflineFixture */,
 				B100000000000000000000A6 /* Config.xcconfig */,
 				B100000000000000000000A5 /* HTN/Assets.xcassets */,
@@ -148,6 +164,7 @@
 			buildConfigurationList = B10000000000000000000026 /* Build configuration list for PBXNativeTarget "HTNWidget" */;
 			buildPhases = (
 				B10000000000000000000027 /* Sources */,
+				B10000000000000000000070 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -223,6 +240,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000070 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000000000000000000071 /* HTN/Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -238,6 +263,11 @@
 				B1000000000000000000000C /* HTN/QuickReviewScreen.swift in Sources */,
 				B1000000000000000000000D /* HTN/Reminders.swift in Sources */,
 				B1000000000000000000000E /* HTN/OfflineAudioScreen.swift in Sources */,
+				B10000000000000000000060 /* HTN/Style.swift in Sources */,
+				B10000000000000000000061 /* HTN/Art.swift in Sources */,
+				B10000000000000000000062 /* HTN/PracticeScreen.swift in Sources */,
+				B10000000000000000000063 /* HTN/HomeScreen.swift in Sources */,
+				B10000000000000000000064 /* HTN/RoadmapScreen.swift in Sources */,
 				A00000000000000000000029 /* HTN/ExerciseScreen.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

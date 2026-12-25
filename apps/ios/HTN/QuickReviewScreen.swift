@@ -2,21 +2,70 @@ import HTNCore
 import SwiftUI
 
 struct ReviewSurface: View {
-    @Environment(\.colorScheme) private var scheme
+    var body: some View { Color.clear.paperCard() }
+}
+
+struct StreakText: View {
+    let days: Int
     var body: some View {
-        RoundedRectangle(cornerRadius: 22)
-            .fill(scheme == .dark ? Color(rgb: 0x222723) : .white)
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.secondary.opacity(0.25)))
-            .shadow(color: .black.opacity(0.13), radius: 6, y: 5)
+        HStack(spacing: 6) { ArtIcon("flame"); Text("\(days) ngày").contentTransition(.numericText()) }
+            .accessibilityElement(children: .ignore).accessibilityLabel("Chuỗi \(days) ngày")
+    }
+}
+
+struct ComboText: View {
+    let count: Int
+    var body: some View {
+        HStack(spacing: 4) { ArtIcon("bolt", size: 18); Text("\(count) liền") }
+            .accessibilityElement(children: .ignore).accessibilityLabel("Nhớ \(count) thẻ liền")
     }
 }
 
 struct QuickReviewScreen: View {
     @ObservedObject var model: OfflineModel
     let home: () -> Void
+    let open: (StudyStart) -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var streak = 0
+    @State private var marked: Int?
+
+    private var title: String {
+        guard let quick = model.quick, let lesson = quick.lesson else { return "Ôn nhanh" }
+        return (quick.check == true ? "Kiểm tra nhanh bài " : "Bài ") + "\(lesson)"
+    }
+
+    @ViewBuilder private func finish(_ quick: QuickReview, _ ratings: [Int]) -> some View {
+        let remembered = ratings.count { $0 > 1 }
+        let lesson = model.study?.lessons.first { $0.n == quick.lesson }
+        let known = lesson?.items.allSatisfy { model.study?.progress.learned.contains($0) == true } ?? true
+        CatView().frame(height: 90)
+        Text("Hoàn thành!").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+        Text("\(quick.position) lượt đã lưu trên iPhone.")
+        StreakText(days: streak).font(.title.bold())
+            .onAppear { withAnimation { streak = DailyProgress(model.projection).streak } }
+        Text("\(model.reviews?.pending.count ?? 0) lượt chờ đồng bộ.")
+        if quick.check != true {
+            Text("Nhớ \(Int((100 * Double(remembered) / Double(max(1, ratings.count))).rounded()))%")
+        } else if let marked {
+            Text("Đã đánh dấu bài \(marked) là đã biết.").font(.headline)
+        } else if let lesson, !known, remembered * 5 >= ratings.count * 4 {
+            Text("Bạn nhớ \(remembered)/\(ratings.count). Đánh dấu cả bài \(lesson.n) là đã biết?").font(.headline)
+            Button("Đánh dấu đã biết") { Task { if await model.mark(lesson, known: true) { marked = lesson.n } } }.buttonStyle(ActionStyle())
+            Button("Để tôi học bài này") { open(.lesson(lesson, .all)) }.buttonStyle(PlainStyle())
+        } else { Text("Bạn nhớ \(remembered)/\(ratings.count).").font(.headline) }
+        if quick.check != true || known || marked != nil || remembered * 5 < ratings.count * 4 {
+            let due = model.study.map { $0.days.today.review.total + $0.days.today.again > $0.days.today.review.done } ?? true
+            if let next = known ? model.study?.lesson : lesson {
+                Button("Học tiếp bài \(next.n)") { open(.lesson(next, .all)) }.buttonStyle(ActionStyle())
+            }
+            if quick.lesson == nil && due {
+                let again = Button("Ôn tiếp") { open(.due(minutes: quick.minutes)) }
+                if model.study?.lesson == nil { again.buttonStyle(ActionStyle()) } else { again.buttonStyle(PlainStyle()) }
+            }
+        }
+        Button("Về Sân ga") { dismiss(); home() }.buttonStyle(PlainStyle())
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,35 +74,31 @@ struct QuickReviewScreen: View {
                     let ratings = quick.ratings ?? []
                     VStack(spacing: 14) {
                         if quick.finished {
-                            let remembered = ratings.filter { $0 > 1 }.count
-                            Text("Hoàn thành!").font(.largeTitle.bold())
-                            Text("\(quick.position) lượt đã lưu trên iPhone.")
-                            Text("Nhớ \(Int((100 * Double(remembered) / Double(max(1, ratings.count))).rounded()))%")
-                            Text("🔥 \(streak) ngày").font(.title.bold()).contentTransition(.numericText())
-                                .onAppear { withAnimation { streak = DailyProgress(model.projection).streak } }
-                            Text("\(model.reviews?.pending.count ?? 0) lượt chờ đồng bộ.")
-                            Button("Ôn tiếp") { Task { await model.startQuick(quick.minutes) } }.buttonStyle(ActionStyle())
-                            Button("Về Hôm nay") { dismiss(); home() }
+                            finish(quick, ratings)
                         } else if let exercise = model.exercise, let entry = model.cardEntry {
                             HStack {
                                 Text("Thẻ \(quick.position + 1) / \(quick.cards.count)")
                                 Spacer()
-                                Text("⚡ \(ratings.reversed().prefix { $0 > 1 }.count) combo")
+                                let combo = ratings.reversed().prefix { $0 > 1 }.count
+                                if combo > 1 { ComboText(count: combo) }
                             }.font(.headline)
-                            ProgressView(value: Double(quick.position), total: Double(quick.cards.count))
+                            ProgressView(value: Double(quick.position), total: Double(quick.cards.count)).tint(Paper.route("N5").fill)
                             ReviewCard(model: model, quick: quick, exercise: exercise, entry: entry)
                                 .id(quick.eventId)
-                            Text("\(quick.activeSeconds) / \(quick.minutes * 60) giây").font(.caption).foregroundStyle(.secondary)
+                            if quick.minutes > 0 {
+                                Text("\(quick.activeSeconds) / \(quick.minutes * 60) giây").font(.caption).foregroundStyle(Paper.muted)
+                            }
                         } else { Text("Chưa có đúng bản học liệu cho thẻ này. Phiên dở vẫn được giữ.") }
                         if !model.studyStatus.isEmpty { Text(model.studyStatus) }
-                    }.padding()
+                    }.multilineTextAlignment(.center).padding().frame(maxWidth: .infinity)
                 }
-            }.studySurface()
+            }.foregroundStyle(Paper.text).studySurface()
             .overlay { if model.quick?.finished == true { Celebration(message: nil) } }
-            .navigationTitle("Ôn nhanh").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Để sau") { dismiss() } }
             }
+            .onChange(of: model.quick?.id) { _, _ in marked = nil }
             .task(id: phase == .active ? model.quick?.id : nil) {
                 guard phase == .active, let quick = model.quick else { return }
                 while !Task.isCancelled, model.quick?.finished == false, model.quick?.id == quick.id {
@@ -80,7 +125,7 @@ private struct ReviewCard: View {
     @State private var preview: [MemoryProjection.Preview] = []
     @State private var now = Date()
     private let labels = ["", "Quên", "Khó", "Được", "Dễ"]
-    private let colors: [Color] = [.clear, .red, .orange, .green, .blue]
+    private let colors = [Color.clear, Color(rgb: 0xD8402F), Color(rgb: 0xEE7A22), Color(rgb: 0x6AA417), Color(rgb: 0x35A0D3)]
     private var example: String {
         entry.kind == "grammar" && entry.formation.hasSuffix("。") ? entry.formation : "「\(entry.text)」はどういう意味ですか。"
     }
@@ -90,16 +135,16 @@ private struct ReviewCard: View {
         VStack(spacing: 16) {
             VStack(spacing: 12) {
                 HStack {
-                    Text(entry.level).bold().padding(8).background(.tint.opacity(0.12), in: Capsule())
+                    LineTag(level: entry.level)
                     Spacer()
                     Text(direction > 0 ? labels[direction] : entry.kind == "grammar" ? "Ngữ pháp" : entry.kind == "kanji" ? "Kanji" : "Từ vựng").bold()
                     Spacer()
                     Button {
                         let text = quick.revealed ? (entry.readings.first ?? entry.text) + "。" + example : entry.text
                         Task { await audio.pronounce(text, store: model.audioStore) }
-                    } label: { Image(systemName: "speaker.wave.2.fill").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Nghe tiếng Nhật")
-                }
+                    } label: { ArtIcon("speaker").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Nghe tiếng Nhật")
+                }.dynamicTypeSize(...DynamicTypeSize.accessibility1) // Larger labels are cut in this row.
                 if quick.revealed {
                     Spacer()
                     if !entry.readings.isEmpty { Text(entry.readings.joined(separator: " · ")).foregroundStyle(.tint) }
@@ -109,8 +154,8 @@ private struct ReviewCard: View {
                     Spacer()
                     VStack(spacing: 6) {
                         Text(example).font(.headline)
-                        if example.hasPrefix("「") { Text("“\(entry.text)” nghĩa là gì?").foregroundStyle(.secondary) }
-                    }.padding().frame(maxWidth: .infinity).background(.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                        if example.hasPrefix("「") { Text("“\(entry.text)” nghĩa là gì?").foregroundStyle(Paper.muted) }
+                    }.padding().frame(maxWidth: .infinity).background(Paper.canvas, in: RoundedRectangle(cornerRadius: 12))
                 } else {
                     VStack {
                         Spacer()
@@ -123,7 +168,7 @@ private struct ReviewCard: View {
                 .frame(maxWidth: .infinity, minHeight: 446)
                 .background(ReviewSurface())
                 .animation(reduce ? .easeOut(duration: 0.2) : nil, value: quick.revealed)
-                .overlay(RoundedRectangle(cornerRadius: 22).fill(colors[feedback > 0 ? feedback : direction].opacity(0.22)).allowsHitTesting(false))
+                .overlay(RoundedRectangle(cornerRadius: 14).fill(colors[feedback > 0 ? feedback : direction].opacity(0.22)).allowsHitTesting(false))
                 .rotation3DEffect(.degrees(angle), axis: (0, 1, 0))
                 .rotationEffect(.degrees(reduce ? 0 : drag.width / 14))
                 .offset(reduce ? .zero : drag)
@@ -137,8 +182,10 @@ private struct ReviewCard: View {
                                 VStack {
                                     Text(labels[i]).bold()
                                     Text(interval(i)).font(.caption).minimumScaleFactor(0.7)
-                                }.frame(maxWidth: .infinity, minHeight: 56)
-                                    .background(colors[i].opacity(0.16), in: RoundedRectangle(cornerRadius: 15))
+                                }.padding(.bottom, 6).frame(maxWidth: .infinity, minHeight: 60)
+                                    .background(alignment: .bottom) { colors[i].frame(height: 7) }
+                                    .background(Paper.surface).clipShape(RoundedRectangle(cornerRadius: 14))
+                                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Paper.line, lineWidth: 2))
                             }.buttonStyle(.plain).accessibilityLabel(labels[i]).accessibilityValue(interval(i))
                         }
                     }
@@ -214,39 +261,43 @@ private struct ReviewCard: View {
 
 struct QuickReviewChoices: View {
     @ObservedObject var model: OfflineModel
-    let open: (Int?) -> Void
+    let open: (StudyStart) -> Void
     @AppStorage("htn-study-level") private var level = "N5"
 
     private var hasCards: Bool {
         guard let pack = model.pack else { return false }
-        return pack.entries.contains { $0.level == level && !$0.senses.isEmpty }
+        return pack.lessons != nil || pack.entries.contains { $0.level == level && !$0.senses.isEmpty }
     }
 
     var body: some View {
         Section("Ôn nhanh") {
             if let quick = model.quick, !quick.finished {
-                Button("Tiếp tục phiên") { open(nil) }
+                Button("Tiếp tục phiên") { open(.resume) }
                 Text("Thẻ \(quick.position + 1) / \(quick.cards.count) · \(quick.activeSeconds) giây đã học")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Paper.muted)
             } else if hasCards {
-                ForEach([1, 3, 5], id: \.self) { minutes in Button("\(minutes) phút") { open(minutes) } }
+                ForEach([1, 3, 5], id: \.self) { minutes in Button("\(minutes) phút") { open(.due(minutes: minutes)) } }
+                if model.nothingDue {
+                    Text("Hết thẻ đến hạn.")
+                    if let lesson = model.study?.lesson { Button("Học bài \(lesson.n)") { open(.lesson(lesson, .all)) } }
+                }
             } else {
-                Text(model.pack == nil ? "Tải gói ở tab Học để bắt đầu ôn."
+                Text(model.pack == nil ? "Tải học liệu ở tab Tôi để bắt đầu ôn."
                      : "Chưa có thẻ ở cấp độ \(level).")
             }
-            if !model.studyStatus.isEmpty { Text(model.studyStatus).foregroundStyle(.secondary) }
+            if !model.studyStatus.isEmpty { Text(model.studyStatus).foregroundStyle(Paper.muted) }
         }
     }
 }
 
 struct OfflineStarter: View {
     var body: some View {
-        List {
+        PaperList {
             Section("Câu hỏi mẫu") {
                 JapaneseText([JapaneseSegment("架空猫", reading: "かくうねこ")], furigana: true)
                 Text("架空猫 nghĩa là gì?")
                 DisclosureGroup("Xem nghĩa") { Text("Mèo tưởng tượng.") }
             }
-        }.studySurface().navigationTitle("Kiến thức")
+        }.navigationTitle("Kiến thức")
     }
 }

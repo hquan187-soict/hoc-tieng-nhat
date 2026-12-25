@@ -98,6 +98,18 @@ public struct OwnerClient: Sendable {
         }
     }
 
+    /// Failures leave the choices waiting on this device.
+    public func synchronizeCourse(store: SQLiteSyncStore, in local: SyncSession, using owner: OwnerSession) async throws {
+        guard local.ownerId == owner.ownerId.uuidString.lowercased() else { throw SyncStoreError.invalidAccount }
+        var batch = try await store.course(local).batch
+        while true {
+            let sent = batch.changes
+            let page = try JSONDecoder().decode(CoursePage.self, from: await post("sync/course", body: batch, bearer: owner.accessToken))
+            batch = try await store.changeCourse(in: local) { $0.apply(page, sent: sent) }.batch
+            if !page.more && batch.changes.isEmpty { return }
+        }
+    }
+
     public func saveRetention(_ retention: Double, id: UUID, using owner: OwnerSession) async throws {
         struct Request: Encodable {
             let configId: UUID

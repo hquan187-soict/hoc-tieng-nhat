@@ -11,9 +11,10 @@ from drill_p09_backup import (CONFIG, EXERCISE_ENTRIES, NEW_SESSION, OWNER, SCHE
                               SESSION, TABLES, claims, database, encode, event, gpg, gpg_home,
                               push, sql, sql_json, user_rows)
 
-# Same five public tables as the P09 drill plus the private notebook journal.
+# Same five public tables as the P09 drill plus the private notebook journal and course choices.
 SCOPE = {f'public.{name}': key for name, key in TABLES.items()}
 SCOPE['htn_private.notebook_operation'] = 'sequence'
+SCOPE['htn_private.course_choice'] = 'revision'
 
 
 def digest(data):
@@ -60,15 +61,19 @@ def populate(db, version):
     ops.append(dict(ops[1], id=str(uuid4()), base=change, at=3, body='復習 · ôn tập'))
     assert owner_read(db, SESSION, f'public.htn_notebook_exchange(0,{sql_json(ops)})') == {
         'cursor': 3, 'operations': ops}
+    choices = [dict(key='place', value=dict(lesson=14, held=None), at=1), dict(key='known:fixture', value=True, at=1)]
+    assert owner_read(db, SESSION, f'public.htn_course_exchange(0,{sql_json(choices)})') == {
+        'cursor': 2, 'more': False, 'changes': choices}
 
 
 def view(db, session):
     return (owner_read(db, session, 'public.htn_sync_read(NULL,true)'),
-            owner_read(db, session, "public.htn_notebook_exchange(0,'[]'::jsonb)"))
+            owner_read(db, session, "public.htn_notebook_exchange(0,'[]'::jsonb)"),
+            owner_read(db, session, "public.htn_course_exchange(0,'[]'::jsonb)"))
 
 
 def check_links(data, generation):
-    assert set(data) == set(SCOPE) and len(data) == 6
+    assert set(data) == set(SCOPE) and len(data) == 7
     for table, key in SCOPE.items():
         rows = data[table]
         assert rows and all(row['owner_id'] == OWNER for row in rows)
@@ -107,7 +112,7 @@ def advance(db):
 def marks(rows):
     return dict(cursor=(rows['public.review_journal'] or [{'cursor': None}])[-1]['cursor'],
                 notebook=(rows['htn_private.notebook_operation'] or [{'sequence': 0}])[-1]['sequence'],
-                tables={table: [len(rows[table]), digest(encode(rows[table]))] for table in SCOPE})
+                tables={table: [len(rows[table]), digest(encode(rows[table]))] for table in SCOPE if table in rows})
 
 
 def capture(db, generation, catalog, vault, refs, home):
@@ -166,7 +171,7 @@ def restore(db, vault, refs, generation, home):
     check_links(recovered, generation)
     assert recovered == data and marks(recovered) == meta['state']
     assert digest(encode(view(db, NEW_SESSION))) == ref['rpc']
-    print(f'PASS G{generation} rows={sum(map(len, recovered.values()))}, 6/6 tables, IDs, links, '
+    print(f'PASS G{generation} rows={sum(map(len, recovered.values()))}, 7/7 tables, IDs, links, '
           f'both cursors, owner RPC, restore+checks={monotonic()-tick:.3f}s')
 
 

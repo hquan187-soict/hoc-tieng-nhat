@@ -47,10 +47,17 @@ BACKUP_SERVICE=htn pnpm backup
 pnpm restore:check "<đường dẫn tới tệp .gpg>"
 ```
 
+Bản sao gồm lịch sử ôn, bài đang học và các mục đã đánh dấu là đã biết. Bản sao tạo trước khi có phần bài học vẫn khôi phục được.
+
 Giữ ít nhất hai bản sao đã kiểm tra trên ổ riêng. Lệnh kiểm tra khôi phục dùng cơ sở dữ liệu tạm. Không chạy reset, seed hoặc khôi phục đè lên cơ sở dữ liệu đang dùng.
 
 ## Cập nhật ứng dụng
 
 Chạy `pnpm verify` trước khi phát hành. Tên môi trường `staging` trong cấu hình triển khai trỏ tới hệ thống đang lưu dữ liệu cá nhân. Kiểm tra đích triển khai và sao lưu trước khi thay đổi. Sau khi cập nhật, kiểm tra đăng nhập, đồng bộ và phát âm thanh.
 
-Khi cài lại qua Xcode, giữ nguyên bundle ID, chọn cùng nhóm ký cho HTN và widget rồi chạy cấu hình Release trên thiết bị. Giữ ứng dụng hiện có để tránh xóa dữ liệu chưa đồng bộ.
+Khi cài lại qua Xcode, giữ nguyên bundle ID, chọn cùng nhóm ký cho HTN và widget rồi chạy cấu hình Release trên thiết bị. Làm theo thứ tự:
+
+1. Đưa cơ sở dữ liệu và API lên trước ứng dụng iPhone.
+2. Mở ứng dụng cũ, đồng bộ cho đến khi tab **Tôi** ghi "0 lượt chờ đồng bộ".
+3. Cài đè lên ứng dụng hiện có. Không xóa ứng dụng, vì việc đó xóa cả dữ liệu chưa đồng bộ.
+4. Mở **Tôi** và tải lại học liệu một lần để có bảng chia bài.

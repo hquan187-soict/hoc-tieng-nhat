@@ -34,6 +34,8 @@ public struct KnowledgePack: Decodable, Sendable {
     public let version: Int
     public let entries: [KnowledgeEntry]
     public var invalidQuestionRevisions: [String]?
+    /// In lesson order; nil when the release has no lesson table or a broken one.
+    public internal(set) var lessons: [CourseLesson]?
 
     public func search(_ input: String) -> [KnowledgeEntry] {
         let keywords = searchKey(input).split(whereSeparator: \.isWhitespace)
@@ -69,6 +71,18 @@ struct PackEnvelope: Codable {
     let sha256: String
     let payload: String
     let invalidQuestionRevisions: [String]?
+    var course: [CourseLesson]?
+
+    private func lessons(_ entries: [KnowledgeEntry]) -> [CourseLesson]? {
+        guard let course, !course.isEmpty, Set(course.map(\.n)).count == course.count,
+              course.allSatisfy({ $0.n > 0 && ["N5", "N4", "N3"].contains($0.level) }) else { return nil }
+        let ids = Set(entries.map(\.id))
+        return course.map { lesson in
+            var lesson = lesson
+            lesson.items = lesson.items.filter(ids.contains)
+            return lesson
+        }.sorted { $0.n < $1.n }
+    }
 
     func verified() throws -> KnowledgePack {
         let data = Data(payload.utf8)
@@ -82,7 +96,7 @@ struct PackEnvelope: Codable {
             let entries = try parts.flatMap { try $0.verified().entries }
             guard Set(entries.map(\.id)).count == entries.count else { throw ContentPackError.invalidPack }
             return KnowledgePack(schemaVersion: 2, version: version, entries: entries,
-                                 invalidQuestionRevisions: invalidQuestionRevisions)
+                                 invalidQuestionRevisions: invalidQuestionRevisions, lessons: lessons(entries))
         }
         guard schemaVersion == 1, generation > 0, version > 0, bytes == data.count,
               (1...524_288).contains(bytes),
@@ -201,8 +215,12 @@ public actor ContentPackStore {
         let pack = try incoming.verified()
         let state = try read()
         if let state, incoming.generation <= state.seenGeneration {
-            if incoming.generation == state.seenGeneration && incoming.sha256 == state.active.sha256 {
-                try commit(State(active: incoming, previous: state.previous, seenGeneration: state.seenGeneration))
+            // A catalog is encoded on this device, so two downloads of one release can differ byte for byte.
+            let same = incoming.sha256 == state.active.sha256 ||
+                (incoming.schemaVersion == 2 && state.active.schemaVersion == 2 && incoming.version == state.active.version)
+            // After a rollback, downloading a catalog again brings the current release back.
+            if incoming.generation == state.seenGeneration && (same || incoming.schemaVersion == 2) {
+                try commit(State(active: incoming, previous: same ? state.previous : state.active, seenGeneration: state.seenGeneration))
                 return pack
             }
             return try state.active.verified()
@@ -258,12 +276,21 @@ private struct CatalogManifest: Decodable {
         let bytes: Int
         let sha256: String
     }
+    /// A broken lesson table must not cost the learner the content.
+    struct Course: Decodable {
+        let lessons: [CourseLesson]?
+        private enum CodingKeys: CodingKey { case lessons }
+        init(from decoder: Decoder) throws {
+            lessons = try? decoder.container(keyedBy: CodingKeys.self).decode([CourseLesson].self, forKey: .lessons)
+        }
+    }
     let version: Int
     let schemaVersion: Int
     let fixture: Bool
     let packs: [Part]
     let lessons: [ListeningLesson]?
     let tracks: [VerifiedPlaylist.Clip]
+    let course: Course?
 }
 
 public struct ContentPackClient: Sendable {
@@ -317,7 +344,7 @@ public struct ContentPackClient: Sendable {
             let payload = try JSONEncoder().encode(parts)
             let envelope = PackEnvelope(schemaVersion: 2, generation: header.generation, version: manifest.version,
                                         bytes: payload.count, sha256: catalogDigest(payload),
-                                        payload: String(decoding: payload, as: UTF8.self), invalidQuestionRevisions: [])
+                                        payload: String(decoding: payload, as: UTF8.self), invalidQuestionRevisions: [], course: manifest.course?.lessons)
             if let audioStore {
                 await progress(downloaded, nil)
                 let clips = manifest.tracks.map { clip in

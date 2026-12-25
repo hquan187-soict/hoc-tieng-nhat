@@ -2,9 +2,20 @@ import HTNCore
 import Network
 import SwiftUI
 
+/// The ways to open a card session.
+enum StudyStart {
+    case resume, due(minutes: Int), lesson(CourseLesson, NewItems), check(CourseLesson)
+}
+
 @MainActor
 final class OfflineModel: ObservableObject {
-    @Published private(set) var pack: KnowledgePack?
+    @Published private(set) var pack: KnowledgePack? { didSet { nameUnits() } }
+    /// Japanese text and meaning of each memory unit in the pack.
+    @Published private(set) var names: [String: (text: String, meaning: String)] = [:]
+    /// Nil when the pack has no lessons.
+    @Published private(set) var study: CourseStudy?
+    @Published private(set) var choices = CourseChoices()
+    @Published private(set) var nothingDue = false
     @Published private(set) var quick: QuickReview?
     @Published private(set) var cardEntry: KnowledgeEntry?
     @Published private(set) var exercise: Exercise?
@@ -30,8 +41,12 @@ final class OfflineModel: ObservableObject {
     private let network = NWPathMonitor()
     private var credentials = KeychainRefreshStore()
     @Published private(set) var remembered = false
+    /// False until the saved content and session are read, so no screen asks for a login too early.
+    @Published private(set) var ready = false
     private var started = false
     private var authenticatedSyncPending = false
+    private var transfer: Task<Void, Never>?
+    private var studyTurn = 0
     #if DEBUG && targetEnvironment(simulator)
     private var fixturePreviewAtMs: Int64?
     private(set) var useFixtureExam = false
@@ -45,6 +60,7 @@ final class OfflineModel: ObservableObject {
             var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true)
             #if DEBUG && targetEnvironment(simulator)
+            var sample: String?
             let arguments = ProcessInfo.processInfo.arguments
             if let index = arguments.firstIndex(of: "--htn-uitest"), arguments.indices.contains(index + 1),
                let id = UUID(uuidString: arguments[index + 1]) {
@@ -52,6 +68,7 @@ final class OfflineModel: ObservableObject {
                 credentials = KeychainRefreshStore(service: "htn.uitest." + id.uuidString)
                 useFixtureExam = arguments.contains("--htn-e08-fixture")
                 online = arguments.contains("--htn-uitest-loopback")
+                sample = arguments.contains("--htn-course") ? "course" : nil
                 if let clock = arguments.firstIndex(of: "--htn-uitest-preview-ms"), arguments.indices.contains(clock + 1) {
                     fixturePreviewAtMs = Int64(arguments[clock + 1])
                 }
@@ -65,12 +82,17 @@ final class OfflineModel: ObservableObject {
             let store = try SQLiteSyncStore(url: database)
             reviewStore = store
             await selectSession(try await store.resumeLocal())
+            #if DEBUG && targetEnvironment(simulator)
+            if let sample, pack == nil { await installSample(sample) }
+            #endif
             await reloadLocal()
             if let session, let id = UUID(uuidString: session.ownerId) {
                 remembered = (try? credentials.read(id)) != nil
+                ready = true
                 if online && remembered { await synchronize() }
             }
         } catch { studyStatus = "Chưa mở được kho dữ liệu trên máy." }
+        ready = true
         if testID == nil {
             network.pathUpdateHandler = { [weak self] path in
                 let available = path.status == .satisfied
@@ -92,6 +114,9 @@ final class OfflineModel: ObservableObject {
         cardEntry = nil
         exercise = nil
         pack = nil
+        study = nil
+        choices = CourseChoices()
+        nothingDue = false
         packStatus = ""
         studyStatus = ""
         // Old shared downloads have no trustworthy owner. Leave them untouched.
@@ -108,6 +133,11 @@ final class OfflineModel: ObservableObject {
         } catch { packStatus = "Không đọc được gói trên máy. Tải lại để tiếp tục." }
     }
 
+    private func nameUnits() {
+        names = Dictionary((pack?.entries ?? []).flatMap { entry in entry.senses.map { ($0.unitId, (entry.text, $0.meaning)) } },
+                           uniquingKeysWith: { first, _ in first })
+    }
+
     func reloadLocal() async {
         guard let store = reviewStore, let session else { return }
         do {
@@ -122,18 +152,22 @@ final class OfflineModel: ObservableObject {
                 pending: rows.pending.filter { $0.rejection == nil }.map(\.event),
                 previewAtMs: previewAtMs)
             let savedPack: KnowledgePack?
-            if let version = rows.quickReview?.version, pack?.version != version {
+            if let version = rows.quickReview?.version, rows.quickReview?.finished == false, pack?.version != version {
                 savedPack = try await content?.archived(version: version)
             } else { savedPack = pack }
+            // Read last: a choice made while the rest was loading must not be put back.
+            let saved = try await store.course(session)
             guard self.session == session else { return }
             reviews = rows
             projection = value
+            choices = saved
             quick = rows.quickReview
             if let revision = quick?.revision, let savedPack {
                 let bank = revision.hasPrefix("p06-\(savedPack.version)-card:") ? savedPack.flashcards() : savedPack.exercises(includeInvalid: true)
                 exercise = bank.first { $0.id == revision }
                 cardEntry = savedPack.entries.first { $0.senses.contains { $0.unitId == exercise?.question.unitId } }
             } else { exercise = nil; cardEntry = nil }
+            await refreshStudy()
         } catch { if self.session == session { studyStatus = "Chưa đọc được dữ liệu học trên máy." } }
     }
 
@@ -210,6 +244,8 @@ final class OfflineModel: ObservableObject {
             }
             #endif
             try await api.synchronize(store: store, in: session, using: owner)
+            // Lesson choices wait for the next try; a failure here says nothing about the reviews.
+            try? await api.synchronizeCourse(store: store, in: session, using: owner)
             let rows = try await store.read(session)
             lastSync = Date()
             syncStatus = rows.pending.contains { $0.rejection != nil }
@@ -244,20 +280,80 @@ final class OfflineModel: ObservableObject {
 
     func finishStudy() async { if owner != nil { await synchronize() } }
 
-    func startQuick(_ minutes: Int) async {
-        guard let store = reviewStore, let session, let pack else { return }
-        let level = UserDefaults.standard.string(forKey: "htn-study-level") ?? "N5"
-        let units = Set(pack.entries.filter { $0.level == level }.flatMap { $0.senses.map(\.unitId) })
-        var bank = pack.flashcards().filter { units.contains($0.question.unitId) }
-        let due = Set(projection?.units.filter { ($0.card?.dueMs ?? .max) <= Int64(Date().timeIntervalSince1970 * 1000) }
-            .map(\.memoryUnitId) ?? [])
-        bank = bank.filter { due.contains($0.question.unitId) } + bank.filter { !due.contains($0.question.unitId) }
+    /// Works away from the main thread: it reads every item and every review.
+    func refreshStudy() async {
+        studyTurn += 1
+        let turn = studyTurn
+        let (pack, units, choices) = (pack, projection?.units ?? [], choices)
+        let value = await Task.detached { CourseStudy(pack: pack, units: units, choices: choices, now: .now, calendar: .current) }.value
+        if turn == studyTurn { study = value }
+    }
+
+    /// Opens lesson `n`; the lesson left behind is held when it was started.
+    func jump(to n: Int) async -> Bool {
+        guard let study else { return false }
+        let place = Course.jump(choices.place, study.lessons, study.progress, to: n)
+        return await choose { $0.choose(place, now: Self.nowMs) }
+    }
+
+    func mark(_ lesson: CourseLesson, known: Bool) async -> Bool {
+        await choose { $0.mark(lesson.items, known: known, now: Self.nowMs) }
+    }
+
+    private nonisolated static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    private func choose(_ change: @Sendable (inout CourseChoices) -> Void) async -> Bool {
+        guard let store = reviewStore, let session else { return false }
         do {
-            _ = try await store.startQuickReview(minutes: minutes, version: pack.version,
-                                                 cards: Array(bank.prefix(minutes * 5)).map(\.id), in: session)
+            let saved = try await store.changeCourse(in: session, change)
+            guard self.session == session else { return false }
+            choices = saved
             studyStatus = ""
+            await refreshStudy()
+        } catch { studyStatus = "Chưa lưu được. Thử lại."; return false }
+        if online { Task { await synchronize() } }
+        return true
+    }
+
+    /// True when a card session is ready to show.
+    func start(_ kind: StudyStart) async -> Bool {
+        nothingDue = false
+        switch kind {
+        case .resume: return quick?.finished == false
+        case let .due(minutes):
+            // Packs without lessons have no other way to bring in new cards.
+            let fill = pack?.lessons == nil ? UserDefaults.standard.string(forKey: "htn-study-level") ?? "N5" : nil
+            let started = await start(.due(limit: minutes * 5, fill: fill), minutes: minutes)
+            nothingDue = !started && pack != nil && studyStatus.isEmpty
+            return started
+        case let .lesson(lesson, only):
+            if lesson.n != study?.lesson?.n, await !jump(to: lesson.n) { return false }
+            guard let today = study?.days.today else { return false }
+            let count = today.batch(newCap: CourseStudy.newCap, only: only)
+            let started = await start(.lesson(lesson, words: count.words, grammar: count.grammar), minutes: 0, lesson: lesson.n, only: only)
+            if !started && studyStatus.isEmpty { studyStatus = "Bài này không còn mục mới." }
+            return started
+        case let .check(lesson):
+            // Reviews of another lesson must not move a guessed place.
+            if let study, let guess = study.lesson, !study.lessons.contains(where: { $0.n == choices.place.lesson }),
+               await !choose({ $0.pin(guess.n) }) { return false }
+            return await start(.check(lesson), minutes: 0, lesson: lesson.n, check: true)
+        }
+    }
+
+    private func start(_ pick: CoursePick, minutes: Int, lesson: Int? = nil, check: Bool = false,
+                       only: NewItems? = nil) async -> Bool {
+        guard let store = reviewStore, let session, let pack else { return false }
+        let (units, known) = (projection?.units ?? [], choices.known)
+        let cards = await Task.detached { pack.cards(pick, units: units, known: known, now: .now).prefix(30).map(\.id) }.value
+        studyStatus = ""
+        guard !cards.isEmpty else { return false }
+        do {
+            _ = try await store.startQuickReview(minutes: minutes, version: pack.version, cards: cards,
+                                                 lesson: lesson, check: check, only: only, in: session)
             await reloadLocal()
-        } catch { studyStatus = "Chưa tạo được phiên. Kiểm tra gói học liệu đã tải." }
+            return quick?.finished == false
+        } catch { studyStatus = "Chưa tạo được phiên. Kiểm tra gói học liệu đã tải."; return false }
     }
 
     func reveal(_ item: QuickReview) async {
@@ -292,7 +388,13 @@ final class OfflineModel: ObservableObject {
         } catch { if self.session == session { studyStatus = "Chưa lưu được thời lượng phiên." } }
     }
 
-    func downloadPack(allowsCellular: Bool) async {
+    func startDownload() {
+        transfer = Task { await downloadPack(allowsCellular: UserDefaults.standard.bool(forKey: "htn-cellular-download")) }
+    }
+
+    func stopDownload() { transfer?.cancel() }
+
+    private func downloadPack(allowsCellular: Bool) async {
         guard let content, !downloading else { return }
         guard pack == nil || quick?.finished != false else {
             packStatus = "Hoàn tất phiên đang dở trước khi đổi gói."
@@ -344,8 +446,8 @@ final class OfflineModel: ObservableObject {
     }
 
     #if DEBUG
-    func installSample() async {
-        guard let content, pack == nil, let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "OfflineFixture") else { return }
+    func installSample(_ name: String = "catalog") async {
+        guard let content, pack == nil, let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "OfflineFixture") else { return }
         do {
             let installed = try await content.install(Data(contentsOf: url))
             guard self.content === content else { return }

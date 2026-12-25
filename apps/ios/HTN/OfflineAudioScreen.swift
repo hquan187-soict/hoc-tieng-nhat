@@ -314,7 +314,7 @@ struct OfflineAudioScreen: View {
     @State private var download: Task<Void, Never>?
 
     var body: some View {
-        List {
+        PaperList {
             let words = model.pack?.entries.filter { $0.kind == "vocabulary" } ?? []
             if playlist != nil || !words.isEmpty {
                 Section("Nghe ngoại tuyến") {
@@ -339,7 +339,7 @@ struct OfflineAudioScreen: View {
                         Text("Còn \(remaining / 60):\(String(format: "%02d", remaining % 60))")
                             .monospacedDigit()
                     }
-                    if !player.status.isEmpty { Text(player.status).foregroundStyle(.secondary) }
+                    if !player.status.isEmpty { Text(player.status).foregroundStyle(Paper.muted) }
                 }
             }
             Section("Tải để nghe") {
@@ -352,7 +352,7 @@ struct OfflineAudioScreen: View {
                             }
                         } else { LabeledContent(track.label, value: track.language) }
                     }
-                    Text(playlist.id.hasPrefix("catalog-") ? "Đã xác minh âm thanh trên máy." : "Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(.secondary)
+                    Text(playlist.id.hasPrefix("catalog-") ? "Đã xác minh âm thanh trên máy." : "Đã xác minh checksum. Hai đoạn âm là dữ liệu thử nghiệm.").foregroundStyle(Paper.muted)
                 }
                 Button(playlist == nil ? "Tải playlist" : "Tải lại playlist") {
                     download = Task { await install() }
@@ -364,9 +364,9 @@ struct OfflineAudioScreen: View {
                     ProgressView("Đang tải và xác minh từng đoạn…")
                     Button("Dừng tải") { download?.cancel() }
                 }
-                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                if !status.isEmpty { Text(status).foregroundStyle(Paper.muted) }
             }
-        }.studySurface()
+        }
         .navigationTitle("Playlist ngoại tuyến")
         .task { playlist = try? await model.audioStore?.active() }
     }
@@ -404,9 +404,7 @@ struct ListeningCard: View {
     @AppStorage("htn-hide-transcript") private var hidden = false
     @AppStorage("htn-listen-ruby") private var ruby = false
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.colorScheme) private var scheme
     @State private var answer = ""
-    private var accent: Color { Color(rgb: (scheme == .dark ? Theme.dark : .light).action) }
     private var active: Double? { clip.lesson?.sentence(at: player.position)?.start }
 
     private func clock(_ seconds: Double) -> String {
@@ -420,7 +418,7 @@ struct ListeningCard: View {
                     HStack {
                         Text(clip.lesson?.level ?? String(clip.id.prefix(2)).uppercased())
                             .bold().padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(accent.opacity(0.15), in: Capsule())
+                            .background(Paper.route(clip.lesson?.level ?? "N5").tint, in: Capsule())
                         Text("Bài nghe " + clip.id.suffix(3)).font(.headline)
                     }
                     if player.studyClip?.id == clip.id {
@@ -439,9 +437,9 @@ struct ListeningCard: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))]) {
                         ForEach(lesson.choices, id: \.self) { option in
                             Button(option) { answer = option }
-                                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                                .tint(option == answer ? accent : accent.opacity(0.12))
-                                .foregroundStyle(option == answer ? (scheme == .dark ? Color.black : .white) : Color.primary)
+                                .buttonStyle(PlainStyle())
+                                .overlay { if option == answer { RoundedRectangle(cornerRadius: 14).stroke(Paper.text, lineWidth: 4) } }
+                                .accessibilityAddTraits(option == answer ? .isSelected : [])
                         }
                     }
                     if !answer.isEmpty {
@@ -449,7 +447,7 @@ struct ListeningCard: View {
                     }
                 }
             }.padding()
-        }.studySurface().tint(accent).navigationTitle("Luyện nghe").navigationBarTitleDisplayMode(.inline)
+        }.studySurface().navigationTitle("Luyện nghe").navigationBarTitleDisplayMode(.inline)
         .task(id: clip.id) { await player.prepare(clip, store: store) }
         .onDisappear { if player.studyClip?.id == clip.id { player.stop() } }
     }
@@ -463,7 +461,7 @@ struct ListeningCard: View {
         Slider(value: Binding(get: { player.position }, set: player.seek), in: 0...max(player.duration, 0.01))
             .accessibilityLabel("Vị trí phát")
         HStack { Text(clock(player.position)); Spacer(); Text(clock(player.duration)) }
-            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            .font(.subheadline.monospacedDigit()).foregroundStyle(Paper.muted)
         HStack(spacing: 28) {
             Button("Lùi 5 giây", systemImage: "gobackward.5") { player.seek(player.position - 5) }
             Button(player.playing ? "Tạm dừng" : "Phát", systemImage: player.playing ? "pause.fill" : "play.fill") {
@@ -493,7 +491,7 @@ struct ListeningCard: View {
                                     ?? [JapaneseSegment(line.text)], furigana: ruby)
                                     .allowsHitTesting(false).padding(8).frame(maxWidth: .infinity)
                                     .contentShape(Rectangle())
-                                    .background(accent.opacity(active == line.start ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 14))
+                                    .background(active == line.start ? Paper.route("N4").tint : .clear, in: RoundedRectangle(cornerRadius: 14))
                             }.buttonStyle(.plain).accessibilityLabel(line.text).id(line.start)
                         }
                     }

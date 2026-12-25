@@ -1,5 +1,6 @@
 import type { ContentEntry } from '@htn/content'
 import type { MemoryProjection } from '@htn/fsrs'
+import { addPending, OLDEST, seedCourse } from './course-sync'
 import { levels } from './curriculum-model'
 import type { Level } from './curriculum-model'
 import type { WorkspaceState } from './workspace'
@@ -70,7 +71,11 @@ export function jumpTo(state: WorkspaceState, course: Lesson[], progress: Progre
 
 /** Fixes the guessed lesson in place, so new items from elsewhere cannot move the learner. */
 export function pinLesson(state: WorkspaceState, course: Lesson[] = [], current?: Lesson): WorkspaceState {
-  return !current || course.some(({ n }) => n === state.lesson) ? state : { ...state, lesson: current.n }
+  if (!current || course.some(({ n }) => n === state.lesson)) return state
+  const pinned = { ...state, lesson: current.n }
+  const sync = seedCourse(state).courseSync!
+  // A guess is not a choice: it never replaces what another device chose.
+  return sync.at.place ? pinned : { ...pinned, courseSync: addPending(sync, [['place', { lesson: current.n, held: state.heldLesson ?? null }]], OLDEST) }
 }
 
 export function markLesson(state: WorkspaceState, lesson: Lesson, known: boolean): WorkspaceState {

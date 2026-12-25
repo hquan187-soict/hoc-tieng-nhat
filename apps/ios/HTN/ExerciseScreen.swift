@@ -79,7 +79,7 @@ struct ExerciseLibrary: View {
                 } label: {
                     VStack(alignment: .leading) {
                         Text(row.outcome.title + " · Bản \(row.version)")
-                        if !row.status.isEmpty { Text(row.status).foregroundStyle(.secondary) }
+                        if !row.status.isEmpty { Text(row.status).foregroundStyle(Paper.muted) }
                     }
                 }
             }
@@ -146,7 +146,7 @@ private struct ExerciseReview: View {
     @State private var loading = true
 
     var body: some View {
-        List {
+        PaperList {
             Text("Bản \(attempt.version) · \(attempt.revision)")
             if invalid || attempt.status == "Đã vô hiệu" {
                 Text("Đã vô hiệu. Lượt này được giữ trong lịch sử và loại khỏi đánh giá.")
@@ -161,7 +161,7 @@ private struct ExerciseReview: View {
             } else {
                 Text(loading ? "Đang tải câu hỏi…" : owner == nil ? "Đăng nhập để tải câu hỏi đúng phiên bản." : "Chưa tải được câu hỏi đúng phiên bản.")
             }
-        }.studySurface()
+        }
         .navigationTitle("Xem lại câu đã làm")
         .task {
             let local = try? await content?.archived(version: attempt.version)
@@ -219,7 +219,7 @@ private struct ExerciseSession: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        List {
+        PaperList {
             if results.count < questions.count {
                 let exercise = questions[results.count]
                 Section("Câu \(results.count + 1) / \(questions.count) · Bản \(exercise.version)") {
@@ -233,7 +233,7 @@ private struct ExerciseSession: View {
                     .union(model.pack?.invalidQuestionRevisions ?? [])
                 let scored = results.filter { !invalid.contains($0.exercise.id) }
                 Section("Kết quả phiên") {
-                    Text("🔥 \(DailyProgress(model.projection).streak) ngày").bold()
+                    StreakText(days: DailyProgress(model.projection).streak).bold()
                     ForEach([SyncReviewEvent.Outcome.correctIndependent, .correctAssisted, .incorrect, .ungradable], id: \.self) { outcome in
                         Text("\(outcome.title) \(scored.filter { $0.outcome == outcome }.count)")
                     }
@@ -247,7 +247,7 @@ private struct ExerciseSession: View {
                     Button("Về Bài tập") { dismiss() }
                 }.task { await model.finishStudy() }
             }
-        }.studySurface()
+        }
         .overlay { if results.count == questions.count { Celebration(message: nil) } }
         .navigationTitle(exam ? "Làm đề luyện" : "Luyện tập")
     }
@@ -310,7 +310,7 @@ private struct ExerciseForm: View {
         Text(exercise.prompt)
         if let feedback {
             let correct = feedback.outcome == .correctIndependent || feedback.outcome == .correctAssisted
-            if correct { Text("⚡ Combo \(combo + 1)").bold() }
+            if correct { ComboText(count: combo + 1).bold() }
             ExerciseFeedback(exercise: exercise, outcome: feedback.outcome, answer: feedback.answer)
                 .background(correct && !flash ? Color.green.opacity(0.25) : .clear)
                 .offset(x: !reduce && !flash && feedback.outcome == .incorrect ? 10 : 0)
@@ -349,7 +349,7 @@ private struct ExerciseForm: View {
                 } else {
                     Text(answerLabel)
                     CompositionField(text: $text, composing: $composing, label: answerLabel) { submit() }
-                        .padding(.horizontal).frame(minHeight: 44).overlay(Capsule().stroke(.secondary))
+                        .padding(.horizontal).frame(minHeight: 44).overlay(Capsule().stroke(Paper.line))
                         .onChange(of: text) { near = false }
                     if question.kind != .jpVN { Toggle("Đổi romaji sang kana", isOn: $romaji) }
                     if romaji && !text.isEmpty {

@@ -25,6 +25,16 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(json.loads(sql(db, claims(push(item))))['accepted'], [item['eventId']])
             check(backup(Path(tmp), db, cipher), cipher)
 
+    def test_server_without_course_choice(self):
+        with TemporaryDirectory() as tmp, gpg_home() as home, database('export') as db:
+            def cipher(mode, data):
+                return gpg(home, mode, data=data)
+
+            version, _ = prepare(db, SESSION)
+            populate(db, version)
+            sql(db, 'DROP TABLE htn_private.course_choice;')
+            check(backup(Path(tmp), db, cipher), cipher)
+
     def test_v1(self):
         self.roundtrip(False)
 

@@ -8,6 +8,7 @@ import type { ReviewEvent } from '@htn/contracts'
 import type { ContentEntry } from '@htn/content'
 import type { MemoryProjection } from '@htn/fsrs'
 import { replayMemory } from '@htn/fsrs'
+import { connectCourse } from './course-fixture'
 import { fixtureIssuer, openHistory, openSection } from './local-fixture'
 
 const origin = 'http://127.0.0.1:8787'
@@ -248,6 +249,50 @@ test('E12-04 two browser clients Push together and Pull the committed journal', 
     bothAtPush.resolve()
     await second.close()
   }
+})
+
+test('the chosen lesson and known marks follow the account to another browser', async ({ page, browser, baseURL }) => {
+  const second = await browser.newContext({ baseURL })
+  try {
+    const peer = await second.newPage()
+    const enter = async (client: Page) => {
+      await connectCourse(client, { live: true })
+      await client.goto('/')
+      await signIn(client)
+      await openSection(client, 'Lộ trình')
+    }
+    const study = async (client: Page, name: RegExp) => {
+      await client.getByRole('link', { name }).click()
+      await client.getByRole('button', { name: 'Học bài này' }).click()
+      await expect(client).toHaveURL(/bai=/)
+    }
+    await enter(page)
+    await page.getByRole('link', { name: /^Bài 14, Nhờ vả/ }).click()
+    await page.getByRole('button', { name: 'Tôi đã biết bài này' }).click()
+    await page.getByRole('button', { name: 'Đánh dấu đã biết', exact: true }).click()
+    await expect(page.getByText('Đã học 23/23 mục, 100%')).toBeVisible()
+    await openSection(page, 'Lộ trình')
+    await study(page, /^Bài 15, /)
+    await expect.poll(() => sql(`SELECT count(*) FROM htn_private.course_choice WHERE owner_id='${owner}'`)).toBe('24')
+
+    await enter(peer)
+    await expect(peer.getByRole('link', { name: 'Bài 14, Nhờ vả, đã xong' })).toBeVisible()
+    await expect(peer.getByRole('link', { name: /^Bài 15, .*, đang học, 0%/ })).toBeVisible()
+
+    await second.setOffline(true)
+    await peer.getByRole('navigation', { name: 'Chọn tuyến' }).getByRole('link', { name: /N4/ }).click()
+    await study(peer, /^Bài 26, /)
+    await openSection(peer, 'Trang chủ')
+    await expect(peer.getByText('Bạn đang ở N4, bài 26')).toBeVisible()
+    await second.setOffline(false)
+    await expect.poll(() => sql(`SELECT value->>'lesson' FROM htn_private.course_choice WHERE owner_id='${owner}' AND key='place'`)).toBe('26')
+
+    await openSection(page, 'Trang chủ')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(page.getByText('Bạn đang ở N4, bài 26')).toBeVisible()
+    await expect(page.getByText('Đang giữ chỗ ở N5 bài 15')).toBeVisible()
+    expect(sql(`SELECT count(*) FROM htn_private.course_choice WHERE owner_id='${other}'`)).toBe('0')
+  } finally { await second.close() }
 })
 
 test('E12-05 one browser switches accounts with a pending review after session expiry', async ({ page }, info) => {

@@ -218,6 +218,49 @@ paths:
         '403': {description: Authenticated session lacks active product access}
         '413': {description: Request body exceeds 512 KiB}
         '503': {description: Sync unavailable; keep pending operations}
+  /api/v1/sync/course:
+    post:
+      description: >-
+        Send course choices made on this device and read up to 500 choices after the
+        supplied position. Each key keeps only its newest value, compared by `at`.
+        A tie keeps the stored value. An `at` more than five minutes ahead of the
+        server is replaced by the server clock. A cursor beyond the stored position
+        reads from the start. Repeating a batch changes nothing.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cursor, changes]
+              properties:
+                cursor: {type: integer, minimum: 0}
+                changes:
+                  type: array
+                  maxItems: 200
+                  items: {$ref: '#/components/schemas/CourseChange'}
+      responses:
+        '200':
+          description: Newest choices ordered by account revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor, more, changes]
+                properties:
+                  cursor: {type: integer, minimum: 0}
+                  more: {type: boolean}
+                  changes:
+                    type: array
+                    maxItems: 500
+                    items: {$ref: '#/components/schemas/CourseChange'}
+        '400': {description: Invalid envelope, choice or cursor}
+        '401': {description: Authentication required}
+        '403': {description: Authenticated session lacks active product access}
+        '413': {description: Request body exceeds 64 KiB}
+        '503': {description: Sync unavailable; keep pending choices}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -251,6 +294,25 @@ components:
                 base: {type: [string, 'null'], format: uuid}
                 deleted: {type: boolean}
                 previous: {$ref: '#/components/schemas/NotebookContent'}
+    CourseChange:
+      type: object
+      additionalProperties: false
+      required: [key, value, at]
+      properties:
+        key:
+          description: '`place` for the lesson being studied, or `known:` and an entry ID'
+          type: string
+          pattern: '^(place|known:[A-Za-z0-9][A-Za-z0-9_-]{0,99})$'
+        value:
+          oneOf:
+            - {type: boolean}
+            - type: object
+              additionalProperties: false
+              required: [lesson, held]
+              properties:
+                lesson: {type: integer, minimum: 1, maximum: 9999}
+                held: {type: [integer, 'null'], minimum: 1, maximum: 9999}
+        at: {type: integer, minimum: 0, description: Device time in epoch milliseconds}
     PushRequest:
       type: object
       additionalProperties: false

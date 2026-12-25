@@ -15,8 +15,8 @@ from drill_p09_backup import database, encode, sql_json, user_rows
 
 # A single statement captures the journals and only the catalog versions needed
 # by their foreign keys and question checks. No auth rows or AAC files.
-FIELDS = [f"'{t}', (SELECT coalesce(jsonb_agg(t ORDER BY {key}), '[]') FROM {t} t WHERE owner_id=o.id)"
-          for t, key in SCOPE.items()]
+# The backup before a deploy reads a server that does not have the newest table yet.
+NEWEST = 'htn_private.course_choice'
 QUERY = """
 WITH o AS (SELECT (SELECT user_id FROM htn_private.account_access WHERE is_owner) id),
 versions AS (SELECT DISTINCT content_version FROM public.review_event, o WHERE owner_id=o.id),
@@ -29,7 +29,7 @@ SELECT jsonb_build_object(
 'blobs', (SELECT coalesce(jsonb_agg(b ORDER BY digest),'[]') FROM htn_private.content_v2_blob b
           WHERE kind='pack' AND digest IN
           (SELECT ref->>'sha256' FROM v2, jsonb_array_elements(manifest->'packs') ref)),
-'rows', jsonb_build_object(""" + ','.join(FIELDS) + ")) FROM o;"
+'rows', jsonb_build_object(FIELDS)) FROM o;"""
 
 
 def query(statement, container=None):
@@ -46,8 +46,15 @@ def crypt(mode, data):
                           input=data, stdout=subprocess.PIPE, check=True).stdout
 
 
+def statement(container):
+    ready = query(f"SELECT to_regclass('{NEWEST}') IS NOT NULL;", container).strip() == b't'
+    return QUERY.replace('FIELDS', ','.join(
+        f"'{t}', (SELECT coalesce(jsonb_agg(t ORDER BY {key}), '[]') FROM {t} t WHERE owner_id=o.id)"
+        for t, key in SCOPE.items() if ready or t != NEWEST))
+
+
 def backup(folder, container, cipher=crypt):
-    source = json.loads(query(QUERY, container))
+    source = json.loads(query(statement(container), container))
     UUID(source['owner'])
     source['state'] = marks(source['rows'])
     sealed = cipher('--symmetric', encode(source))
@@ -66,7 +73,7 @@ def check(path, cipher=crypt):
     source = json.loads(cipher('--decrypt', path.read_bytes()))
     owner = UUID(source['owner'])
     rows = source['rows']
-    if set(rows) != set(SCOPE) or marks(rows) != source['state']:
+    if set(rows) | {NEWEST} != set(SCOPE) or marks(rows) != source['state']:
         raise ValueError('invalid snapshot')
     commands = ['BEGIN;', user_rows(owner, uuid4()),
                 f"UPDATE htn_private.account_access SET is_owner=true WHERE user_id='{owner}';"]
@@ -76,14 +83,15 @@ def check(path, cipher=crypt):
     commands += [insert('htn_private.content_pack', source['packs']),
                  insert('htn_private.content_v2_blob', source['blobs']),
                  insert('htn_private.content_v2_release', source['releases'])]
-    commands.extend(insert(t, rows[t]) for t in SCOPE)
+    commands.extend(insert(t, rows[t]) for t in SCOPE if t in rows)
     # The local seed owns versions 1 and 2. A real snapshot may start at version 2.
     bundled = {p['version'] for p in source['packs'] + source['releases']}
     seed = any(row['content_version'] in {1, 2} - bundled for row in rows['public.review_event'])
     with database('restore', seed=seed) as target:
         query('\n'.join(commands + ['COMMIT;']), target)
-        result = marks(json.loads(query(QUERY, target))['rows'])
-        if result != source['state']:
+        restored = json.loads(query(statement(target), target))['rows']
+        result = marks({t: restored[t] for t in rows})
+        if result != source['state'] or any(restored[t] for t in restored if t not in rows):
             raise ValueError('restore mismatch')
     print('PASS', {t: v[0] for t, v in result['tables'].items()},
           'cursor', result['cursor'], 'notebook', result['notebook'])

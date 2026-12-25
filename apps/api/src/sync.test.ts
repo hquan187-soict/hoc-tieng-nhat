@@ -82,3 +82,23 @@ test('notebook exchange is authenticated and passes only a cursor and operations
   expect(reply.headers.get('Cache-Control')).toBe('no-store')
   expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({ p_cursor: 0, p_operations: [] })
 })
+
+test('course exchange is authenticated and passes only a cursor and changes', async () => {
+  const path = '/api/v1/sync/course'
+  const reply = { cursor: 0, more: false, changes: [] }
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(reply))
+  vi.stubGlobal('fetch', fetcher)
+  expect((await app.request(path, { method: 'POST' }, bindings)).status).toBe(401)
+  const send = (body: object) => app.request(path, { method: 'POST', headers, body: JSON.stringify(body) }, bindings)
+  const change = { key: 'known:n5-a', value: true, at: 1 }
+  for (const bad of [{ cursor: 0, changes: [], ownerId: 'other' }, { cursor: -1, changes: [] }, { cursor: 0, changes: {} },
+    { cursor: 0, changes: Array.from({ length: 201 }, () => change) }]) expect((await send(bad)).status).toBe(400)
+  expect((await send({ cursor: 0, changes: [{ ...change, key: 'a'.repeat(65_536) }] })).status).toBe(413)
+  expect(fetcher).not.toHaveBeenCalled()
+  const response = await send({ cursor: 0, changes: [change] })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('Cache-Control')).toBe('no-store')
+  expect(await response.json()).toEqual(reply)
+  expect(fetcher.mock.calls[0]?.[0]).toBe('http://127.0.0.1:54321/rest/v1/rpc/htn_course_exchange')
+  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({ p_cursor: 0, p_changes: [change] })
+})

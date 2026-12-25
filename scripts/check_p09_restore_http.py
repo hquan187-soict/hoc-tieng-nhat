@@ -152,7 +152,7 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 self.reply(result.encode())
                 return
             if rpc not in ("htn_sync_read", "htn_sync_push") and not (
-                web and rpc in ("htn_memory_undo", "htn_memory_configure")
+                web and rpc in ("htn_memory_undo", "htn_memory_configure", "htn_course_exchange")
             ):
                 self.send_error(404)
                 return
@@ -170,6 +170,8 @@ def upstream(container, web=False, invalidated_revision=None, revoked_events=Non
                 call = "public.htn_sync_read((p->>'p_cursor')::uuid, (p->>'p_snapshot')::boolean, coalesce((p->>'p_retained')::boolean,false))"
             elif rpc == "htn_memory_undo":
                 call = "public.htn_memory_undo((p->>'p_event_id')::uuid)"
+            elif rpc == "htn_course_exchange":
+                call = "public.htn_course_exchange((p->>'p_cursor')::bigint, p->'p_changes')"
             elif rpc == "htn_memory_configure":
                 call = "public.htn_memory_configure((p->>'p_id')::uuid, (p->>'p_retention')::numeric)"
             else:

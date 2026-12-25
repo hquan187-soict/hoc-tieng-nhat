@@ -42,7 +42,7 @@ export async function exportAccount(owner: OwnerSession | undefined, account: Re
     return { ...deck, notes: notes.map((note) => ({ ...note, front: note.front.map(safePart), back: note.back.map(safePart) })) }
   })
   const cloud = isObject(server) ? { account: server.account, devices: server.devices,
-    reviewJournal: server.reviewJournal, notebook: (server.notebook as NoteOperationEntry[]).map(noteOperation),
+    reviewJournal: server.reviewJournal, course: server.course, notebook: (server.notebook as NoteOperationEntry[]).map(noteOperation),
     feedback: server.feedback } : null
   const manifest = JSON.stringify({
     version: 1, exportedAt: new Date().toISOString(), server: cloud,

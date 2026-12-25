@@ -3,33 +3,36 @@ import SwiftUI
 
 struct MemoryScreen: View {
     @ObservedObject var model: OfflineModel
-    let open: (Int?) -> Void
-    @State private var retention = 90
+    @ObservedObject var player: OfflinePlayer
+    let open: (StudyStart) -> Void
     @State private var busy = false
     @State private var message = ""
-    @State private var requestedConfig: (retention: Int, id: UUID)?
 
     var body: some View {
         NavigationStack {
-            List {
+            PaperList {
                 QuickReviewChoices(model: model, open: open)
-                if let owner = model.owner {
-                    Section("Lịch ghi nhớ") {
-                        if let latest = latestReview {
-                            Button("Hoàn tác lượt ôn mới nhất") {
-                                Task { await change { try await model.api.undoReview(latest, using: owner) } }
-                            }
-                        }
-                        Stepper("Mục tiêu ghi nhớ \(retention)%", value: $retention, in: 70...97)
-                        Button("Lưu mục tiêu") {
-                            Task {
-                                let id = requestedConfig?.retention == retention ? requestedConfig!.id : UUID()
-                                requestedConfig = (retention, id)
-                                await change { try await model.api.saveRetention(Double(retention) / 100, id: id, using: owner) }
-                            }
-                        }
+                Section {
+                    NavigationLink("Luyện thêm") { PracticeScreen(model: model, player: player) }
+                    NavigationLink("Tra cứu") { LookupScreen(pack: model.pack) }
+                }
+                if let owner = model.owner, let latest = latestReview {
+                    Section {
+                        Button("Hoàn tác lượt ôn mới nhất") {
+                            Task { await undo(latest, using: owner) }
+                        }.disabled(busy || !model.online || model.connecting)
                         if !message.isEmpty { Text(message) }
-                    }.disabled(busy || !model.online || model.connecting)
+                    }
+                }
+                let attention = (model.projection?.units ?? []).filter { $0.evidence.rehabilitation != nil }
+                if !attention.isEmpty {
+                    Section("Cần chú ý") {
+                        ForEach(attention, id: \.memoryUnitId) { unit in
+                            NavigationLink { detail(unit) } label: {
+                                VStack(alignment: .leading) { name(unit.memoryUnitId); Text(advice(unit.evidence)).foregroundStyle(Paper.muted) }
+                            }
+                        }
+                    }
                 }
                 Section("Lịch sử ôn") {
                     if model.projection?.units.isEmpty != false { Text("Chưa có lịch sử ôn.") }
@@ -38,17 +41,14 @@ struct MemoryScreen: View {
                             detail(unit)
                         } label: {
                             VStack(alignment: .leading) {
-                                Text(unit.memoryUnitId)
-                                if let card = unit.card { Text("Đến hạn \(date(card.dueMs))").foregroundStyle(.secondary) }
+                                name(unit.memoryUnitId)
+                                if let card = unit.card { Text("Đến hạn \(date(card.dueMs))").foregroundStyle(Paper.muted) }
                             }
                         }
                     }
                 }
-            }.studySurface()
-            .navigationTitle("Ôn tập")
-            .onChange(of: model.projection?.config.retention, initial: true) { _, value in
-                retention = Int(((value ?? 0.9) * 100).rounded())
             }
+            .navigationTitle("Ôn tập")
         }
     }
 
@@ -60,16 +60,16 @@ struct MemoryScreen: View {
         }?.eventId
     }
 
-    private func change(_ action: () async throws -> Void) async {
+    private func undo(_ eventId: String, using owner: OwnerSession) async {
         busy = true
         message = ""
         defer { busy = false }
-        do { try await action(); await model.synchronize(); requestedConfig = nil }
+        do { try await model.api.undoReview(eventId, using: owner); await model.synchronize() }
         catch { message = "Chưa cập nhật được. Lượt học trên máy vẫn được giữ." }
     }
 
     @ViewBuilder private func detail(_ unit: MemoryProjection.Unit) -> some View {
-        List {
+        PaperList {
             Section("Lịch dự kiến") {
                 ForEach(unit.preview.filter { MemoryEngine.primaryRatings.contains($0.rating) }, id: \.rating) { preview in
                     Text("\(label(preview.rating)) · \(date(preview.dueMs))")
@@ -83,20 +83,33 @@ struct MemoryScreen: View {
             Section("Dấu hiệu cần luyện thêm") {
                 Text("\(unit.evidence.incorrect) sai · \(unit.evidence.assisted) có gợi ý · \(unit.evidence.opportunities) lượt gọi nhớ")
                 if let first = unit.evidence.confusions.first {
-                    Text("So sánh với \(first.memoryUnitId) · \(first.count) lần nhầm")
-                } else if unit.evidence.assisted > 0 {
-                    Text("Thử nhớ lại trước khi mở gợi ý.")
-                } else if unit.evidence.incorrect > 0 {
-                    Text("Ôn lại bằng một câu khác.")
-                }
+                    let other = model.names[first.memoryUnitId]
+                    Text("So sánh với \(other.map { "\($0.text) (\($0.meaning))" } ?? first.memoryUnitId) · \(first.count) lần nhầm")
+                } else if unit.evidence.rehabilitation != nil { Text(advice(unit.evidence)) }
             }
             Section("Lịch sử") {
                 ForEach(unit.history, id: \.eventId) { event in
                     Text(historyLabel(event))
                 }
             }
-        }.studySurface()
-        .navigationTitle(unit.memoryUnitId)
+        }
+        .navigationTitle(model.names[unit.memoryUnitId]?.text ?? unit.memoryUnitId)
+    }
+
+    /// The unit's id is shown only when the pack no longer has the item.
+    @ViewBuilder private func name(_ id: String) -> some View {
+        if let item = model.names[id] {
+            Text(item.text).font(.headline)
+            Text(item.meaning)
+        } else { Text(id) }
+    }
+
+    private func advice(_ evidence: MemoryProjection.Evidence) -> String {
+        switch evidence.rehabilitation {
+        case "compare": "So sánh hai mục đã nhầm."
+        case "unaided_recall": "Thử nhớ lại trước khi mở gợi ý."
+        default: "Ôn lại bằng một câu khác."
+        }
     }
 
     private func historyLabel(_ event: MemoryProjection.History) -> String {
@@ -110,9 +123,9 @@ struct MemoryScreen: View {
 
     private func label(_ rating: Int) -> String {
         switch rating {
-        case 1: "Học lại"
+        case 1: "Quên"
         case 2: "Khó"
-        case 3: "Tốt"
+        case 3: "Được"
         default: "Dễ"
         }
     }

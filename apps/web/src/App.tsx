@@ -20,6 +20,7 @@ import { JLPTScreen } from './JLPTScreen'
 import { Skills } from './Skills'
 import { contentLogin, searchPaletteEntries } from './content'
 import { useAccount } from './use-account'
+import { useCourseSync } from './use-course-sync'
 import { useWorkspace } from './workspace'
 import { Icon } from './art'
 import { areaOf, areas, pages as allPages, tabOf } from './nav'
@@ -103,6 +104,7 @@ export function App() {
 function WorkspaceShell({ account, theme }: { account: ReturnType<typeof useAccount>; theme: ReturnType<typeof useTheme> }) {
   const workspace = useWorkspace(account.owner?.ownerId.toLowerCase() ?? 'guest')
   const online = useOnline()
+  useCourseSync(account.owner, workspace, online)
   const location = useLocation()
   const daily = useDaily(account, location.key)
   const study = useStudy(account, workspace, daily, online)

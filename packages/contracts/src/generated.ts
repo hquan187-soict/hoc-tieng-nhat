@@ -521,6 +521,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sync/course": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send course choices made on this device and read up to 500 choices after the supplied position. Each key keeps only its newest value, compared by `at`. A tie keeps the stored value. An `at` more than five minutes ahead of the server is replaced by the server clock. A cursor beyond the stored position reads from the start. Repeating a batch changes nothing. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        cursor: number;
+                        changes: components["schemas"]["CourseChange"][];
+                    };
+                };
+            };
+            responses: {
+                /** @description Newest choices ordered by account revision */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cursor: number;
+                            more: boolean;
+                            changes: components["schemas"]["CourseChange"][];
+                        };
+                    };
+                };
+                /** @description Invalid envelope */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authenticated session lacks active product access */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Request body exceeds 64 KiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sync unavailable; keep pending choices */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -553,6 +635,16 @@ export interface components {
             deleted: boolean;
             previous?: components["schemas"]["NotebookContent"];
         });
+        CourseChange: {
+            /** @description `place` for the lesson being studied, or `known:` and an entry ID */
+            key: string;
+            value: boolean | {
+                lesson: number;
+                held: number | null;
+            };
+            /** @description Device time in epoch milliseconds */
+            at: number;
+        };
         PushRequest: {
             /** Format: uuid */
             deviceId: string;

@@ -89,6 +89,11 @@ public actor SQLiteSyncStore {
         try database.transaction {
             if try database.read(SyncSession.self, key: sessionKey) == session {
                 var account = try current(session)
+                if let unsent = try database.read(CourseChoices.self, key: courseKey(session))?.unsent {
+                    try database.write(unsent, key: courseKey(session))
+                } else {
+                    try database.delete(key: courseKey(session))
+                }
                 if account.pending.isEmpty && account.quickReview == nil {
                     try database.delete(key: accountKey(session))
                 } else {
@@ -105,6 +110,25 @@ public actor SQLiteSyncStore {
 
     public func read(_ session: SyncSession) throws -> StoredReviews {
         try database.transaction { try current(session) }
+    }
+
+    public func course(_ session: SyncSession) throws -> CourseChoices {
+        try database.transaction {
+            _ = try current(session)
+            return try database.read(CourseChoices.self, key: courseKey(session)) ?? CourseChoices()
+        }
+    }
+
+    @discardableResult
+    public func changeCourse(in session: SyncSession, _ change: @Sendable (inout CourseChoices) -> Void) throws -> CourseChoices {
+        try database.transaction {
+            _ = try current(session)
+            let saved = try database.read(CourseChoices.self, key: courseKey(session)) ?? CourseChoices()
+            var choices = saved
+            change(&choices)
+            if choices != saved { try database.write(choices, key: courseKey(session)) }
+            return choices
+        }
     }
 
     @discardableResult
@@ -154,12 +178,16 @@ public actor SQLiteSyncStore {
         return event
     }
 
-    public func startQuickReview(minutes: Int, version: Int, cards: [String], in session: SyncSession) throws -> QuickReview {
-        guard [1, 3, 5].contains(minutes), version > 0, !cards.isEmpty,
+    /// Zero minutes means no clock: a lesson or its check ends with its last card.
+    public func startQuickReview(minutes: Int, version: Int, cards: [String], lesson: Int? = nil, check: Bool = false,
+                                 only: NewItems? = nil,
+                                 in session: SyncSession) throws -> QuickReview {
+        guard [0, 1, 3, 5].contains(minutes), minutes > 0 || lesson != nil, version > 0, !cards.isEmpty,
               cards.count <= 30, Set(cards).count == cards.count else { throw SyncStoreError.invalidEvent }
         return try update(session) { account in
-            if let previous = account.quickReview, !previous.finished { return previous }
-            let quick = QuickReview(minutes: minutes, version: version, cards: cards)
+            if let previous = account.quickReview, !previous.finished, previous.minutes == minutes,
+               previous.lesson == lesson, (previous.check ?? false) == check, previous.only == only { return previous }
+            let quick = QuickReview(minutes: minutes, version: version, cards: cards, lesson: lesson, check: check ? true : nil, only: only)
             account.quickReview = quick
             return quick
         }
@@ -179,8 +207,9 @@ public actor SQLiteSyncStore {
         try update(session) { account in
             guard var quick = account.quickReview, quick.id == id else { throw SyncStoreError.staleResponse }
             guard !quick.finished else { return quick }
-            quick.activeSeconds = min(quick.activeSeconds + max(0, min(seconds, 5)), quick.minutes * 60)
-            if quick.activeSeconds == quick.minutes * 60 {
+            let limit = quick.minutes == 0 ? Int.max : quick.minutes * 60
+            quick.activeSeconds = min(quick.activeSeconds + max(0, min(seconds, 5)), limit)
+            if quick.activeSeconds == limit {
                 quick.finished = true
                 if quick.position > 0 { account.lastQuickCompletion = date }
             }
@@ -322,6 +351,11 @@ public actor SQLiteSyncStore {
 
     private func accountKey(_ session: SyncSession) -> String {
         "account/" + session.ownerId
+    }
+
+    /// Apart from the account, which is rewritten every second during a card session.
+    private func courseKey(_ session: SyncSession) -> String {
+        "course/" + session.ownerId
     }
 
     private func current(_ session: SyncSession) throws -> StoredReviews {

@@ -19,17 +19,38 @@ struct KnowledgeProvider: TimelineProvider {
 
 @main
 struct KnowledgeWidget: Widget {
+    // Theme's canvas and text; the widget does not link HTNCore.
+    private static let paper = color(light: (243, 234, 216), dark: (29, 26, 32))
+    private static let ink = color(light: (44, 33, 26), dark: (245, 236, 221))
+
+    private static func color(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(uiColor: UIColor {
+            let (r, g, b) = $0.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1)
+        })
+    }
+
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "htn-knowledge", provider: KnowledgeProvider()) { entry in
             VStack(alignment: .leading, spacing: 6) {
-                Text("Học Tiếng Nhật").font(.caption)
                 if let counts = entry.counts {
-                    Text("🔥 \(counts["streak"] ?? 0) ngày")
-                    Text("\(counts["due"] ?? 0) thẻ cần ôn").bold()
-                } else { Text("架空猫 nghĩa là gì?").font(.headline) }
+                    Text(counts["lesson"].map { "Bài \($0)" } ?? "Học Tiếng Nhật").font(.headline)
+                    Spacer(minLength: 0)
+                    Text("\(counts["due"] ?? 0)").font(.largeTitle.bold())
+                    Text("thẻ cần ôn").font(.subheadline)
+                    HStack(spacing: 4) {
+                        Image("icon-flame").resizable().frame(width: 16, height: 16).accessibilityHidden(true)
+                        Text("\(counts["streak"] ?? 0) ngày")
+                    }.font(.subheadline.bold())
+                } else {
+                    Text("Học Tiếng Nhật").font(.caption)
+                    Text("架空猫 nghĩa là gì?").font(.headline)
+                }
             }
+            .fontDesign(.rounded)
+            .foregroundStyle(Self.ink)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .containerBackground(.fill.tertiary, for: .widget)
+            .containerBackground(Self.paper, for: .widget)
             .widgetURL(URL(string: entry.counts == nil ? "htn://knowledge/offline-starter" : "htn://learn/today"))
         }
         .configurationDisplayName("Câu hỏi tiếng Nhật")

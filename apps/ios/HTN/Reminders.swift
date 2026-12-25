@@ -142,12 +142,12 @@ struct ReminderSettings: View {
                 reminders.setKnowledge(value, completion: completed)
             })).disabled(!reminders.enabled)
             if reminders.enabled {
-                Text("Giờ yên lặng 22:30–07:00 · Bedtime 21:30").foregroundStyle(.secondary)
+                Text("Giờ yên lặng 22:30–07:00 · Bedtime 21:30").foregroundStyle(Paper.muted)
                 #if DEBUG
                 Button("Thử thông báo Bedtime") { Task { await reminders.previewBedtime() } }
                 #endif
             }
-            if !reminders.message.isEmpty { Text(reminders.message).foregroundStyle(.secondary) }
+            if !reminders.message.isEmpty { Text(reminders.message).foregroundStyle(Paper.muted) }
         }
     }
 }

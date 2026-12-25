@@ -6,6 +6,8 @@ import type { Exercise } from '@htn/content'
 import type { ReviewEvent } from '@htn/contracts'
 import type { Level } from './curriculum-model'
 import type { PlanSettings, PlanUsage } from './planner'
+import { recordCourse } from './course-sync'
+import type { CourseSync } from './course-sync'
 import { logActive } from './evaluation'
 import type { EvaluationSessions, SessionIdentity } from './evaluation'
 import type { ResearchConsent } from './research'
@@ -37,9 +39,10 @@ export type WorkspaceState = {
   researchConsent?: ResearchConsent
   minutes: number
   level?: Level
-  /** Lesson chosen in this browser, and the unfinished one to come back to. */
+  /** Chosen lesson, and the unfinished one to come back to. Shared with other devices like `marks[].known`. */
   lesson?: number
   heldLesson?: number
+  courseSync?: CourseSync
   completedUnits?: Record<string, true>
   skippedUnits?: string[]
   plan?: PlanSettings
@@ -88,7 +91,8 @@ export async function writeWorkspace(scope: string, change: (state: WorkspaceSta
     await tx.done
     throw new Error('Workspace deleted')
   }
-  const state = change(previous ?? emptyWorkspace())
+  const prior = previous ?? emptyWorkspace()
+  const state = recordCourse(prior, change(prior), Date.now())
   await Promise.all([tx.store.put(state, scope), tx.done])
   return state
 }

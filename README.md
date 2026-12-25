@@ -32,10 +32,12 @@ Bạn cũng có thể ghi chú bằng Markdown, tạo thẻ từ ghi chú, nhậ
 
 Ứng dụng lưu học liệu, âm thanh và lịch sử ôn trên thiết bị. Các lượt ôn chưa gửi vẫn được giữ sau khi đóng ứng dụng. Khi kết nối trở lại, máy gửi từng lượt kèm mã định danh để máy chủ có thể nhận ra các lần gửi lại.
 
+Trang Sân ga cho biết bạn đang ở bài nào và hôm nay cần học gì. Trong Lộ trình, bạn chọn bài bất kỳ của N5, N4 hoặc N3, làm bài kiểm tra nhanh hoặc đánh dấu cả bài là đã biết. Bài đang học và các mục đã biết đồng bộ hai chiều với web.
+
 <table>
   <tr>
-    <td align="center"><img src="docs/images/ios-today.png" width="250" alt="Trang Hôm nay khi iPhone ngoại tuyến"><br>Kế hoạch hôm nay</td>
-    <td align="center"><img src="docs/images/ios-forecast.png" width="250" alt="Dự báo số thẻ cần ôn"><br>Dự báo lịch ôn</td>
+    <td align="center"><img src="docs/images/ios-today.png" width="250" alt="Sân ga khi iPhone ngoại tuyến, đang ở N4 bài 26"><br>Sân ga</td>
+    <td align="center"><img src="docs/images/ios-roadmap.png" width="250" alt="Lộ trình N4 theo từng bài"><br>Lộ trình</td>
     <td align="center"><img src="docs/images/ios-listening.png" width="250" alt="Bài luyện nghe trên iPhone"><br>Nghe và chép chính tả</td>
   </tr>
 </table>

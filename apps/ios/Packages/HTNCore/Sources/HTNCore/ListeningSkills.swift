@@ -171,6 +171,7 @@ public struct ListeningPracticeView: View {
     }
 
     private let source: URL?
+    private let row: Color
     private let beforePlaying: () -> Void
     @Environment(\.scenePhase) private var phase
     @StateObject private var audio = LessonAudio()
@@ -187,14 +188,15 @@ public struct ListeningPracticeView: View {
     @State private var romaji = false
     @State private var result = ""
 
-    public init(level: String, source: URL?, beforePlaying: @escaping () -> Void) {
+    public init(level: String, source: URL?, row: Color, beforePlaying: @escaping () -> Void) {
         _level = State(initialValue: ["N5", "N4", "N3"].contains(level) ? level : "N5")
         self.source = source
+        self.row = row
         self.beforePlaying = beforePlaying
     }
 
     public var body: some View {
-        List {
+        List { Group {
             if let fixture {
                 let tracks = fixture.tracks.filter { $0.level == level }
                 Section("Nghe từng câu") {
@@ -271,7 +273,7 @@ public struct ListeningPracticeView: View {
             } else {
                 Text(loadFailed ? "Chưa mở được bộ nghe mẫu." : "Đang mở bộ nghe mẫu…")
             }
-        }
+        }.listRowBackground(row) }
         .navigationTitle("Luyện nghe và chính tả")
         .task {
             guard fixture == nil else { return }

@@ -211,3 +211,54 @@ private actor OfflineSyncFixture {
     let legacy = try JSONDecoder().decode(ListeningLesson.self, from: JSONSerialization.data(withJSONObject: old))
     #expect(legacy.valid && legacy.sentence(at: 0) == nil)
 }
+
+@Test func lessonSessionsHaveNoClockAndMakeWayForEachOther() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try SQLiteSyncStore(url: directory.appendingPathComponent("reviews.sqlite"))
+    let session = try await store.activate(ownerId: "81000000-0000-4000-8000-000000000003")
+    let now = Date(timeIntervalSince1970: 1_780_000_000)
+    let pack = KnowledgePack(schemaVersion: 2, version: 1, entries: ["a", "b"].map { courseEntry($0) }, invalidQuestionRevisions: nil)
+    let cards = pack.flashcards()
+    let ids = cards.map(\.id)
+
+    let lesson = try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 3, in: session)
+    #expect(lesson.lesson == 3 && lesson.check != true)
+    for _ in 0..<200 { _ = try await store.tickQuickReview(id: lesson.id, seconds: 5, at: now, in: session) }
+    let ticked = try #require(await store.read(session).quickReview)
+    #expect(!ticked.finished && ticked.activeSeconds == 1000)
+    _ = try await store.revealQuickReview(id: lesson.id, eventId: ticked.eventId, in: session)
+    let rated = try await store.rateQuickReview(id: lesson.id, eventId: ticked.eventId, exercise: cards[0], rating: 3, at: now, in: session)
+    #expect(rated.position == 1 && !rated.finished)
+    // The same session is picked up where it stopped.
+    #expect(try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 3, in: session) == rated)
+
+    // A row of the Today ticket opens its own kind of cards, not the session left behind.
+    let words = try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 3, only: .words, in: session)
+    #expect(words.id != lesson.id)
+    #expect(try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 3, only: .words, in: session) == words)
+    #expect(try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 3, only: .grammar, in: session).id != words.id)
+
+    // Another session replaces it; what was rated stays queued.
+    let check = try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 3, check: true, in: session)
+    #expect(check.id != lesson.id && check.check == true && check.position == 0)
+    let next = try await store.startQuickReview(minutes: 0, version: 1, cards: ids, lesson: 4, in: session)
+    #expect(next.id != check.id && next.lesson == 4)
+    let timed = try await store.startQuickReview(minutes: 5, version: 1, cards: ids, in: session)
+    #expect(timed.id != next.id && timed.lesson == nil)
+    #expect(try await store.startQuickReview(minutes: 3, version: 1, cards: ids, in: session).id != timed.id)
+    #expect(try await store.read(session).pending.count == 1)
+
+    let last = try await store.startQuickReview(minutes: 0, version: 1, cards: [ids[1]], lesson: 5, in: session)
+    _ = try await store.revealQuickReview(id: last.id, eventId: last.eventId, in: session)
+    #expect(try await store.rateQuickReview(id: last.id, eventId: last.eventId, exercise: cards[1], rating: 1, at: now, in: session).finished)
+    await #expect(throws: SyncStoreError.invalidEvent) {
+        try await store.startQuickReview(minutes: 0, version: 1, cards: ids, in: session)
+    }
+}
+
+@Test func sessionsSavedByAnOlderVersionStillOpen() throws {
+    let saved = Data(#"{"id":"81000000-0000-4000-8000-000000000004","minutes":3,"version":2,"cards":["a"],"position":0,"activeSeconds":7,"revealed":false,"eventId":"81000000-0000-4000-8000-000000000005","finished":false}"#.utf8)
+    let quick = try JSONDecoder().decode(QuickReview.self, from: saved)
+    #expect(quick.lesson == nil && quick.check == nil && quick.activeSeconds == 7)
+}

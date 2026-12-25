@@ -13,10 +13,10 @@ final class OwnerDownloads: XCTestCase {
             if !element.isHittable { app.swipeUp() }
             element.tap()
         }
-        tap(app.tabBars.buttons["Học"])
+        tap(app.tabBars.buttons["Tôi"])
         tap(app.buttons["Tải bản học liệu mới nhất"])
         XCTAssertTrue(app.staticTexts["Đăng nhập để tải học liệu."].waitForExistence(timeout: 6))
-        tap(app.tabBars.buttons["Cá nhân"])
+        tap(app.tabBars.buttons["Tôi"])
         let email = app.textFields["Email"]
         tap(email)
         email.typeText("owner@example.invalid")
@@ -25,9 +25,11 @@ final class OwnerDownloads: XCTestCase {
         field.typeText("fixtureonly")
         tap(app.buttons["Đăng nhập"])
         XCTAssertTrue(app.staticTexts["Đã đăng nhập."].waitForExistence(timeout: 12))
-        tap(app.tabBars.buttons["Học"])
+        tap(app.tabBars.buttons["Tôi"])
         tap(app.buttons["Tải bản học liệu mới nhất"])
         XCTAssertTrue(app.staticTexts["Đã xác minh gói và lưu trên iPhone."].waitForExistence(timeout: 12))
+        tap(app.tabBars.buttons["Ôn tập"])
+        tap(app.buttons["Luyện thêm"])
         tap(app.buttons["Playlist ngoại tuyến"])
         tap(app.buttons["Tải playlist"])
         XCTAssertTrue(app.staticTexts["Đã lưu playlist trên iPhone."].waitForExistence(timeout: 15))

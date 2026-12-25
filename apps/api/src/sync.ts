@@ -21,7 +21,7 @@ sync.use('*', async (c, next) => {
   await next()
 })
 
-type SyncRPC = 'htn_notebook_exchange' | 'htn_sync_push' | 'htn_sync_read' | 'htn_memory_configure' | 'htn_memory_undo' | 'htn_memory_invalidate_question'
+type SyncRPC = 'htn_course_exchange' | 'htn_notebook_exchange' | 'htn_sync_push' | 'htn_sync_read' | 'htn_memory_configure' | 'htn_memory_undo' | 'htn_memory_invalidate_question'
 
 async function rpc(c: Context<Env>, name: SyncRPC, args: object, project = false) {
   if (!c.env.SUPABASE_URL || !c.env.SUPABASE_PUBLISHABLE_KEY) {
@@ -129,6 +129,15 @@ sync.post('/notebook', bodyLimit({ maxSize: 524_288,
   if (!isObject(body) || Object.keys(body).some((key) => key !== 'cursor' && key !== 'operations') || typeof body.cursor !== 'number' || !Number.isSafeInteger(body.cursor) || body.cursor < 0
     || !Array.isArray(body.operations) || body.operations.length > 20) return c.json({ code: 'INVALID_REQUEST' }, 400)
   return rpc(c, 'htn_notebook_exchange', { p_cursor: body.cursor, p_operations: body.operations })
+})
+
+sync.post('/course', bodyLimit({ maxSize: 65_536,
+  onError: (c) => c.json({ code: 'PAYLOAD_TOO_LARGE' }, 413),
+}), async (c) => {
+  const body: unknown = await c.req.json().catch(() => null)
+  if (!isObject(body) || Object.keys(body).some((key) => key !== 'cursor' && key !== 'changes') || typeof body.cursor !== 'number' || !Number.isSafeInteger(body.cursor) || body.cursor < 0
+    || !Array.isArray(body.changes) || body.changes.length > 200) return c.json({ code: 'INVALID_REQUEST' }, 400)
+  return rpc(c, 'htn_course_exchange', { p_cursor: body.cursor, p_changes: body.changes })
 })
 
 export default sync

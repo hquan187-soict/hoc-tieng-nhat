@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { currentLesson, heldLesson, jumpTo, markLesson, percent, pinLesson, readCourse, readProgress } from './course'
 import { entry, lesson, memoryOf } from './course-sample'
+import { applyCourse, courseBatch, emptyCourseSync, recordCourse } from './course-sync'
 import type { Review } from './course-sample'
 import { emptyWorkspace } from './workspace'
 
@@ -111,4 +112,12 @@ test('pinning keeps the guessed lesson but never replaces a chosen one', () => {
   expect(pinLesson({ ...state, lesson: 77 }, course, course[1]).lesson).toBe(2)
   expect(pinLesson({ ...state, lesson: 26 }, course, course[1]).lesson).toBe(26)
   expect(pinLesson(state, undefined, undefined)).toBe(state)
+})
+
+test('a guessed lesson is sent with the oldest time, so a real choice elsewhere wins', () => {
+  const state = { ...emptyWorkspace(), courseSync: emptyCourseSync }
+  const pinned = recordCourse(state, pinLesson(state, course, course[1]), 5000)
+  expect(courseBatch(pinned).changes).toEqual([{ key: 'place', value: { lesson: 2, held: null }, at: 1 }])
+  const elsewhere = { cursor: 1, more: false, changes: [{ key: 'place', value: { lesson: 26, held: null }, at: 40 }] }
+  expect(applyCourse(pinned, elsewhere, courseBatch(pinned).changes).lesson).toBe(26)
 })

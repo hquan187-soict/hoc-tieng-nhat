@@ -20,8 +20,11 @@ function entry(n: number, i: number, level: ContentEntry['level'], kind: Content
   }
 }
 
-/** Five short lessons of made-up content, served without a database. Reviews stay in the browser. */
-export async function connectCourse(page: Page, { course = true }: { course?: boolean } = {}) {
+/**
+ * Five short lessons of made-up content, served without a database. Reviews stay in the browser,
+ * unless `live` leaves login and sync to the local Worker.
+ */
+export async function connectCourse(page: Page, { course = true, live = false }: { course?: boolean; live?: boolean } = {}) {
   const entries = lessons.flatMap(([n, level]) => Array.from({ length: 23 }, (_, i) =>
     entry(n, i + 1, level, i < 20 ? 'vocabulary' : i < 22 ? 'kanji' : 'grammar')))
   const { issues } = validateImport(entries)
@@ -42,6 +45,7 @@ export async function connectCourse(page: Page, { course = true }: { course?: bo
   const release = { manifestPayload, sha256: Buffer.from(digest).toString('hex'), generation: 1, invalidated: [] }
   await page.route('http://127.0.0.1:8787/api/v1/**', (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1/', '')
+    if (live && !path.startsWith('content')) return route.continue()
     const reply = (json: unknown, status = 200) => route.fulfill({ json, status, headers })
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
     if (path === 'auth/login') return reply({ ownerId, accessToken: sessionFixture, access: 'owner' })

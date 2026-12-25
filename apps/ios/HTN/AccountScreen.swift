@@ -25,25 +25,21 @@ struct AccountScreen: View {
     @Binding var theme: DeviceTheme
     @ObservedObject var model: OfflineModel
     @ObservedObject var reminders: LocalReminders
+    let now: Date
     @State private var email = ""
     @State private var password = ""
     @State private var visible = false
-    @Environment(\.colorScheme) private var scheme
     @AppStorage("htn-swipe") private var swipe = false
     @AppStorage("htn-goal") private var goal = 20
-    private var palette: Theme { scheme == .dark ? .dark : .light }
-    private var accent: Color { Color(rgb: palette.action) }
-    private var muted: Color { Color(rgb: palette.muted) }
-    private var canvas: Color { Color(rgb: palette.canvas) }
+    private var muted: Color { Paper.muted }
 
     private func pill(_ icon: String, @ViewBuilder field: () -> some View) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(accent).accessibilityHidden(true)
+            Image(systemName: icon).foregroundStyle(muted).accessibilityHidden(true)
             field()
         }
         .padding(.horizontal, 16).frame(minHeight: 50)
-        .background(canvas, in: Capsule())
-        .overlay(Capsule().stroke(accent.opacity(0.45)))
+        .paperCard(Paper.canvas)
     }
 
     private var signIn: some View {
@@ -83,28 +79,30 @@ struct AccountScreen: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            PaperList {
                 Section {
                     if model.owner != nil || model.remembered {
                         VStack(spacing: 12) {
-                            Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(accent)
+                            CatView().frame(height: 56)
                             Text(model.owner?.email ?? "Tài khoản học").font(.headline).lineLimit(1).truncationMode(.middle)
-                            Text(model.online ? model.syncStatus : "Ngoại tuyến").font(.subheadline)
+                            if model.online { Text(model.syncStatus).font(.subheadline) }
                             Button("Đồng bộ ngay") { Task { await model.synchronize() } }
                                 .buttonStyle(ActionStyle())
                                 .disabled(!model.online)
-                            Button("Đăng xuất") { Task { await model.logout() } }.buttonStyle(.bordered)
+                            Button("Đăng xuất") { Task { await model.logout() } }.buttonStyle(PlainStyle())
                         }.frame(maxWidth: .infinity)
                     } else {
                         signIn
                         if let session = model.session, session.ownerId != "guest" {
-                            Button("Đăng xuất") { Task { await model.logout() } }.buttonStyle(.bordered)
+                            Button("Đăng xuất") { Task { await model.logout() } }.buttonStyle(PlainStyle())
                         }
                     }
                     Text("\(model.reviews?.pending.count ?? 0) lượt chờ đồng bộ")
                     if let time = model.lastSync { LabeledContent("Lần cập nhật", value: time.formatted(date: .omitted, time: .shortened)) }
+                    if !model.online { Text("Ngoại tuyến").foregroundStyle(muted) }
                 }.disabled(model.connecting)
-                .listRowBackground(scheme == .dark ? Color(rgb: 0x222723) : Color.white)
+                MaterialsSection(model: model)
+                if let projection = model.projection { RhythmSection(projection: projection, now: now) }
                 ReminderSettings(reminders: reminders, completed: model.reviews?.lastQuickCompletion)
                 Section("Cài đặt") {
                     Picker("Giao diện", selection: $theme) {
@@ -115,6 +113,7 @@ struct AccountScreen: View {
                         Text("Vuốt").tag(true)
                     }
                     Stepper("Mục tiêu ngày · \(goal) thẻ", value: $goal, in: 1...9999)
+                    if let owner = model.owner { RetentionSetting(model: model, owner: owner) }
                     NavigationLink("Mẫu giao diện") { FoundationPreview() }
                     DisclosureGroup("Nguồn học liệu") {
                         Text("JMdict và KANJIDIC2 của James William Breen và [EDRDG](https://www.edrdg.org/edrdg/licence.html), chọn lọc và dịch sang tiếng Việt theo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).")
@@ -122,27 +121,73 @@ struct AccountScreen: View {
                         Text("Audio mẫu tổng hợp bằng HTS Voice Mei · Nagoya Institute of Technology · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)")
                     }
                 }
-            }.scrollContentBackground(.hidden).background(canvas).tint(accent).navigationTitle("Cá nhân")
+            }.navigationTitle("Tôi")
         }
     }
 }
 
-struct ActionStyle: ButtonStyle {
-    var round = false
-    private var accent: Color { Color(rgb: (scheme == .dark ? Theme.dark : .light).action) }
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.isEnabled) private var enabled
+private struct RhythmSection: View {
+    let projection: MemoryProjection
+    let now: Date
+    @AppStorage("htn-goal") private var goal = 20
 
-    func makeBody(configuration: Configuration) -> some View {
-        let down = configuration.isPressed && !reduce
-        configuration.label.font(.headline)
-            .frame(minWidth: round ? 68 : 170, minHeight: round ? 68 : 46)
-            .foregroundStyle(scheme == .dark ? Color.black : .white)
-            .background(accent, in: Capsule())
-            .background(Capsule().fill(accent.opacity(0.45)).offset(y: down ? 1 : 4))
-            .offset(y: down ? 3 : 0).opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.96)
-            .animation(reduce ? .easeOut(duration: 0.12) : .snappy, value: configuration.isPressed)
+    var body: some View {
+        let progress = DailyProgress(projection, now: now)
+        Section("Nhịp học") {
+            LabeledContent("Chuỗi ngày học", value: "\(progress.streak) ngày")
+            LabeledContent("Hôm nay", value: "\(progress.done)/\(goal) thẻ")
+            NavigationLink("Dự báo tải ôn") {
+                PaperList {
+                    Section {
+                        ForEach(StudyForecast.workload(due: projection.units.compactMap { $0.card?.dueMs }), id: \.days) { window in
+                            let horizon = "\(window.days) ngày"
+                            let count = "\(window.count) mục dự kiến"
+                            LabeledContent(horizon, value: count)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(horizon)
+                                .accessibilityValue(count)
+                                .accessibilityIdentifier("forecast-\(window.days)")
+                        }
+                    } footer: {
+                        Text("Dựa vào lịch FSRS trên máy, gồm mục quá hạn. Chưa tính lần lặp hoặc học liệu mới.")
+                    }
+                }.navigationTitle("Dự báo tải ôn")
+            }
+        }
+    }
+}
+
+private struct RetentionSetting: View {
+    @ObservedObject var model: OfflineModel
+    let owner: OwnerSession
+    @State private var retention = 90
+    @State private var busy = false
+    @State private var message = ""
+    @State private var requested: (retention: Int, id: UUID)?
+
+    var body: some View {
+        Group {
+            Stepper("Mục tiêu ghi nhớ \(retention)%", value: $retention, in: 70...97)
+            Button("Lưu mục tiêu ghi nhớ") { Task { await save() } }
+        }.disabled(busy || !model.online || model.connecting)
+        .onChange(of: model.projection?.config.retention, initial: true) { _, value in
+            retention = Int(((value ?? 0.9) * 100).rounded())
+        }
+        if !message.isEmpty { Text(message) }
+    }
+
+    private func save() async {
+        // Retrying the same goal must not create a second configuration.
+        let id = requested?.retention == retention ? requested!.id : UUID()
+        requested = (retention, id)
+        busy = true
+        message = ""
+        defer { busy = false }
+        do {
+            try await model.api.saveRetention(Double(retention) / 100, id: id, using: owner)
+            await model.synchronize()
+            requested = nil
+        } catch { message = "Chưa cập nhật được. Lượt học trên máy vẫn được giữ." }
     }
 }
 
@@ -166,7 +211,7 @@ private struct FoundationPreview: View {
                 }
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
+                .paperCard()
                 Button(showMeaning ? "Xem tiếng Nhật" : "Xem nghĩa tiếng Việt") {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showMeaning.toggle() }
                 }
@@ -174,6 +219,7 @@ private struct FoundationPreview: View {
             }
             .padding()
         }
+        .studySurface()
         .navigationTitle("Mẫu giao diện")
     }
 }
